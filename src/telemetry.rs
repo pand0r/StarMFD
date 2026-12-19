@@ -4,16 +4,43 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sc_telemetry_client::{stream, trigger_game_action, ConnectionStatus, Passphrase, Receivers};
-use sc_telemetry_proto::v1::{TriggerGameActionStatus, TriggerableAction};
 use tokio::runtime::Handle;
 
 use crate::context::Frame;
-use crate::demo::Sim;
+use crate::demo::{Scenario, Sim};
+use crate::proto::v1::{TriggerGameActionStatus, TriggerableAction};
+
+/// What reading and triggering need of a session; cheap to clone, so the web server can hold one.
+#[derive(Clone)]
+pub struct Link {
+    pub rx: Receivers,
+    /// The simulator, in demo mode.
+    pub sim: Option<Arc<Mutex<Sim>>>,
+}
+
+impl Link {
+    /// Sends an action to the game (or the simulator) and returns the outcome as a status line.
+    pub async fn trigger(&self, name: &str, hold_ms: Option<u32>) -> String {
+        if let Some(sim) = &self.sim {
+            sim.lock().unwrap().apply(name);
+            return format!("{name}: OK (Demo)");
+        }
+        let Some(link) = self.rx.channel.borrow().clone() else {
+            return format!("{name}: {}", crate::i18n::tr("not connected"));
+        };
+        match trigger_game_action(&link, name, hold_ms).await {
+            Ok(TriggerGameActionStatus::Ok) => format!("{name}: OK"),
+            Ok(status) => format!("{name}: {}", status.as_str_name().trim_start_matches("TRIGGER_GAME_ACTION_STATUS_")),
+            Err(e) => format!("{name}: {e}"),
+        }
+    }
+}
 
 pub struct Session {
-    pub rx: Receivers,
+    link: Link,
+    rt: Handle,
     task: Option<stream::GameTask>,
-    demo: Option<(Arc<Mutex<Sim>>, tokio::task::JoinHandle<()>)>,
+    demo: Option<tokio::task::JoinHandle<()>>,
     results_tx: mpsc::Sender<String>,
     results: mpsc::Receiver<String>,
     last_seq: Option<u64>,
@@ -36,7 +63,7 @@ impl Session {
             },
             senders,
         );
-        Self::new(rx, Some(task), None)
+        Self::new(rt, Link { rx, sim: None }, Some(task), None)
     }
 
     pub fn demo(rt: &Handle, sim: Arc<Mutex<Sim>>) -> Self {
@@ -61,24 +88,24 @@ impl Session {
                 senders.frames.send_replace(Some(frame));
             }
         });
-        Self::new(rx, None, Some((sim, handle)))
+        Self::new(rt, Link { rx, sim: Some(sim) }, None, Some(handle))
     }
 
-    fn new(
-        rx: Receivers,
-        task: Option<stream::GameTask>,
-        demo: Option<(Arc<Mutex<Sim>>, tokio::task::JoinHandle<()>)>,
-    ) -> Self {
+    fn new(rt: &Handle, link: Link, task: Option<stream::GameTask>, demo: Option<tokio::task::JoinHandle<()>>) -> Self {
         let (results_tx, results) = mpsc::channel();
-        Self { rx, task, demo, results_tx, results, last_seq: None, last_change: Instant::now() }
+        Self { link, rt: rt.clone(), task, demo, results_tx, results, last_seq: None, last_change: Instant::now() }
+    }
+
+    pub fn link(&self) -> Link {
+        self.link.clone()
     }
 
     pub fn frame(&self) -> Option<Frame> {
-        self.rx.frames.borrow().clone()
+        self.link.rx.frames.borrow().clone()
     }
 
     pub fn status(&self) -> ConnectionStatus {
-        self.rx.status.borrow().clone()
+        self.link.rx.status.borrow().clone()
     }
 
     /// True when connected but no new frame came for `STALE_AFTER`. Call once per UI frame.
@@ -92,33 +119,19 @@ impl Session {
     }
 
     pub fn action(&self, name: &str) -> Option<TriggerableAction> {
-        let actions = self.rx.actions.borrow();
+        let actions = self.link.rx.actions.borrow();
         actions.as_ref()?.iter().find(|a| a.action_name == name).cloned()
     }
 
     pub fn died(&self) -> bool {
-        self.rx.life.borrow().last == Some(sc_telemetry_client::LifeEvent::Died)
+        self.link.rx.life.borrow().last == Some(sc_telemetry_client::LifeEvent::Died)
     }
 
     /// Sends an action the player pressed; the outcome arrives through `take_result`.
-    pub fn trigger(&self, rt: &Handle, name: &'static str, hold_ms: Option<u32>) {
-        let tx = self.results_tx.clone();
-        if let Some((sim, _)) = &self.demo {
-            sim.lock().unwrap().apply(name);
-            let _ = tx.send(format!("{name}: OK (Demo)"));
-            return;
-        }
-        let Some(link) = self.rx.channel.borrow().clone() else {
-            let _ = tx.send(format!("{name}: {}", crate::i18n::tr("nicht verbunden")));
-            return;
-        };
-        rt.spawn(async move {
-            let msg = match trigger_game_action(&link, name, hold_ms).await {
-                Ok(TriggerGameActionStatus::Ok) => format!("{name}: OK"),
-                Ok(status) => format!("{name}: {}", status.as_str_name().trim_start_matches("TRIGGER_GAME_ACTION_STATUS_")),
-                Err(e) => format!("{name}: {e}"),
-            };
-            let _ = tx.send(msg);
+    pub fn trigger(&self, name: &'static str, hold_ms: Option<u32>) {
+        let (link, tx) = (self.link.clone(), self.results_tx.clone());
+        self.rt.spawn(async move {
+            let _ = tx.send(link.trigger(name, hold_ms).await);
         });
     }
 
@@ -129,6 +142,20 @@ impl Session {
     pub fn is_demo(&self) -> bool {
         self.demo.is_some()
     }
+
+    /// Scenario and manufacturer of the simulator, in demo mode.
+    pub fn demo_params(&self) -> Option<(Scenario, String)> {
+        let sim = self.link.sim.as_ref()?.lock().unwrap();
+        Some((sim.scenario, sim.manufacturer.clone()))
+    }
+
+    pub fn set_demo_params(&self, scenario: Scenario, manufacturer: String) {
+        if let Some(sim) = &self.link.sim {
+            let mut sim = sim.lock().unwrap();
+            sim.scenario = scenario;
+            sim.manufacturer = manufacturer;
+        }
+    }
 }
 
 impl Drop for Session {
@@ -136,7 +163,7 @@ impl Drop for Session {
         if let Some(task) = &self.task {
             task.abort();
         }
-        if let Some((_, handle)) = &self.demo {
+        if let Some(handle) = &self.demo {
             handle.abort();
         }
     }
@@ -147,7 +174,7 @@ mod tests {
     use super::*;
     use crate::context::{context, tests::frame, Context};
     use sc_telemetry_mock::MockServer;
-    use sc_telemetry_proto::v1::{ActorCrewRole, ActorLocomotionState};
+    use crate::proto::v1::{ActorCrewRole, ActorLocomotionState};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn streams_frames_and_triggers_against_the_mock() {
@@ -168,7 +195,7 @@ mod tests {
         assert_eq!(context(session.frame().as_ref()), Context::OnFoot);
         assert!(!session.stale(session.frame().as_ref()));
 
-        session.trigger(&rt, "v_lights", None);
+        session.trigger("v_lights", None);
         let calls = mock.wait_for_trigger_calls(1, Duration::from_secs(5)).await;
         assert_eq!(calls, vec!["v_lights".to_string()]);
         let deadline = Instant::now() + Duration::from_secs(5);

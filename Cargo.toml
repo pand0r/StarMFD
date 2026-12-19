@@ -8,10 +8,26 @@ repository = "https://github.com/pand0r/StarMFD"
 [dependencies]
 eframe = { version = "0.38.1", features = ["persistence"] }
 egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
+prost = "0.14"
+
+# The desktop app: game link, demo, self-update and the web server for the iPad.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+axum = { version = "0.8", features = ["ws"] }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
 sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
 self_update = { version = "1.4", default-features = false, features = ["ureq", "rustls", "github", "archive-zip", "compression-zip-deflate", "checksums"] }
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "time", "sync", "macros"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "time", "sync", "macros", "net"] }
+
+# The web client (iPad), built with trunk; it gets its data from the desktop app.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ewebsock = "0.8"
+wasm-bindgen-futures = "0.4"
+web-time = "1"
+
+[build-dependencies]
+prost-build = "0.14"
+winresource = "0.1"
 
 [dev-dependencies]
 sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4" }

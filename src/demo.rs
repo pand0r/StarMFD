@@ -1,7 +1,7 @@
 //! Demo mode: made-up frames for each situation, so layout and themes can be checked without
 //! the game. Pressed actions flip the matching simulated state.
 
-use sc_telemetry_proto::v1::*;
+use crate::proto::v1::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {

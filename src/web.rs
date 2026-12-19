@@ -1,0 +1,274 @@
+//! Web server for the iPad: serves the web client (dist/, embedded at build time) and streams the
+//! MFD data over a WebSocket. Actions from the iPad go straight to the game.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, Path, Request, State};
+use axum::http::{header, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::get;
+use axum::serve::ListenerExt;
+use axum::Router;
+use eframe::egui;
+use prost::Message as _;
+use sc_telemetry_client::{ConnectionStatus, LifeEvent};
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc as tmpsc, watch};
+
+use crate::demo::Scenario;
+use crate::telemetry::Link;
+use crate::theme;
+use crate::wire::{self, Command, Update};
+
+/// shortcut: fixed port; a second `--profile` instance with the server on gets "port in use". Make it a setting if that matters.
+pub const PORT: u16 = 8942;
+/// A client that answered nothing (not even our pings) for this long is gone, e.g. an iPad in standby.
+const SILENCE: Duration = Duration::from_secs(5);
+
+/// (file name, contents, MIME type) of every file in dist/.
+const FILES: &[(&str, &[u8], &str)] = include!(concat!(env!("OUT_DIR"), "/web_files.rs"));
+
+#[derive(Clone)]
+struct Shared {
+    token: String,
+    link: watch::Receiver<Link>,
+    demo_requests: mpsc::Sender<bool>,
+    ctx: egui::Context,
+    clients: Arc<AtomicUsize>,
+}
+
+pub struct Server {
+    link: watch::Sender<Link>,
+    demo_requests: mpsc::Receiver<bool>,
+    task: tokio::task::JoinHandle<()>,
+    clients: Arc<AtomicUsize>,
+    pub url: String,
+}
+
+impl Server {
+    /// Binds the port (error: port in use) and serves in the background.
+    pub fn start(rt: &Handle, token: String, link: Link, ctx: egui::Context) -> std::io::Result<Self> {
+        let listener = rt.block_on(tokio::net::TcpListener::bind(("0.0.0.0", PORT)))?;
+        // actions must not wait for Nagle's algorithm
+        let listener = listener.tap_io(|tcp| {
+            let _ = tcp.set_nodelay(true);
+        });
+        let url = format!("http://{}:{PORT}/{token}/", lan_ip());
+        let (link_tx, link_rx) = watch::channel(link);
+        let (demo_tx, demo_rx) = mpsc::channel();
+        let clients = Arc::new(AtomicUsize::new(0));
+        let shared = Shared { token, link: link_rx, demo_requests: demo_tx, ctx, clients: Arc::clone(&clients) };
+        let app = Router::new()
+            .route("/{token}", get(|Path(t): Path<String>| async move { Redirect::permanent(&format!("/{t}/")) }))
+            .route("/{token}/", get(|| async { file("index.html") }))
+            .route("/{token}/ws", get(ws))
+            .route("/{token}/{file}", get(|Path((_, name)): Path<(String, String)>| async move { file(&name) }))
+            .layer(middleware::from_fn_with_state(shared.clone(), guard))
+            .with_state(shared);
+        let task = rt.spawn(async move {
+            let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+        Ok(Self { link: link_tx, demo_requests: demo_rx, task, clients, url })
+    }
+
+    /// Connected iPads (browsers).
+    pub fn clients(&self) -> usize {
+        self.clients.load(Ordering::Relaxed)
+    }
+
+    /// Points the connected clients at a new session (after reconnecting or switching demo mode).
+    pub fn set_link(&self, link: Link) {
+        self.link.send_replace(link);
+    }
+
+    /// Demo mode switched on the iPad; switching needs a new session, which the app builds.
+    pub fn take_demo_request(&self) -> Option<bool> {
+        self.demo_requests.try_iter().last()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// Every request needs the token as first path segment and must come from the local network,
+/// so telemetry stays local even if this PC has a public address.
+async fn guard(State(s): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, req: Request, next: Next) -> Response {
+    let token = req.uri().path().trim_start_matches('/').split('/').next();
+    if token != Some(s.token.as_str()) || !is_local(peer.ip()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(req).await
+}
+
+fn is_local(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unicast_link_local() || v6.is_unique_local(),
+    }
+}
+
+/// The address the iPad reaches this PC at: the local end of the default route (UDP connect sends nothing).
+fn lan_ip() -> IpAddr {
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| {
+            s.connect("8.8.8.8:80")?;
+            s.local_addr()
+        })
+        .map_or(IpAddr::from([127, 0, 0, 1]), |a| a.ip())
+}
+
+fn file(name: &str) -> Response {
+    match FILES.iter().find(|(n, ..)| *n == name) {
+        Some((_, body, mime)) => {
+            // trunk puts a hash into the names of the js and wasm files; everything else may change
+            let cache = if name.ends_with(".wasm") || name.ends_with(".js") { "public, max-age=31536000, immutable" } else { "no-cache" };
+            ([(header::CONTENT_TYPE, *mime), (header::CACHE_CONTROL, cache)], *body).into_response()
+        }
+        None if FILES.is_empty() => {
+            (StatusCode::SERVICE_UNAVAILABLE, "StarMFD was built without the web client: run `trunk build --release`, then build StarMFD again.")
+                .into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn ws(State(s): State<Shared>, up: WebSocketUpgrade) -> Response {
+    up.on_upgrade(move |socket| client(socket, s))
+}
+
+/// One iPad: an update with every new frame (and at least every 250 ms), commands in.
+async fn client(mut socket: WebSocket, s: Shared) {
+    // counted until the task ends, whichever way it returns
+    struct Counted(Arc<AtomicUsize>);
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    s.clients.fetch_add(1, Ordering::Relaxed);
+    let _counted = Counted(Arc::clone(&s.clients));
+    let mut ping = tokio::time::interval(Duration::from_secs(1));
+    let mut heard = Instant::now();
+    let mut links = s.link.clone();
+    let mut link = links.borrow_and_update().clone();
+    let mut frames = link.rx.frames.clone();
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let (results_tx, mut results) = tmpsc::unbounded_channel();
+    loop {
+        let mut result = None;
+        tokio::select! {
+            Ok(()) = frames.changed() => {}
+            Ok(()) = links.changed() => {
+                link = links.borrow_and_update().clone();
+                frames = link.rx.frames.clone();
+            }
+            _ = tick.tick() => {}
+            Some(r) = results.recv() => result = Some(r),
+            // a sleeping iPad sends no close; browsers answer pings by themselves
+            _ = ping.tick() => {
+                if heard.elapsed() > SILENCE || socket.send(Message::Ping(Default::default())).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+            msg = socket.recv() => {
+                match msg {
+                    Some(Ok(Message::Binary(b))) => command(&s, &link, &b, &results_tx),
+                    Some(Ok(_)) => {}
+                    _ => return,
+                }
+                heard = Instant::now();
+                continue;
+            }
+        }
+        frames.borrow_and_update();
+        if socket.send(Message::Binary(snapshot(&link, result).encode_to_vec().into())).await.is_err() {
+            return;
+        }
+    }
+}
+
+fn snapshot(link: &Link, result: Option<String>) -> Update {
+    let (status, error) = match &*link.rx.status.borrow() {
+        ConnectionStatus::Disconnected { last_error } => (wire::DISCONNECTED, last_error.clone().unwrap_or_default()),
+        ConnectionStatus::Connecting => (wire::CONNECTING, String::new()),
+        ConnectionStatus::Connected => (wire::CONNECTED, String::new()),
+        ConnectionStatus::Stale => (wire::STALE, String::new()),
+        ConnectionStatus::Unauthenticated => (wire::UNAUTHENTICATED, String::new()),
+    };
+    let (scenario, manufacturer) = link.sim.as_ref().map_or((0, String::new()), |sim| {
+        let sim = sim.lock().unwrap();
+        (Scenario::ALL.iter().position(|s| *s == sim.scenario).unwrap_or(0) as u32, sim.manufacturer.clone())
+    });
+    Update {
+        frame: link.rx.frames.borrow().clone(),
+        actions: link.rx.actions.borrow().as_deref().map(<[_]>::to_vec).unwrap_or_default(),
+        status,
+        error,
+        died: link.rx.life.borrow().last == Some(LifeEvent::Died),
+        demo: link.sim.is_some(),
+        scenario,
+        manufacturer,
+        result,
+    }
+}
+
+fn command(s: &Shared, link: &Link, bytes: &[u8], results: &tmpsc::UnboundedSender<String>) {
+    let Ok(cmd) = Command::decode(bytes) else { return };
+    if let Some(name) = cmd.action.as_deref().and_then(allowed_action) {
+        let (link, tx) = (link.clone(), results.clone());
+        let hold = cmd.hold_ms.map(|ms| ms.min(10_000));
+        tokio::spawn(async move {
+            let _ = tx.send(link.trigger(name, hold).await);
+        });
+    }
+    if let Some(sim) = &link.sim {
+        let mut sim = sim.lock().unwrap();
+        if let Some(sc) = cmd.scenario.and_then(|i| Scenario::ALL.get(i as usize)) {
+            sim.scenario = *sc;
+        }
+        if let Some(m) = cmd.manufacturer.filter(|m| m == "Unknown" || theme::THEMES.iter().any(|(_, t)| t.name == m)) {
+            sim.manufacturer = m;
+        }
+    }
+    if let Some(on) = cmd.demo {
+        let _ = s.demo_requests.send(on);
+        s.ctx.request_repaint();
+    }
+}
+
+/// Only actions the MFD offers itself, never self-destruct or eject, whatever a client sends.
+fn allowed_action(name: &str) -> Option<&'static str> {
+    crate::pages::all_actions().into_iter().find(|a| *a == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_mfd_actions_pass() {
+        assert_eq!(allowed_action("v_lights"), Some("v_lights"));
+        for name in ["v_self_destruct", "v_eject", "", "v_lights "] {
+            assert_eq!(allowed_action(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn only_local_peers_pass() {
+        for ip in ["127.0.0.1", "192.168.178.20", "10.0.0.5", "172.16.1.1", "169.254.3.4", "::1", "::ffff:192.168.1.2", "fd00::1"] {
+            assert!(is_local(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "100.64.0.1", "2a00:1450::1", "::ffff:8.8.8.8"] {
+            assert!(!is_local(ip.parse().unwrap()), "{ip}");
+        }
+    }
+}

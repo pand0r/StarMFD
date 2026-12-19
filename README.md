@@ -31,8 +31,9 @@
 | **📟 Real instruments** | Shield faces, speed and altitude, compass, fuel bars, warning lamps, quantum spool, vitals rings and a calm heart-rate line – drawn live, not just numbers. |
 | **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Run several windows with their own profile on several monitors. |
 | **🛰️ Server watch** | Optional debug page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
+| **📱 iPad as MFD** | Use an iPad (or any tablet browser) as a touch MFD: StarMFD serves the very same display over your local network. Scan the QR code, add it to the home screen, and taps go straight to the game. |
 | **⬆️ Updates itself** | Checks GitHub for a new release at start. One click downloads it, replaces the app and restarts. |
-| **🔒 Stays on your PC** | Telemetry is read from `127.0.0.1` and never leaves your computer. |
+| **🔒 Stays local** | Telemetry is read from `127.0.0.1`. It only leaves your PC if you switch on the iPad server, and then only to devices in your local network that know the secret link. |
 
 ## ◢ Gallery
 
@@ -67,10 +68,21 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo mode* and 
 |---|---|
 | Fullscreen | `F11`, the *FULLSCREEN* button, or start with `--fullscreen` |
 | MFDs per window | ⚙ › *Auto (1–3)* or *1* |
+| Server mode (iPad only) | ⚙ › *Server mode* or start with `--headless`: no MFDs on the PC, only the link, the QR code and the connected iPads |
 | Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position |
 | Hold actions | Holdable actions (ping, scan) send how long you held the tile |
 | Language | ⚙ › English or Deutsch |
 | Debug page | ⚙ › *Debug info* (optionally × 2 FPS for Smooth Motion / frame generation) |
+
+## ◢ iPad
+
+1. In StarMFD on the PC: ⚙ › *iPad / Browser* › *serve on the local network*. A link and a QR code appear.
+2. Scan the QR code with the iPad camera (iPad and PC in the same network). The MFD opens in Safari.
+3. *Share › Add to Home Screen*: from now on it starts like an app, in fullscreen.
+4. On the first start Windows may ask whether StarMFD may use the network: allow **private networks**.
+5. Set *Settings › Display & Brightness › Auto-Lock* on the iPad to *Never* while playing. Over a plain local `http://` link the page cannot keep the screen awake by itself.
+
+The iPad shows exactly what the PC shows, with its own page choice. Its ⚙ has the display options (language, MFDs, debug info) and the demo controls. Address and passphrase stay on the PC. StarMFD has to keep running on the PC (the window may be minimized). Only using the iPad? Switch on ⚙ › *Server mode* or start with `--headless`. The link contains a random key; anyone in your network who has it can press your buttons, so do not share it.
 
 ## ◢ Updates
 
@@ -80,6 +92,7 @@ StarMFD asks GitHub for the latest release once at start. When a newer version e
 
 - Game telemetry is read from the game on your own PC (`127.0.0.1:2942`) and never sent anywhere.
 - The only outside connection is the update check to `api.github.com` (and the download from GitHub when you click update). It sends nothing about you or the game. You can turn it off.
+- The iPad server is off by default. When on, it listens on port 8942, answers only devices from your local network (private, loopback and link-local addresses) and only under the secret link. The passphrase is never sent to the iPad.
 - Settings, including the passphrase, are stored in plain text in `%APPDATA%\StarMFD…`, just as the game stores it in its own profile.
 
 ## ◢ Build from source
@@ -89,6 +102,15 @@ You need Rust ≥ 1.88 and `protoc` (the Protobuf compiler) in your `PATH`, e.g.
 ```sh
 cargo run --release -- --demo
 cargo test
+```
+
+The iPad client is the same code compiled to WebAssembly. Build it first; the desktop build embeds `dist/`:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked trunk
+trunk build --release
+cargo build --release
 ```
 
 **Releasing:** bump `version` in `Cargo.toml`, commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](.github/workflows/release.yml) builds `starmfd.exe` on Windows and publishes it as a GitHub release, where every installed copy will find it.

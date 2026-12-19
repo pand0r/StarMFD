@@ -1,6 +1,6 @@
 //! MFD pages as data: each tile reads a value from the frame and/or triggers a game action.
 
-use sc_telemetry_proto::v1::{
+use crate::proto::v1::{
     vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge,
     VehicleComponentDeploymentState, VehicleFlight, VehicleFlightInstruments,
     VehicleMasterMode, VehicleState, WeaponsFrame,
@@ -146,7 +146,7 @@ pub fn ratio(g: &Gauge) -> f32 {
 fn avail(a: Option<&Availability>) -> Option<bool> {
     a.filter(|a| a.enabled).map(|a| a.active)
 }
-fn ifcs(f: &Frame) -> Option<&sc_telemetry_proto::v1::VehicleFlightSettings> {
+fn ifcs(f: &Frame) -> Option<&crate::proto::v1::VehicleFlightSettings> {
     flight(f)?.settings.as_ref()
 }
 fn deployment(s: Option<i32>) -> Option<Switch> {
@@ -159,7 +159,7 @@ fn deployment(s: Option<i32>) -> Option<Switch> {
         D::Unspecified => return None,
     })
 }
-fn power(f: &Frame) -> Option<&sc_telemetry_proto::v1::VehiclePowerState> {
+fn power(f: &Frame) -> Option<&crate::proto::v1::VehiclePowerState> {
     veh(f)?.power.as_ref()
 }
 pub fn distance(m: f64) -> String {
@@ -424,7 +424,7 @@ fn scanning() -> Vec<Tile> {
     ]
 }
 
-fn debug_info(f: &Frame) -> Option<&sc_telemetry_proto::v1::GameDebugInfo> {
+fn debug_info(f: &Frame) -> Option<&crate::proto::v1::GameDebugInfo> {
     f.game.as_ref()?.debug.as_ref()
 }
 
@@ -468,6 +468,8 @@ pub fn tiles(page: PageId) -> Vec<Tile> {
 }
 
 /// Every action a page can send; the demo offers exactly these.
+// the desktop app offers these to the game; the web client only forwards presses
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn all_actions() -> Vec<&'static str> {
     use PageId::*;
     let mut v: Vec<&str> = [SelfPage, Social, Pilot, Drive, Ship, Weapons, Ifcs, Mining, Salvage, Scanning]
@@ -487,7 +489,7 @@ mod tests {
 
     #[test]
     fn ignition_turns_into_power_off_once_the_reactor_runs() {
-        use sc_telemetry_proto::v1::{VehicleFrame, VehiclePowerState};
+        use crate::proto::v1::{VehicleFrame, VehiclePowerState};
         let start = tiles(PageId::Pilot).into_iter().find(|t| t.action == Some("v_flightready")).unwrap();
         let mut f = Frame {
             vehicle: Some(VehicleFrame {

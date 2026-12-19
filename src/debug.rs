@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use sc_telemetry_proto::v1::GameDebugInfo;
+use crate::proto::v1::GameDebugInfo;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Sample {
@@ -188,7 +188,7 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sc_telemetry_proto::v1::{NetworkStats, ServerPerformance};
+    use crate::proto::v1::{NetworkStats, ServerPerformance};
 
     fn info(server_fps: f32, universe: i64, rx: u32) -> GameDebugInfo {
         GameDebugInfo {

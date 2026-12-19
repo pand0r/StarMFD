@@ -1,22 +1,34 @@
 //! The window: status bar, 1..3 MFD panels side by side, tile grid, settings.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui, UiBuilder,
     pos2, vec2,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use sc_telemetry_client::{ConnectionStatus, Passphrase, PASSPHRASE_HINT};
-use sc_telemetry_proto::v1::{game_event::GameEventType, GameState};
+use crate::proto::v1::{game_event::GameEventType, GameState};
 
 use crate::context::{self, Context, Frame};
 use crate::debug::{Level, Monitor};
 use crate::i18n::{self, tr};
 use crate::icons;
-use crate::demo::{Scenario, Sim};
+use crate::demo::Scenario;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::demo::Sim;
 use crate::pages::{self, Kind, PageId, Switch, Tile};
+// The desktop app talks to the game; the web client (iPad) to the desktop app.
+#[cfg(not(target_arch = "wasm32"))]
 use crate::telemetry::Session;
+#[cfg(target_arch = "wasm32")]
+use crate::remote::{ConnectionStatus, Session, PASSPHRASE_HINT};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::update::{self, Updater};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::web;
 use crate::theme::{self, Corner, Fader, Theme};
 use crate::widgets::{self, display};
 
@@ -27,10 +39,12 @@ const TILE_MIN_H: f32 = 72.0;
 const TILE_MAX_H: f32 = 170.0;
 const BAR_H: f32 = 44.0;
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Options {
     pub app_name: String,
     pub demo: bool,
     pub fullscreen: bool,
+    pub headless: bool,
 }
 
 #[derive(Default)]
@@ -40,14 +54,11 @@ struct PanelState {
 }
 
 pub struct App {
-    rt: tokio::runtime::Runtime,
+    #[cfg(not(target_arch = "wasm32"))]
+    host: Host,
     session: Session,
-    sim: Arc<Mutex<Sim>>,
-    addr: String,
-    passphrase: String,
-    pass_error: Option<String>,
     one_panel: bool,
-    demo: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     fullscreen: bool,
     show_settings: bool,
     panels: Vec<PanelState>,
@@ -57,42 +68,119 @@ pub struct App {
     downed: bool,
     show_debug: bool,
     monitor: Monitor,
-    check_updates: bool,
-    updater: Updater,
 }
 
+/// Desktop only: game connection, demo simulator, self-update and the web server for the iPad.
+#[cfg(not(target_arch = "wasm32"))]
+struct Host {
+    rt: tokio::runtime::Runtime,
+    ctx: egui::Context,
+    sim: Arc<Mutex<Sim>>,
+    addr: String,
+    passphrase: String,
+    pass_error: Option<String>,
+    demo: bool,
+    /// Server mode: no MFDs on the PC, it only connects the iPad with the game.
+    headless: bool,
+    check_updates: bool,
+    updater: Updater,
+    web_on: bool,
+    /// Secret path segment of the iPad URL; anyone with it can trigger actions.
+    web_token: String,
+    web: Option<web::Server>,
+    web_error: Option<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_ADDR: &str = "127.0.0.1:2942";
 
-impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
-        let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
-        egui_extras::install_image_loaders(&cc.egui_ctx);
-        install_fonts(&cc.egui_ctx);
-        i18n::set_german(get("lang").as_deref() == Some("de"));
+#[cfg(not(target_arch = "wasm32"))]
+impl Host {
+    fn new(get: &dyn Fn(&str) -> Option<String>, opts: &Options, ctx: &egui::Context) -> (Self, Session) {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .expect("tokio runtime");
-        let sim = Arc::new(Mutex::new(Sim::new()));
-        let addr = get("addr").unwrap_or_else(|| DEFAULT_ADDR.into());
-        let passphrase = get("passphrase").unwrap_or_default();
-        let demo = opts.demo || get("demo").as_deref() == Some("1");
-        let session = Self::connect(&rt, &sim, demo, &addr, &passphrase).0;
         let check_updates = get("updates").as_deref() != Some("0");
         let updater = Updater::new();
         if check_updates {
             updater.check();
         }
-        Self {
+        let headless = opts.headless || get("headless").as_deref() == Some("1");
+        let mut host = Self {
             rt,
-            session,
-            sim,
-            addr,
-            passphrase,
+            ctx: ctx.clone(),
+            sim: Arc::new(Mutex::new(Sim::new())),
+            addr: get("addr").unwrap_or_else(|| DEFAULT_ADDR.into()),
+            passphrase: get("passphrase").unwrap_or_default(),
             pass_error: None,
+            demo: opts.demo || get("demo").as_deref() == Some("1"),
+            headless,
+            check_updates,
+            updater,
+            // server mode is pointless without the server
+            web_on: headless || get("web").as_deref() == Some("1"),
+            web_token: get("web_token").unwrap_or_else(new_token),
+            web: None,
+            web_error: None,
+        };
+        let session = host.connect();
+        host.start_web(&session);
+        (host, session)
+    }
+
+    /// A new session for the current settings.
+    fn connect(&mut self) -> Session {
+        self.pass_error = None;
+        if self.demo {
+            return Session::demo(self.rt.handle(), Arc::clone(&self.sim));
+        }
+        let pass = Passphrase::parse(&self.passphrase).unwrap_or_else(|e| {
+            self.pass_error = Some(e.to_string());
+            None
+        });
+        Session::live(self.rt.handle(), self.addr.trim(), pass)
+    }
+
+    /// (Re)starts or stops the web server to match `web_on`.
+    fn start_web(&mut self, session: &Session) {
+        self.web = None; // frees the port first
+        self.web_error = None;
+        if self.web_on {
+            match web::Server::start(self.rt.handle(), self.web_token.clone(), session.link(), self.ctx.clone()) {
+                Ok(s) => self.web = Some(s),
+                Err(e) => self.web_error = Some(format!("Port {}: {e}", web::PORT)),
+            }
+        }
+    }
+}
+
+/// 64 random bits as hex; `RandomState` is seeded from the OS random generator.
+#[cfg(not(target_arch = "wasm32"))]
+fn new_token() -> String {
+    use std::hash::BuildHasher;
+    format!("{:016x}", std::collections::hash_map::RandomState::new().hash_one(0u8))
+}
+
+impl App {
+    // the web client has no command line
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
+        let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        install_fonts(&cc.egui_ctx);
+        i18n::set_german(get("lang").as_deref() == Some("de"));
+        #[cfg(not(target_arch = "wasm32"))]
+        let (host, session) = Host::new(&get, &opts, &cc.egui_ctx);
+        #[cfg(target_arch = "wasm32")]
+        let session = Session::connect(&cc.egui_ctx);
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            host,
+            session,
             one_panel: get("one_panel").as_deref() == Some("1"),
-            demo,
+            #[cfg(not(target_arch = "wasm32"))]
             fullscreen: opts.fullscreen,
             show_settings: false,
             panels: Vec::new(),
@@ -106,32 +194,27 @@ impl App {
                 m.smooth = get("smooth").as_deref() == Some("1");
                 m
             },
-            check_updates,
-            updater,
         }
     }
 
-    fn connect(
-        rt: &tokio::runtime::Runtime,
-        sim: &Arc<Mutex<Sim>>,
-        demo: bool,
-        addr: &str,
-        passphrase: &str,
-    ) -> (Session, Option<String>) {
-        if demo {
-            return (Session::demo(rt.handle(), Arc::clone(sim)), None);
-        }
-        match Passphrase::parse(passphrase) {
-            Ok(p) => (Session::live(rt.handle(), addr.trim(), p), None),
-            Err(e) => (Session::live(rt.handle(), addr.trim(), None), Some(e.to_string())),
-        }
-    }
-
+    #[cfg(not(target_arch = "wasm32"))]
     fn reconnect(&mut self) {
-        let (session, err) = Self::connect(&self.rt, &self.sim, self.demo, &self.addr, &self.passphrase);
-        self.session = session;
-        self.pass_error = err;
+        self.session = self.host.connect();
+        if let Some(w) = &self.host.web {
+            w.set_link(self.session.link());
+        }
         self.downed = false;
+    }
+
+    /// Demo mode on/off: the desktop app builds a new session, the web client asks the desktop app.
+    fn set_demo(&mut self, on: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.host.demo = on;
+            self.reconnect();
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.session.set_demo(on);
     }
 
     fn theme_for(frame: Option<&Frame>) -> Theme {
@@ -167,15 +250,34 @@ impl App {
 
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        storage.set_string("addr", self.addr.clone());
-        // Stored in plain text in the profile folder, like the game keeps it in its own profile.
-        storage.set_string("passphrase", self.passphrase.clone());
-        storage.set_string("one_panel", if self.one_panel { "1" } else { "0" }.into());
-        storage.set_string("demo", if self.demo { "1" } else { "0" }.into());
+        let flag = |on: bool| if on { "1" } else { "0" }.to_string();
+        storage.set_string("one_panel", flag(self.one_panel));
         storage.set_string("lang", if i18n::is_german() { "de" } else { "en" }.into());
-        storage.set_string("debug", if self.show_debug { "1" } else { "0" }.into());
-        storage.set_string("smooth", if self.monitor.smooth { "1" } else { "0" }.into());
-        storage.set_string("updates", if self.check_updates { "1" } else { "0" }.into());
+        storage.set_string("debug", flag(self.show_debug));
+        storage.set_string("smooth", flag(self.monitor.smooth));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let h = &self.host;
+            storage.set_string("addr", h.addr.clone());
+            // Stored in plain text in the profile folder, like the game keeps it in its own profile.
+            storage.set_string("passphrase", h.passphrase.clone());
+            storage.set_string("demo", flag(h.demo));
+            storage.set_string("headless", flag(h.headless));
+            storage.set_string("updates", flag(h.check_updates));
+            storage.set_string("web", flag(h.web_on));
+            storage.set_string("web_token", h.web_token.clone());
+        }
+    }
+
+    /// Runs before every `ui()` and also while the window is minimized (then without `ui()`),
+    /// so the iPad can switch demo mode while the server window sits in the taskbar.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(on) = self.host.web.as_ref().and_then(|w| w.take_demo_request()) {
+            if on != self.host.demo {
+                self.set_demo(on);
+            }
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -203,17 +305,34 @@ impl eframe::App for App {
 
         let (th, _) = self.fader.update(Self::theme_for(frame.as_ref()), now);
         self.apply_visuals(&ctx, &th);
+        #[cfg(not(target_arch = "wasm32"))]
+        let headless = self.host.headless;
+        #[cfg(target_arch = "wasm32")]
+        let headless = false;
         // shortcut: fixed 20 Hz repaint matches the telemetry rate; event-driven repaint would save idle CPU.
-        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        // The server window only shows status: 2 Hz leaves the GPU to the game.
+        ctx.request_repaint_after(std::time::Duration::from_millis(if headless { 500 } else { 50 }));
 
-        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
-            self.fullscreen = !self.fullscreen;
-        }
-        if ctx.input(|i| i.viewport().fullscreen) != Some(self.fullscreen) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+                self.fullscreen = !self.fullscreen;
+            }
+            if ctx.input(|i| i.viewport().fullscreen) != Some(self.fullscreen) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
         }
 
         self.status_bar(ui, &th, frame.as_ref(), stale, now);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if headless {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(th.bg).inner_margin(16))
+                .show(ui, |ui| self.server_view(ui, &th, frame.as_ref()));
+            self.settings(&ctx);
+            return;
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap))
@@ -325,35 +444,44 @@ impl App {
                         if ui.add(egui::Button::new(big("⚙")).min_size(vec2(44.0, 34.0))).clicked() {
                             self.show_settings = !self.show_settings;
                         }
-                        let fs = tr(if self.fullscreen { "FENSTER" } else { "VOLLBILD" });
-                        if ui.add(egui::Button::new(big(fs)).min_size(vec2(44.0, 34.0))).clicked() {
-                            self.fullscreen = !self.fullscreen;
-                        }
-                        let label = match self.updater.state() {
-                            update::State::Available(v) => Some((format!("UPDATE v{v}"), String::new())),
-                            update::State::Installing => Some((tr("UPDATE …").to_string(), String::new())),
-                            update::State::Ready => Some((tr("NEU STARTEN").to_string(), String::new())),
-                            update::State::Failed(e) => Some((tr("UPDATE FEHLGESCHLAGEN").to_string(), e)),
-                            update::State::Idle => None,
-                        };
-                        if let Some((text, err)) = label {
-                            let b = egui::Button::new(egui::RichText::new(text).strong().color(th.bg)).fill(th.accent).min_size(vec2(44.0, 34.0));
-                            let resp = ui.add(b);
-                            let resp = if err.is_empty() { resp } else { resp.on_hover_text(err) };
-                            if resp.clicked() {
-                                match self.updater.state() {
-                                    update::State::Available(_) | update::State::Failed(_) => self.updater.install(),
-                                    update::State::Ready => match update::restart() {
-                                        Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                                        Err(e) => self.message = Some((e.to_string(), now)),
-                                    },
-                                    _ => {}
-                                }
-                            }
-                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.desktop_buttons(ui, th, now);
                     });
                 });
             });
+    }
+
+    /// Fullscreen and self-update; the web client has neither.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn desktop_buttons(&mut self, ui: &mut Ui, th: &Theme, now: f64) {
+        let big = |s: &str| egui::RichText::new(s).size(18.0);
+        let fs = tr(if self.fullscreen { "WINDOW" } else { "FULLSCREEN" });
+        if !self.host.headless && ui.add(egui::Button::new(big(fs)).min_size(vec2(44.0, 34.0))).clicked() {
+            self.fullscreen = !self.fullscreen;
+        }
+        let updater = &self.host.updater;
+        let label = match updater.state() {
+            update::State::Available(v) => Some((format!("UPDATE v{v}"), String::new())),
+            update::State::Installing => Some((tr("UPDATE …").to_string(), String::new())),
+            update::State::Ready => Some((tr("RESTART").to_string(), String::new())),
+            update::State::Failed(e) => Some((tr("UPDATE FAILED").to_string(), e)),
+            update::State::Idle => None,
+        };
+        if let Some((text, err)) = label {
+            let b = egui::Button::new(egui::RichText::new(text).strong().color(th.bg)).fill(th.accent).min_size(vec2(44.0, 34.0));
+            let resp = ui.add(b);
+            let resp = if err.is_empty() { resp } else { resp.on_hover_text(err) };
+            if resp.clicked() {
+                match updater.state() {
+                    update::State::Available(_) | update::State::Failed(_) => updater.install(),
+                    update::State::Ready => match update::restart() {
+                        Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => self.message = Some((e.to_string(), now)),
+                    },
+                    _ => {}
+                }
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -432,7 +560,8 @@ impl App {
                 ui.label(h(tr("Connecting …")));
             }
         }
-        if let Some(e) = &self.pass_error {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(e) = &self.host.pass_error {
             ui.label(egui::RichText::new(format!("Passphrase: {e}")).color(th.alert));
         }
         ui.add_space(16.0);
@@ -440,8 +569,13 @@ impl App {
         ui.label(egui::RichText::new(
             "server.game.telemetry.enabled = 1\nserver.game.telemetry.trigger.actions.enabled = 1",
         ).monospace().size(15.0).color(th.accent));
-        ui.label(t(tr("Passphrase unter Options > Comms, FOIP, VR & Head Tracking kopieren und über ⚙ eintragen.")));
-        ui.label(t(tr("Ohne Spiel ausprobieren: ⚙ > Demo-Modus.")));
+        // the web client has no passphrase field: it never travels over the network
+        ui.label(t(tr(if cfg!(target_arch = "wasm32") {
+            "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it in StarMFD on the PC under ⚙."
+        } else {
+            "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it under ⚙."
+        })));
+        ui.label(t(tr("Try it without the game: ⚙ > Demo mode.")));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -505,7 +639,7 @@ impl App {
                 let held_ms = ((now - started.unwrap()) * 1000.0) as u32;
                 let hold = (a.holdable && held_ms >= 250).then_some(held_ms.min(10_000));
                 if hold.is_some() || resp.clicked() {
-                    self.session.trigger(self.rt.handle(), name, hold);
+                    self.session.trigger(name, hold);
                     if let Kind::Ignition(read) = t.kind {
                         // start or shutdown sequence, played until the game reports the new state
                         ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
@@ -755,88 +889,187 @@ impl App {
 
     fn settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
+        #[cfg(not(target_arch = "wasm32"))]
         let mut reconnect = false;
-        egui::Window::new(tr("Einstellungen"))
+        let mut demo_to = None;
+        egui::Window::new(tr("Settings"))
             .id(egui::Id::unique("settings_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::RIGHT_BOTTOM, vec2(-12.0, -(BAR_H + 12.0)))
             .show(ctx, |ui| {
-                ui.spacing_mut().interact_size.y = 32.0;
-                egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
-                    ui.label(tr("Sprache"));
-                    let mut de = i18n::is_german();
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut de, false, "English");
-                        ui.radio_value(&mut de, true, "Deutsch");
-                    });
-                    i18n::set_german(de);
-                    ui.end_row();
-                    ui.label(tr("Adresse"));
-                    ui.text_edit_singleline(&mut self.addr);
-                    ui.end_row();
-                    ui.label("Passphrase");
-                    ui.add(egui::TextEdit::singleline(&mut self.passphrase).password(true));
-                    ui.end_row();
-                    ui.label("");
-                    if ui.button(tr("Verbinden")).clicked() {
-                        reconnect = true;
-                    }
-                    ui.end_row();
-                    ui.label(tr("MFDs im Fenster"));
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut self.one_panel, false, "Auto (1–3)");
-                        ui.radio_value(&mut self.one_panel, true, "1");
-                    });
-                    ui.end_row();
-                    ui.label(tr("Debug-Infos"));
-                    ui.vertical(|ui| {
-                        ui.checkbox(&mut self.show_debug, tr("anzeigen (FPS, Server, Netzwerk)"));
-                        ui.checkbox(&mut self.monitor.smooth, tr("Smooth Motion aktiv (FPS × 2)"));
-                    });
-                    ui.end_row();
-                    ui.label(tr("Demo-Modus"));
-                    if ui.checkbox(&mut self.demo, tr("ohne Spiel")).changed() {
-                        reconnect = true;
-                    }
-                    ui.end_row();
-                    ui.label("Updates");
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut self.check_updates, tr("beim Start suchen")).changed() && self.check_updates {
-                            self.updater.check();
-                        }
-                        ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).weak());
-                    });
-                    ui.end_row();
-                    if self.demo {
-                        let mut sim = self.sim.lock().unwrap();
-                        ui.label(tr("Situation"));
-                        egui::ComboBox::from_id_salt("scenario")
-                            .selected_text(tr(sim.scenario.label()))
-                            .show_ui(ui, |ui| {
-                                for s in Scenario::ALL {
-                                    ui.selectable_value(&mut sim.scenario, s, tr(s.label()));
-                                }
-                            });
+                // the QR code makes it taller than small windows; title bar and status bar stay free
+                egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - BAR_H - 80.0).show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 32.0;
+                    egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+                        ui.label(tr("Language"));
+                        let mut de = i18n::is_german();
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut de, false, "English");
+                            ui.radio_value(&mut de, true, "Deutsch");
+                        });
+                        i18n::set_german(de);
                         ui.end_row();
-                        ui.label(tr("Hersteller"));
-                        let current = tr(&sim.manufacturer).to_string();
-                        egui::ComboBox::from_id_salt("maker").selected_text(current).show_ui(ui, |ui| {
-                            for (_, t) in theme::THEMES {
-                                ui.selectable_value(&mut sim.manufacturer, t.name.to_string(), t.name);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            self.connection_rows(ui, &mut reconnect);
+                            ui.label(tr("Server mode"));
+                            let h = &mut self.host;
+                            if ui.checkbox(&mut h.headless, tr("no MFDs here, only serve the iPad")).changed() && h.headless && !h.web_on {
+                                h.web_on = true;
+                                h.start_web(&self.session);
                             }
-                            ui.selectable_value(&mut sim.manufacturer, "Unbekannt".to_string(), tr("Unbekannt"));
+                            ui.end_row();
+                        }
+                        ui.label(tr("MFDs per window"));
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut self.one_panel, false, "Auto (1–3)");
+                            ui.radio_value(&mut self.one_panel, true, "1");
                         });
                         ui.end_row();
+                        ui.label(tr("Debug info"));
+                        ui.vertical(|ui| {
+                            ui.checkbox(&mut self.show_debug, tr("show (FPS, server, network)"));
+                            ui.checkbox(&mut self.monitor.smooth, tr("Smooth Motion on (FPS × 2)"));
+                        });
+                        ui.end_row();
+                        ui.label(tr("Demo mode"));
+                        let mut demo = self.session.is_demo();
+                        if ui.checkbox(&mut demo, tr("without the game")).changed() {
+                            demo_to = Some(demo);
+                        }
+                        ui.end_row();
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            ui.label("Updates");
+                            ui.horizontal(|ui| {
+                                let h = &mut self.host;
+                                if ui.checkbox(&mut h.check_updates, tr("check at startup")).changed() && h.check_updates {
+                                    h.updater.check();
+                                }
+                                ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).weak());
+                            });
+                            ui.end_row();
+                        }
+                        if let Some((mut scenario, mut maker)) = self.session.demo_params() {
+                            let before = (scenario, maker.clone());
+                            ui.label(tr("Situation"));
+                            egui::ComboBox::from_id_salt("scenario")
+                                .selected_text(tr(scenario.label()))
+                                .show_ui(ui, |ui| {
+                                    for s in Scenario::ALL {
+                                        ui.selectable_value(&mut scenario, s, tr(s.label()));
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label(tr("Manufacturer"));
+                            let current = tr(&maker).to_string();
+                            egui::ComboBox::from_id_salt("maker").selected_text(current).show_ui(ui, |ui| {
+                                for (_, t) in theme::THEMES {
+                                    ui.selectable_value(&mut maker, t.name.to_string(), t.name);
+                                }
+                                ui.selectable_value(&mut maker, "Unknown".to_string(), tr("Unknown"));
+                            });
+                            ui.end_row();
+                            if (scenario, &maker) != (before.0, &before.1) {
+                                self.session.set_demo_params(scenario, maker);
+                            }
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.web_rows(ui);
+                    });
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(tr("Several windows: start StarMFD again with --profile <name>.")).small());
                     }
                 });
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(tr("Mehrere Fenster: StarMFD mit --profile <name> erneut starten.")).small());
             });
         self.show_settings = open;
+        if let Some(on) = demo_to {
+            self.set_demo(on);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if reconnect {
             self.reconnect();
+        }
+    }
+
+    /// Game address and passphrase; the passphrase never leaves the PC.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn connection_rows(&mut self, ui: &mut Ui, reconnect: &mut bool) {
+        ui.label(tr("Address"));
+        ui.text_edit_singleline(&mut self.host.addr);
+        ui.end_row();
+        ui.label("Passphrase");
+        ui.add(egui::TextEdit::singleline(&mut self.host.passphrase).password(true));
+        ui.end_row();
+        ui.label("");
+        if ui.button(tr("Connect")).clicked() {
+            *reconnect = true;
+        }
+        ui.end_row();
+    }
+
+    /// Web server for the iPad: switch, URL and a QR code to scan.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn web_rows(&mut self, ui: &mut Ui) {
+        ui.label("iPad / Browser");
+        ui.vertical(|ui| self.web_server(ui));
+        ui.end_row();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn web_server(&mut self, ui: &mut Ui) {
+        if ui.checkbox(&mut self.host.web_on, tr("serve on the local network")).changed() {
+            self.host.start_web(&self.session);
+        }
+        if let Some(w) = &self.host.web {
+            ui.label(egui::RichText::new(&w.url).monospace());
+            qr_code(ui, &w.url);
+            ui.label(egui::RichText::new(tr("Scan with the iPad camera, then Share › Add to Home Screen.")).small());
+            ui.label(format!("{}: {}", tr("iPads connected"), w.clients()));
+        }
+        if let Some(e) = &self.host.web_error {
+            ui.label(egui::RichText::new(e).color(Color32::from_rgb(255, 90, 90)));
+        }
+    }
+
+    /// Server mode: instead of the MFDs only what it takes to connect the iPad, and the game setup while offline.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn server_view(&mut self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(tr("SERVER MODE")).font(display(22.0)).color(th.primary));
+                ui.label(tr("The MFDs are shown on the iPad."));
+                ui.add_space(12.0);
+                self.web_server(ui);
+                ui.add_space(8.0);
+                if ui.button(tr("Show MFDs here")).clicked() {
+                    self.host.headless = false;
+                }
+                if !self.session.is_demo() && !matches!(self.session.status(), ConnectionStatus::Connected) {
+                    self.status_page(ui, th, frame);
+                }
+            });
+        });
+    }
+}
+
+/// Dark modules on white with the 4-module quiet zone scanners expect.
+#[cfg(not(target_arch = "wasm32"))]
+fn qr_code(ui: &mut Ui, text: &str) {
+    let Ok(code) = qrcode::QrCode::new(text) else { return };
+    let (n, quiet, module) = (code.width(), 4, 4.0);
+    let side = (n + 2 * quiet) as f32 * module;
+    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, Color32::WHITE);
+    for (i, c) in code.to_colors().into_iter().enumerate() {
+        if c == qrcode::Color::Dark {
+            let at = vec2((i % n + quiet) as f32, (i / n + quiet) as f32) * module;
+            p.rect_filled(Rect::from_min_size(rect.min + at, vec2(module, module)), 0.0, Color32::BLACK);
         }
     }
 }

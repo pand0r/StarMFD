@@ -1,0 +1,215 @@
+//! The web client's side of the link: MFD data from the desktop app over a WebSocket, actions
+//! back. Same interface as `telemetry::Session`, so the UI code does not care which it has.
+
+use std::cell::RefCell;
+
+use eframe::egui;
+use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
+use prost::Message;
+use web_time::{Duration, Instant};
+
+use crate::context::Frame;
+use crate::demo::Scenario;
+use crate::i18n::tr;
+use crate::proto::v1::TriggerableAction;
+use crate::wire::{self, Command, Update};
+
+/// The SDK's text; the desktop app shows the same.
+pub const PASSPHRASE_HINT: &str =
+    "Wrong or missing passphrase. Copy it from Options > Comms, FOIP, VR & Head Tracking in the game.";
+
+/// The desktop app's connection to the game, as the SDK names it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConnectionStatus {
+    Disconnected { last_error: Option<String> },
+    Connecting,
+    Connected,
+    Stale,
+    Unauthenticated,
+}
+
+/// Seconds without a new frame before the data counts as stale.
+const STALE_AFTER: Duration = Duration::from_secs(5);
+const RETRY_AFTER: Duration = Duration::from_secs(1);
+/// The desktop app sends at least every 250 ms; silence means the socket died unnoticed
+/// (an iPad waking from standby keeps a dead socket open).
+const SILENT_AFTER: Duration = Duration::from_secs(3);
+
+struct State {
+    ws: Option<(WsSender, WsReceiver)>,
+    open: bool,
+    last_msg: Instant,
+    /// When the socket went down, for the retry.
+    down_since: Option<Instant>,
+    update: Option<Update>,
+    result: Option<String>,
+}
+
+pub struct Session {
+    ctx: egui::Context,
+    state: RefCell<State>,
+    last_seq: Option<u64>,
+    last_change: Instant,
+}
+
+/// The socket next to the page, so the token in the path comes along:
+/// http://pc:8942/<token>/ → ws://pc:8942/<token>/ws
+fn ws_url() -> String {
+    let href = eframe::web_sys::window().and_then(|w| w.location().href().ok()).unwrap_or_default();
+    let page = href.split(['?', '#']).next().unwrap_or_default();
+    let dir = &page[..page.rfind('/').map_or(page.len(), |i| i + 1)];
+    format!("{}ws", dir.replacen("http", "ws", 1))
+}
+
+impl Session {
+    pub fn connect(ctx: &egui::Context) -> Self {
+        let s = Self {
+            ctx: ctx.clone(),
+            state: RefCell::new(State {
+                ws: None,
+                open: false,
+                last_msg: Instant::now(),
+                down_since: None,
+                update: None,
+                result: None,
+            }),
+            last_seq: None,
+            last_change: Instant::now(),
+        };
+        s.dial();
+        s
+    }
+
+    fn dial(&self) {
+        let ctx = self.ctx.clone();
+        let mut st = self.state.borrow_mut();
+        st.open = false;
+        st.last_msg = Instant::now();
+        st.ws = ewebsock::connect_with_wakeup(ws_url(), ewebsock::Options::default(), move || ctx.request_repaint()).ok();
+        st.down_since = st.ws.is_none().then(Instant::now);
+    }
+
+    /// Takes in what arrived since the last UI frame and redials a lost connection.
+    fn poll(&self) {
+        let redial = {
+            let mut st = self.state.borrow_mut();
+            while let Some(event) = st.ws.as_ref().and_then(|(_, rx)| rx.try_recv()) {
+                match event {
+                    WsEvent::Opened => st.open = true,
+                    WsEvent::Message(WsMessage::Binary(bytes)) => {
+                        if let Ok(u) = Update::decode(bytes.as_slice()) {
+                            st.last_msg = Instant::now();
+                            if u.result.is_some() {
+                                st.result.clone_from(&u.result);
+                            }
+                            st.update = Some(u);
+                        }
+                    }
+                    WsEvent::Message(_) => {}
+                    WsEvent::Error(_) | WsEvent::Closed => st.ws = None,
+                }
+            }
+            if st.ws.is_some() && st.open && st.last_msg.elapsed() > SILENT_AFTER {
+                st.ws = None;
+            }
+            if st.ws.is_none() {
+                // show "not reachable" instead of frozen values
+                st.update = None;
+                st.open = false;
+                st.down_since.get_or_insert_with(Instant::now);
+            }
+            st.down_since.is_some_and(|t| t.elapsed() > RETRY_AFTER)
+        };
+        if redial {
+            self.dial();
+        }
+    }
+
+    fn send(&self, cmd: Command) -> bool {
+        match self.state.borrow_mut().ws.as_mut() {
+            Some((tx, _)) => {
+                tx.send(WsMessage::Binary(cmd.encode_to_vec()));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The newest frame. Call once per UI frame: this also reads the socket.
+    pub fn frame(&self) -> Option<Frame> {
+        self.poll();
+        self.state.borrow().update.as_ref().and_then(|u| u.frame.clone())
+    }
+
+    pub fn status(&self) -> ConnectionStatus {
+        let st = self.state.borrow();
+        match &st.update {
+            Some(u) => match u.status {
+                wire::CONNECTING => ConnectionStatus::Connecting,
+                wire::CONNECTED => ConnectionStatus::Connected,
+                wire::STALE => ConnectionStatus::Stale,
+                wire::UNAUTHENTICATED => ConnectionStatus::Unauthenticated,
+                _ => ConnectionStatus::Disconnected { last_error: (!u.error.is_empty()).then(|| u.error.clone()) },
+            },
+            None if st.ws.is_some() => ConnectionStatus::Connecting,
+            None => ConnectionStatus::Disconnected { last_error: Some(tr("StarMFD on the PC is not reachable").into()) },
+        }
+    }
+
+    /// True when connected but no new frame came for `STALE_AFTER`. Call once per UI frame.
+    pub fn stale(&mut self, frame: Option<&Frame>) -> bool {
+        let seq = frame.and_then(|f| f.header.as_ref()).map(|h| h.sequence);
+        if seq != self.last_seq {
+            self.last_seq = seq;
+            self.last_change = Instant::now();
+        }
+        frame.is_some() && self.last_change.elapsed() > STALE_AFTER
+    }
+
+    pub fn action(&self, name: &str) -> Option<TriggerableAction> {
+        let st = self.state.borrow();
+        st.update.as_ref()?.actions.iter().find(|a| a.action_name == name).cloned()
+    }
+
+    pub fn died(&self) -> bool {
+        self.state.borrow().update.as_ref().is_some_and(|u| u.died)
+    }
+
+    /// Sends an action the player pressed; the desktop app passes it to the game at once and
+    /// the outcome arrives through `take_result`.
+    pub fn trigger(&self, name: &'static str, hold_ms: Option<u32>) {
+        let cmd = Command { action: Some(name.into()), hold_ms, ..Default::default() };
+        if !self.send(cmd) {
+            self.state.borrow_mut().result = Some(format!("{name}: {}", tr("not connected")));
+        }
+    }
+
+    pub fn take_result(&self) -> Option<String> {
+        self.state.borrow_mut().result.take()
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.state.borrow().update.as_ref().is_some_and(|u| u.demo)
+    }
+
+    /// Scenario and manufacturer of the desktop app's simulator, in demo mode.
+    pub fn demo_params(&self) -> Option<(Scenario, String)> {
+        let st = self.state.borrow();
+        let u = st.update.as_ref().filter(|u| u.demo)?;
+        Some((Scenario::ALL.get(u.scenario as usize).copied().unwrap_or(Scenario::OnFoot), u.manufacturer.clone()))
+    }
+
+    pub fn set_demo_params(&self, scenario: Scenario, manufacturer: String) {
+        let index = Scenario::ALL.iter().position(|s| *s == scenario).unwrap_or(0) as u32;
+        self.send(Command { scenario: Some(index), manufacturer: Some(manufacturer.clone()), ..Default::default() });
+        // show the choice right away instead of the old one until the next update
+        if let Some(u) = self.state.borrow_mut().update.as_mut() {
+            u.scenario = index;
+            u.manufacturer = manufacturer;
+        }
+    }
+
+    pub fn set_demo(&self, on: bool) {
+        self.send(Command { demo: Some(on), ..Default::default() });
+    }
+}

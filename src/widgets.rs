@@ -1,7 +1,7 @@
 //! Graphical tiles: shield faces, flight dial, heading tape, warning panel, vitals rings and more.
 
 use eframe::egui::{Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
-use sc_telemetry_proto::v1::{
+use crate::proto::v1::{
     countermeasures::CountermeasureType, vehicle_annunciator::AnnunciatorState, QuantumTravelState,
     VehicleType,
 };
@@ -48,7 +48,7 @@ pub fn has_data(w: Widget, f: &Frame) -> bool {
 
 /// Draws widget `w` into `body` (the tile minus padding and label). `unit` is one cell's height,
 /// so text sizes match the plain tiles.
-fn debug(f: &Frame) -> Option<&sc_telemetry_proto::v1::GameDebugInfo> {
+fn debug(f: &Frame) -> Option<&crate::proto::v1::GameDebugInfo> {
     f.game.as_ref()?.debug.as_ref()
 }
 

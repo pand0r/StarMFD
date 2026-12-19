@@ -1,6 +1,6 @@
 //! Turns one telemetry frame into "what is the player doing" and the pages that fit.
 
-use sc_telemetry_proto::v1::{
+use crate::proto::v1::{
     ActorCrewRole, ActorLocomotionState, ActorOperatorMode, GameState, TelemetryStreamResponse,
     VehicleType,
 };
@@ -103,7 +103,7 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use sc_telemetry_proto::v1::{
+    use crate::proto::v1::{
         ActorFrame, ActorState, GameFrame, TurretFrame, VehicleFrame, VehicleState,
     };
 

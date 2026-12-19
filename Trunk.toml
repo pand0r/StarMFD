@@ -1,0 +1,6 @@
+# Web client for the iPad: `trunk build --release` writes dist/, which the desktop build embeds.
+[build]
+target = "web/index.html"
+dist = "dist"
+# relative URLs: the client is served under /<token>/
+public_url = "./"

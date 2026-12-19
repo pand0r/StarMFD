@@ -6,6 +6,8 @@ The third-party parts below keep their own terms.
 This product includes software developed by Cloud Imperium Games
 (Star Citizen SDK: sc-telemetry-client, sc-telemetry-proto, sc-telemetry-mock),
 used unmodified as git dependencies at tag sc-5.0.4.
+proto/ contains api.proto and types.proto copied unmodified from the same SDK
+tag, so the web client can compile the telemetry schema without the SDK crates.
 The Star Citizen Developer Terms and Licence in
 LICENSES/LicenseRef-StarCitizen-Developer-Terms.txt covers those crates.
 assets/icons/ contains Star Citizen UI icons by Cloud Imperium Games from
