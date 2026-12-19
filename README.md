@@ -11,6 +11,8 @@ MFD-Anzeige für Star Citizen auf einem zweiten Bildschirm, Tablet-Monitor oder 
 - Schaltet Dinge im Spiel (Fahrwerk, Power, Lichter, Quantum, IFCS, Emotes …), aber nur, wenn du eine Kachel antippst, und nur Aktionen, die das Spiel freigibt. Selbstzerstörung und Schleudersitz werden nie angeboten.
 - Das Aussehen folgt dem Hersteller des Fahrzeugs, in dem du sitzt. Zu Fuß ist es neutral im Stil des HUD. Farben und Formen sind eigene Annäherungen, keine Spielgrafiken.
 - Das Layout passt sich der Fenstergröße an: 1 bis 3 MFDs nebeneinander (oder fest 1), die Kachelgröße wächst mit.
+- Grafische Instrumente (Schildflächen, Tacho, Kompass, Vitalringe, EKG …) und die offiziellen Icons aus dem Spiel.
+- Sprache wählbar über ⚙: Englisch (Standard) oder Deutsch.
 - Die Telemetrie verlässt deinen PC nicht.
 
 ## Einrichten
@@ -48,5 +50,8 @@ cargo test
 ## Lizenz
 
 Nutzt die Crates des [Star Citizen SDK](https://github.com/cig-oss/starcitizen-sdk) unter den *Star Citizen Developer Terms and Licence* (siehe `LICENSES/` und `NOTICE`): kostenlos, nicht-kommerziell, nur für Star-Citizen-Projekte.
+
+- `assets/icons/`: offizielle Star-Citizen-Icons aus dem StarDeck-Plugin, unter der CIG-Asset-Lizenz (`assets/icons/LICENSE.md`). Sie dürfen nur in kostenloser Software für Star Citizen verwendet und nicht einzeln weitergegeben werden. Für unsere Kopien sind sie umbenannt und weiß eingefärbt.
+- `assets/fonts/`: Orbitron und Saira Condensed unter der SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).
 
 Support und Datenschutz-Kontakt: *bitte vor einer Veröffentlichung eintragen* (von der Lizenz für Tools gefordert, die sich mit dem Spiel verbinden).

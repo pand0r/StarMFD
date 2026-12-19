@@ -3,18 +3,20 @@
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder,
+    self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui, UiBuilder,
     pos2, vec2,
 };
 use sc_telemetry_client::{ConnectionStatus, Passphrase, PASSPHRASE_HINT};
 use sc_telemetry_proto::v1::{game_event::GameEventType, GameState};
 
 use crate::context::{self, Context, Frame};
+use crate::i18n::{self, tr};
+use crate::icons;
 use crate::demo::{Scenario, Sim};
 use crate::pages::{self, Kind, PageId, Tile};
 use crate::telemetry::Session;
 use crate::theme::{self, Corner, Fader, Theme};
-use crate::widgets;
+use crate::widgets::{self, display};
 
 /// Minimum panel width before another MFD panel is added side by side.
 const PANEL_MIN_W: f32 = 480.0;
@@ -58,6 +60,9 @@ const DEFAULT_ADDR: &str = "127.0.0.1:2942";
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        install_fonts(&cc.egui_ctx);
+        i18n::set_german(get("lang").as_deref() == Some("de"));
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -148,6 +153,7 @@ impl eframe::App for App {
         storage.set_string("passphrase", self.passphrase.clone());
         storage.set_string("one_panel", if self.one_panel { "1" } else { "0" }.into());
         storage.set_string("demo", if self.demo { "1" } else { "0" }.into());
+        storage.set_string("lang", if i18n::is_german() { "de" } else { "en" }.into());
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -189,6 +195,7 @@ impl eframe::App for App {
             .show(ui, |ui| {
                 let pages = context::pages(frame.as_ref());
                 let area = ui.available_rect_before_wrap();
+                hud_grid(ui.painter(), ui.max_rect(), th.primary);
                 let n = if self.one_panel {
                     1
                 } else {
@@ -220,7 +227,7 @@ impl eframe::App for App {
                     let p = ui.painter();
                     p.rect_filled(area, 0.0, th.alert.gamma_multiply(0.25));
                     let text = if self.downed && !self.session.died() { "BEWUSSTLOS" } else { "TOT" };
-                    p.text(area.center(), Align2::CENTER_CENTER, text, FontId::proportional(64.0), th.alert);
+                    p.text(area.center(), Align2::CENTER_CENTER, tr(text), display(64.0), th.alert);
                 }
             });
 
@@ -237,19 +244,21 @@ impl App {
                 ui.horizontal_centered(|ui| {
                     let status = self.session.status();
                     let (dot, text) = match &status {
-                        _ if self.session.is_demo() => (th.accent, "DEMO".to_string()),
-                        ConnectionStatus::Connected if stale => (th.warn, "STALE".into()),
-                        ConnectionStatus::Connected => (th.primary, "VERBUNDEN".into()),
-                        ConnectionStatus::Connecting => (th.warn, "VERBINDE …".into()),
-                        ConnectionStatus::Unauthenticated => (th.alert, "PASSPHRASE FALSCH".into()),
-                        ConnectionStatus::Stale => (th.warn, "STALE".into()),
-                        ConnectionStatus::Disconnected { .. } => (th.alert, "GETRENNT".into()),
+                        _ if self.session.is_demo() => (th.accent, "DEMO"),
+                        ConnectionStatus::Connected if stale => (th.warn, "STALE"),
+                        ConnectionStatus::Connected => (th.primary, "VERBUNDEN"),
+                        ConnectionStatus::Connecting => (th.warn, "VERBINDE …"),
+                        ConnectionStatus::Unauthenticated => (th.alert, "PASSPHRASE FALSCH"),
+                        ConnectionStatus::Stale => (th.warn, "STALE"),
+                        ConnectionStatus::Disconnected { .. } => (th.alert, "GETRENNT"),
                     };
+                    let text = tr(text);
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                    ui.painter().circle_filled(r.center(), 6.0, dot);
+                    ui.painter().circle_filled(r.center(), 9.0, dot.gamma_multiply(0.25));
+                    ui.painter().circle_filled(r.center(), 5.0, dot);
                     ui.label(egui::RichText::new(text).strong().color(th.text));
                     ui.separator();
-                    ui.label(egui::RichText::new(context::context(frame).label()).color(th.primary));
+                    ui.label(egui::RichText::new(tr(context::context(frame).label())).color(th.primary));
                     if let Some(v) = frame.and_then(|f| f.vehicle.as_ref()).and_then(|v| v.state.as_ref()) {
                         ui.separator();
                         ui.label(egui::RichText::new(&v.name).color(th.text));
@@ -265,7 +274,7 @@ impl App {
                         if ui.add(egui::Button::new(big("⚙")).min_size(vec2(44.0, 34.0))).clicked() {
                             self.show_settings = !self.show_settings;
                         }
-                        let fs = if self.fullscreen { "FENSTER" } else { "VOLLBILD" };
+                        let fs = tr(if self.fullscreen { "FENSTER" } else { "VOLLBILD" });
                         if ui.add(egui::Button::new(big(fs)).min_size(vec2(44.0, 34.0))).clicked() {
                             self.fullscreen = !self.fullscreen;
                         }
@@ -294,8 +303,13 @@ impl App {
             let resp = ui.interact(r, ui.scope_id().with(("tab", k)), Sense::click());
             let on = *p == page;
             let fill = if on { th.primary.gamma_multiply(0.35) } else { th.panel };
-            frame_shape(ui, r, th, fill, if on { th.primary } else { th.primary.gamma_multiply(0.4) });
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, p.label(), FontId::proportional(16.0), if on { th.accent } else { th.text });
+            frame_shape(ui, r, th, fill, if on { th.primary } else { th.primary.gamma_multiply(0.4) }, on);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, tr(p.label()), display(14.0), if on { th.accent } else { th.text });
+            if on {
+                let bar = Rect::from_min_max(pos2(r.left() + r.width() * 0.2, r.bottom() - 3.0), pos2(r.right() - r.width() * 0.2, r.bottom() - 1.0));
+                ui.painter().rect_filled(bar.expand(2.0), 2.0, th.accent.gamma_multiply(0.25));
+                ui.painter().rect_filled(bar, 1.0, th.accent);
+            }
             if resp.clicked() {
                 self.panels[i].selected = Some(*p);
             }
@@ -320,37 +334,37 @@ impl App {
         let t = |s: &str| egui::RichText::new(s).size(16.0).color(th.text);
         match self.session.status() {
             ConnectionStatus::Unauthenticated => {
-                ui.label(h("Passphrase abgelehnt"));
+                ui.label(h(tr("Passphrase abgelehnt")));
                 ui.label(t(PASSPHRASE_HINT));
             }
             ConnectionStatus::Connected => {
                 let state = frame.and_then(|f| f.game.as_ref()).map(|g| g.state());
-                ui.label(h(match state {
+                ui.label(h(tr(match state {
                     Some(GameState::Loading) => "Spiel lädt …",
                     Some(GameState::InGame) => "Im Spiel – warte auf Spielerfigur",
                     _ => "Im Hauptmenü",
-                }));
+                })));
             }
             ConnectionStatus::Disconnected { last_error } => {
-                ui.label(h("Keine Verbindung zum Spiel"));
+                ui.label(h(tr("Keine Verbindung zum Spiel")));
                 if let Some(e) = last_error {
                     ui.label(t(&e));
                 }
             }
             _ => {
-                ui.label(h("Verbinde …"));
+                ui.label(h(tr("Verbinde …")));
             }
         }
         if let Some(e) = &self.pass_error {
             ui.label(egui::RichText::new(format!("Passphrase: {e}")).color(th.alert));
         }
         ui.add_space(16.0);
-        ui.label(t("Einrichtung im Spielordner, Datei user.cfg:"));
+        ui.label(t(tr("Einrichtung im Spielordner, Datei user.cfg:")));
         ui.label(egui::RichText::new(
             "server.game.telemetry.enabled = 1\nserver.game.telemetry.trigger.actions.enabled = 1",
         ).monospace().size(15.0).color(th.accent));
-        ui.label(t("Passphrase unter Options > Comms, FOIP, VR & Head Tracking kopieren und über ⚙ eintragen."));
-        ui.label(t("Ohne Spiel ausprobieren: ⚙ > Demo-Modus."));
+        ui.label(t(tr("Passphrase unter Options > Comms, FOIP, VR & Head Tracking kopieren und über ⚙ eintragen.")));
+        ui.label(t(tr("Ohne Spiel ausprobieren: ⚙ > Demo-Modus.")));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -362,7 +376,7 @@ impl App {
             .filter(|t| has_value(t, f) || t.action.is_some_and(|a| self.session.action(a).is_some()))
             .collect();
         if tiles.is_empty() {
-            ui.label(egui::RichText::new("Keine Daten").color(th.text));
+            ui.label(egui::RichText::new(tr("Keine Daten")).color(th.text));
             return;
         }
 
@@ -408,21 +422,22 @@ impl App {
             }
         }
 
-        let label = if th.uppercase { t.label.to_uppercase() } else { t.label.to_string() };
+        let label = if th.uppercase { tr(t.label).to_uppercase() } else { tr(t.label).to_string() };
         let fade = |c: Color32| if dim { c.gamma_multiply(0.45) } else { c };
         let mut fill = th.panel;
         let mut edge = th.primary.gamma_multiply(if action.is_some() { 0.8 } else { 0.35 });
-        let text_col = th.text;
+        let mut on = false;
 
         let value: Option<String> = match t.kind {
-            Kind::Text(read) => Some(read(f).unwrap_or_else(|| "—".into())),
+            Kind::Text(read) => Some(read(f).map_or_else(|| "—".into(), |v| tr(&v).to_string())),
             Kind::Flag(read) => {
                 let v = read(f);
-                if v == Some(true) {
+                on = v == Some(true);
+                if on {
                     fill = th.primary.gamma_multiply(0.28);
                     edge = th.primary;
                 }
-                Some(match v { Some(true) => "AN", Some(false) => "AUS", None => "—" }.into())
+                Some(tr(match v { Some(true) => "AN", Some(false) => "AUS", None => "—" }).into())
             }
             Kind::Button | Kind::Widget(_) => None,
         };
@@ -431,13 +446,15 @@ impl App {
         } else if resp.hovered() && action.is_some() {
             fill = fill.lerp_to_gamma(th.primary, 0.12);
         }
-        frame_shape(ui, rect, th, fade(fill), fade(edge));
+        frame_shape(ui, rect, th, fade(fill), fade(edge), on || pressed);
 
         let p = ui.painter_at(rect);
         let h = unit;
         let pad = (h * 0.1).clamp(6.0, 12.0);
         let inner = rect.shrink(pad);
         let small = FontId::proportional((h * 0.15).clamp(11.0, 18.0));
+        let icon = icons::for_tile(t);
+        let icon_col = fade(if on { th.accent } else { th.primary });
 
         match t.kind {
             Kind::Widget(w) => {
@@ -446,16 +463,48 @@ impl App {
                 widgets::draw(w, &p, body, f, &faded(th, dim), unit, now);
             }
             Kind::Button => {
-                let g = fit(&p, label, (h * 0.24).clamp(13.0, 30.0), inner, fade(text_col));
-                p.galley(rect.center() - g.size() / 2.0, g, text_col);
+                let size = (h * 0.2).clamp(12.0, 24.0);
+                match icon {
+                    Some(src) if inner.height() > 56.0 => {
+                        let side = (inner.height() * 0.5).min(inner.width() * 0.4);
+                        let text_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - size * 1.3), inner.max);
+                        let icon_rect = Rect::from_center_size(
+                            pos2(inner.center().x, (inner.top() + text_rect.top()) / 2.0),
+                            vec2(side, side),
+                        );
+                        egui::Image::new(src).tint(icon_col).paint_at(ui, icon_rect);
+                        let g = fit(&p, label, size, text_rect, fade(th.text), false);
+                        p.galley(pos2(inner.center().x - g.size().x / 2.0, text_rect.top()), g, th.text);
+                    }
+                    _ => {
+                        let g = fit(&p, label, (h * 0.24).clamp(13.0, 30.0), inner, fade(th.text), false);
+                        p.galley(rect.center() - g.size() / 2.0, g, th.text);
+                    }
+                }
             }
             _ => {
                 p.text(inner.left_top(), Align2::LEFT_TOP, &label, small.clone(), fade(th.primary));
+                if matches!(t.kind, Kind::Flag(_)) {
+                    // status LED, glowing when on
+                    let led = pos2(inner.right() - 5.0, inner.top() + small.size / 2.0);
+                    if on {
+                        p.circle_filled(led, 9.0, th.accent.gamma_multiply(0.2));
+                        p.circle_filled(led, 4.5, fade(th.accent));
+                    } else {
+                        p.circle_stroke(led, 4.5, Stroke::new(1.0, fade(th.text.gamma_multiply(0.4))));
+                    }
+                }
+                let mut value_rect = Rect::from_min_max(pos2(inner.left(), inner.top() + small.size + 2.0), inner.max);
+                if let Some(src) = icon {
+                    let side = (value_rect.height() * 0.62).min(value_rect.width() * 0.3).min(44.0);
+                    let icon_rect = Rect::from_center_size(pos2(value_rect.right() - side / 2.0, value_rect.center().y), vec2(side, side));
+                    egui::Image::new(src).tint(icon_col.gamma_multiply(0.8)).paint_at(ui, icon_rect);
+                    value_rect.max.x -= side + 6.0;
+                }
                 let value = value.unwrap_or_default();
                 let lines = value.lines().count().max(1) as f32;
-                let size = ((h * 0.32) / lines.sqrt()).clamp(12.0, 40.0);
-                let value_rect = Rect::from_min_max(pos2(inner.left(), inner.top() + small.size + 2.0), inner.max);
-                let g = fit(&p, value, size, value_rect, fade(th.text));
+                let size = ((h * 0.3) / lines.sqrt()).clamp(12.0, 36.0);
+                let g = fit(&p, value, size, value_rect, fade(th.text), lines <= 1.0);
                 let pos = pos2(value_rect.left(), value_rect.center().y - g.size().y / 2.0);
                 p.galley(pos, g, th.text);
             }
@@ -465,7 +514,8 @@ impl App {
     fn settings(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
         let mut reconnect = false;
-        egui::Window::new("Einstellungen")
+        egui::Window::new(tr("Einstellungen"))
+            .id(egui::Id::unique("settings_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -473,52 +523,60 @@ impl App {
             .show(ctx, |ui| {
                 ui.spacing_mut().interact_size.y = 32.0;
                 egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
-                    ui.label("Adresse");
+                    ui.label(tr("Sprache"));
+                    let mut de = i18n::is_german();
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut de, false, "English");
+                        ui.radio_value(&mut de, true, "Deutsch");
+                    });
+                    i18n::set_german(de);
+                    ui.end_row();
+                    ui.label(tr("Adresse"));
                     ui.text_edit_singleline(&mut self.addr);
                     ui.end_row();
                     ui.label("Passphrase");
                     ui.add(egui::TextEdit::singleline(&mut self.passphrase).password(true));
                     ui.end_row();
                     ui.label("");
-                    if ui.button("Verbinden").clicked() {
+                    if ui.button(tr("Verbinden")).clicked() {
                         reconnect = true;
                     }
                     ui.end_row();
-                    ui.label("MFDs im Fenster");
+                    ui.label(tr("MFDs im Fenster"));
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut self.one_panel, false, "Auto (1–3)");
                         ui.radio_value(&mut self.one_panel, true, "1");
                     });
                     ui.end_row();
-                    ui.label("Demo-Modus");
-                    if ui.checkbox(&mut self.demo, "ohne Spiel").changed() {
+                    ui.label(tr("Demo-Modus"));
+                    if ui.checkbox(&mut self.demo, tr("ohne Spiel")).changed() {
                         reconnect = true;
                     }
                     ui.end_row();
                     if self.demo {
                         let mut sim = self.sim.lock().unwrap();
-                        ui.label("Situation");
+                        ui.label(tr("Situation"));
                         egui::ComboBox::from_id_salt("scenario")
-                            .selected_text(sim.scenario.label())
+                            .selected_text(tr(sim.scenario.label()))
                             .show_ui(ui, |ui| {
                                 for s in Scenario::ALL {
-                                    ui.selectable_value(&mut sim.scenario, s, s.label());
+                                    ui.selectable_value(&mut sim.scenario, s, tr(s.label()));
                                 }
                             });
                         ui.end_row();
-                        ui.label("Hersteller");
-                        let current = sim.manufacturer.clone();
-                        egui::ComboBox::from_id_salt("maker").selected_text(&current).show_ui(ui, |ui| {
+                        ui.label(tr("Hersteller"));
+                        let current = tr(&sim.manufacturer).to_string();
+                        egui::ComboBox::from_id_salt("maker").selected_text(current).show_ui(ui, |ui| {
                             for (_, t) in theme::THEMES {
                                 ui.selectable_value(&mut sim.manufacturer, t.name.to_string(), t.name);
                             }
-                            ui.selectable_value(&mut sim.manufacturer, "Unbekannt".to_string(), "Unbekannt");
+                            ui.selectable_value(&mut sim.manufacturer, "Unbekannt".to_string(), tr("Unbekannt"));
                         });
                         ui.end_row();
                     }
                 });
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new("Mehrere Fenster: StarMFD mit --profile <name> erneut starten.").small());
+                ui.label(egui::RichText::new(tr("Mehrere Fenster: StarMFD mit --profile <name> erneut starten.")).small());
             });
         self.show_settings = open;
         if reconnect {
@@ -528,23 +586,25 @@ impl App {
 }
 
 /// Lays out text at `size` or smaller, so no word is split and it fits inside `area`.
-fn fit(p: &egui::Painter, text: String, size: f32, area: Rect, color: Color32) -> std::sync::Arc<egui::Galley> {
+/// `big` selects the display font (values), otherwise the body font (labels).
+fn fit(p: &egui::Painter, text: String, size: f32, area: Rect, color: Color32, big: bool) -> std::sync::Arc<egui::Galley> {
+    let font = |s: f32| if big { display(s) } else { FontId::proportional(s) };
     let mut size = size;
     let widest = text
         .split_whitespace()
-        .map(|w| p.layout_no_wrap(w.to_string(), FontId::proportional(size), color).size().x)
+        .map(|w| p.layout_no_wrap(w.to_string(), font(size), color).size().x)
         .fold(0.0, f32::max);
     if widest > area.width() {
         size *= area.width() / widest;
     }
     for _ in 0..6 {
-        let g = p.layout(text.clone(), FontId::proportional(size), color, area.width());
+        let g = p.layout(text.clone(), font(size), color, area.width());
         if g.size().y <= area.height() || size <= 9.0 {
             return g;
         }
         size = (size * (area.height() / g.size().y).sqrt().min(0.9)).max(9.0);
     }
-    p.layout(text, FontId::proportional(size), color, area.width())
+    p.layout(text, font(size), color, area.width())
 }
 
 fn has_value(t: &Tile, f: &Frame) -> bool {
@@ -556,27 +616,96 @@ fn has_value(t: &Tile, f: &Frame) -> bool {
     }
 }
 
-/// Tile outline in the theme's corner style.
-fn frame_shape(ui: &Ui, r: Rect, th: &Theme, fill: Color32, edge: Color32) {
-    let stroke = Stroke::new(th.stroke, edge);
-    match th.corner {
-        Corner::Round(rad) => {
-            ui.painter().rect(r, rad, fill, stroke, StrokeKind::Inside);
-        }
+/// Outline points of a tile in the theme's corner style (always convex).
+fn outline(r: Rect, corner: Corner) -> Vec<egui::Pos2> {
+    match corner {
         Corner::Chamfer(c) => {
             let c = c.min(r.height() / 3.0);
-            let r = r.shrink(th.stroke / 2.0);
-            let pts = vec![
+            vec![
                 pos2(r.left() + c, r.top()),
                 r.right_top(),
                 pos2(r.right(), r.bottom() - c),
                 pos2(r.right() - c, r.bottom()),
                 r.left_bottom(),
                 pos2(r.left(), r.top() + c),
+            ]
+        }
+        Corner::Round(rad) => {
+            let rad = rad.min(r.height() / 2.0).min(r.width() / 2.0);
+            if rad < 0.5 {
+                return vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+            }
+            let corners = [
+                (pos2(r.left() + rad, r.top() + rad), 180.0f32),
+                (pos2(r.right() - rad, r.top() + rad), 270.0),
+                (pos2(r.right() - rad, r.bottom() - rad), 0.0),
+                (pos2(r.left() + rad, r.bottom() - rad), 90.0),
             ];
-            ui.painter().add(Shape::convex_polygon(pts, fill, stroke));
+            corners
+                .iter()
+                .flat_map(|(c, a0)| (0..=6).map(move |k| *c + egui::Vec2::angled((a0 + 15.0 * k as f32).to_radians()) * rad))
+                .collect()
         }
     }
+}
+
+/// Tile background: soft vertical gradient, outline, and a glow around active tiles.
+fn frame_shape(ui: &Ui, r: Rect, th: &Theme, fill: Color32, edge: Color32, glow: bool) {
+    let pts = outline(r.shrink(th.stroke / 2.0 + if glow { 1.5 } else { 0.0 }), th.corner);
+    let top = fill.lerp_to_gamma(th.primary, 0.08);
+    let bottom = fill.lerp_to_gamma(Color32::BLACK, 0.3);
+    let col = |y: f32| top.lerp_to_gamma(bottom, ((y - r.top()) / r.height()).clamp(0.0, 1.0));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.center(), col(r.center().y));
+    for p in &pts {
+        mesh.colored_vertex(*p, col(p.y));
+    }
+    let n = pts.len() as u32;
+    for k in 0..n {
+        mesh.add_triangle(0, 1 + k, 1 + (k + 1) % n);
+    }
+    let painter = ui.painter();
+    painter.add(Shape::mesh(mesh));
+    if glow {
+        painter.add(Shape::closed_line(pts.clone(), Stroke::new(th.stroke + 4.0, edge.gamma_multiply(0.25))));
+    }
+    painter.add(Shape::closed_line(pts, Stroke::new(th.stroke, edge)));
+}
+
+/// Faint HUD grid behind the panels.
+fn hud_grid(p: &egui::Painter, r: Rect, col: Color32) {
+    let stroke = Stroke::new(1.0, col.gamma_multiply(0.04));
+    let step = 32.0;
+    let mut x = r.left();
+    while x < r.right() {
+        p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], stroke);
+        x += step;
+    }
+    let mut y = r.top();
+    while y < r.bottom() {
+        p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], stroke);
+        y += step;
+    }
+}
+
+/// Body font Saira Condensed, display font Orbitron (both OFL, see assets/fonts/OFL.txt).
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "saira".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/SairaCondensed-SemiBold.ttf"))),
+    );
+    fonts.font_data.insert(
+        "orbitron".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Orbitron-Medium.ttf"))),
+    );
+    let prop = fonts.families.entry(egui::FontFamily::Proportional).or_default();
+    prop.insert(0, "saira".into());
+    // Orbitron first, then the body chain so missing glyphs (°, ›, —) still render.
+    let mut disp = vec!["orbitron".to_string()];
+    disp.extend(prop.iter().cloned());
+    fonts.families.insert(egui::FontFamily::Name(widgets::DISPLAY.into()), disp);
+    ctx.set_fonts(fonts);
 }
 
 /// Theme with every colour dimmed, for stale or missing data.

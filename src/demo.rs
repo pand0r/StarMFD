@@ -163,8 +163,8 @@ impl Sim {
                 tracked_contract: Some(ActorContract {
                     revision: 1,
                     details: Some(ContractDetails {
-                        title: "Frachtlieferung nach Everus Harbor".into(),
-                        current_objective: Some(ContractObjective { text: "Ladung abholen".into() }),
+                        title: "Cargo delivery to Everus Harbor".into(),
+                        current_objective: Some(ContractObjective { text: "Pick up cargo".into() }),
                         objectives_total: 3,
                         objectives_completed: 1,
                         ..Default::default()
@@ -193,7 +193,7 @@ impl Sim {
 
         let vehicle = seated.then(|| VehicleFrame {
             state: Some(VehicleState {
-                name: if ground { "Cyclone" } else { "Demo-Schiff" }.into(),
+                name: if ground { "Cyclone" } else { "Demo ship" }.into(),
                 class_name: String::new(),
                 manufacturer: if ground { "Tumbril".into() } else { self.manufacturer.clone() },
                 r#type: if ground { VehicleType::Ground } else { VehicleType::Spaceship } as i32,
@@ -276,7 +276,7 @@ impl Sim {
         let weapons = matches!(s, Scenario::Pilot | Scenario::Gunner).then(|| WeaponsFrame {
             settings: Some(WeaponsSettings { gimbals_locked: self.gimbals, staggered_fire: true, ..Default::default() }),
             preset_index: 0,
-            preset_name: "Alle Waffen".into(),
+            preset_name: "All weapons".into(),
             weapons: ["Size 3 Laser Repeater", "Size 3 Laser Repeater", "Size 2 Ballistic Cannon"]
                 .iter()
                 .enumerate()

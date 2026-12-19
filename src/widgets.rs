@@ -1,12 +1,13 @@
 //! Graphical tiles: shield faces, flight dial, heading tape, warning panel, vitals rings and more.
 
-use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use sc_telemetry_proto::v1::{
     countermeasures::CountermeasureType, vehicle_annunciator::AnnunciatorState, QuantumTravelState,
     VehicleType,
 };
 
 use crate::context::Frame;
+use crate::i18n::tr;
 use crate::pages::{actor, distance, instr, ratio, veh};
 use crate::theme::{GaugeStyle, Theme};
 
@@ -64,6 +65,19 @@ struct Sizes {
 
 fn font(size: f32) -> FontId {
     FontId::proportional(size)
+}
+
+/// Font family name of the display font (numbers, headlines), registered in `ui::install_fonts`.
+pub const DISPLAY: &str = "display";
+
+pub fn display(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(DISPLAY.into()))
+}
+
+/// Value arc with a soft glow underneath.
+fn glow_arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, width: f32, col: Color32) {
+    arc(p, c, r, a0, a1, Stroke::new(width * 2.2, col.gamma_multiply(0.18)));
+    arc(p, c, r, a0, a1, Stroke::new(width, col));
 }
 
 fn level_col(th: &Theme, v: f32) -> Color32 {
@@ -126,7 +140,7 @@ fn shields(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
             arc(p, c, ring, *a0, *a1, Stroke::new(width, track(th)));
             if *val > 0.0 {
                 let col = level_col(th, *val).gamma_multiply(0.35 + 0.65 * val);
-                arc(p, c, ring, *a0, *a1, Stroke::new(width, col));
+                glow_arc(p, c, ring, *a0, *a1, width, col);
             }
             if faces.len() > 1 {
                 let mid = ((a0 + a1) / 2.0).to_radians();
@@ -137,7 +151,7 @@ fn shields(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         if faces.len() > 1 {
             glyph = rad * 0.32;
         }
-        p.text(body.right_top(), Align2::RIGHT_TOP, format!("{:.0}%", sh.level * 100.0), font(s.big), th.text);
+        p.text(body.right_top(), Align2::RIGHT_TOP, format!("{:.0}%", sh.level * 100.0), display(s.big), th.text);
     }
 
     // ship glyph, filled by hull health; two triangles because the arrow shape is concave
@@ -152,7 +166,7 @@ fn shields(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     p.add(Shape::closed_line(vec![nose, right, tail, left], stroke));
     if let Some(h) = v.health {
         let at = pos2(body.left(), body.bottom());
-        p.text(at, Align2::LEFT_BOTTOM, format!("HÜLLE {:.0}%", h * 100.0), font(s.small), level_col(th, h));
+        p.text(at, Align2::LEFT_BOTTOM, format!("{} {:.0}%", tr("HÜLLE"), h * 100.0), font(s.small), level_col(th, h));
     }
 }
 
@@ -170,7 +184,7 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let ratio = (i.speed / max).clamp(0.0, 1.0);
     arc(p, c, r, 135.0, 405.0, Stroke::new(width, track(th)));
     if ratio > 0.0 {
-        arc(p, c, r, 135.0, 135.0 + 270.0 * ratio, Stroke::new(width, th.primary));
+        glow_arc(p, c, r, 135.0, 135.0 + 270.0 * ratio, width, th.primary);
     }
     for k in 0..=10 {
         let a = (135.0 + 27.0 * k as f32).to_radians();
@@ -185,7 +199,7 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
             arc(p, c, rb, 135.0, 135.0 + 270.0 * b.reserves.clamp(0.0, 1.0), Stroke::new(width * 0.45, col));
         }
     }
-    p.text(c, Align2::CENTER_CENTER, format!("{:.0}", i.speed), font(s.big * 1.2), th.text);
+    p.text(c, Align2::CENTER_CENTER, format!("{:.0}", i.speed), display(s.big * 1.2), th.text);
     p.text(c + vec2(0.0, s.big * 0.9), Align2::CENTER_CENTER, "m/s", font(s.small), th.primary);
 
     // right column: altitude readouts and vertical-speed bar
@@ -211,7 +225,7 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     for (k, (label, value)) in rows.iter().enumerate() {
         let y = col.top() + k as f32 * row_h;
         p.text(pos2(col.left(), y + row_h * 0.15), Align2::LEFT_TOP, *label, font(s.small), th.primary);
-        p.text(pos2(col.left(), y + row_h * 0.15 + s.small + 2.0), Align2::LEFT_TOP, value, font(s.big * 0.75), th.text);
+        p.text(pos2(col.left(), y + row_h * 0.15 + s.small + 2.0), Align2::LEFT_TOP, value, display(s.big * 0.75), th.text);
     }
 }
 
@@ -240,13 +254,13 @@ fn heading(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
                 270 => "W".to_string(),
                 n => format!("{:02}", n / 10),
             };
-            p.text(pos2(x, base - len - 2.0), Align2::CENTER_BOTTOM, label, font(s.small), th.text);
+            p.text(pos2(x, base - len - 2.0), Align2::CENTER_BOTTOM, tr(&label), font(s.small), th.text);
         }
     }
     let c = body.center().x;
     let m = tick * 0.5;
     p.add(Shape::convex_polygon(vec![pos2(c, base - m), pos2(c + m * 0.7, base), pos2(c - m * 0.7, base)], th.accent, Stroke::NONE));
-    p.text(pos2(c, body.top()), Align2::CENTER_TOP, format!("{hdg:03.0}°"), font(s.big), th.accent);
+    p.text(pos2(c, body.top()), Align2::CENTER_TOP, format!("{hdg:03.0}°"), display(s.big), th.accent);
 }
 
 fn fuel(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
@@ -265,7 +279,7 @@ fn fuel(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     for (k, (label, v)) in rows.iter().enumerate() {
         let y = body.top() + k as f32 * row_h + row_h / 2.0;
         p.text(pos2(body.left(), y), Align2::LEFT_CENTER, *label, font(s.small), th.primary);
-        p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", v * 100.0), font(s.small * 1.2), th.text);
+        p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", v * 100.0), display(s.small), th.text);
         let h = (row_h * 0.38).clamp(5.0, 14.0);
         let r = Rect::from_min_max(pos2(body.left() + label_w, y - h / 2.0), pos2(body.right() - pct_w, y + h / 2.0));
         bar(p, r, *v, level_col(th, *v), th);
@@ -320,7 +334,7 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         QuantumTravelState::Cooldown => ("COOLDOWN", th.warn),
         _ => ("—", th.text),
     };
-    p.text(body.left_top(), Align2::LEFT_TOP, state, font(s.big), col);
+    p.text(body.left_top(), Align2::LEFT_TOP, tr(state), display(s.big * 0.8), col);
     if let Some(d) = &q.destination {
         p.text(pos2(body.left(), body.top() + s.big + 2.0), Align2::LEFT_TOP, &d.display_name, font(s.small * 1.1), th.text);
     }
@@ -337,7 +351,7 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let h = (body.height() * 0.1).clamp(4.0, 8.0);
     for (k, (label, v)) in [("SPOOL", q.spool_ratio), ("KAL", q.calibration_ratio)].iter().enumerate() {
         let y = body.bottom() - (1 - k) as f32 * (h + s.small * 0.9) - h;
-        p.text(pos2(body.left(), y + h / 2.0), Align2::LEFT_CENTER, *label, font(s.small * 0.85), th.primary);
+        p.text(pos2(body.left(), y + h / 2.0), Align2::LEFT_CENTER, tr(label), font(s.small * 0.85), th.primary);
         bar(p, Rect::from_min_max(pos2(body.left() + s.small * 4.0, y), pos2(body.right(), y + h)), *v, th.accent, th);
     }
 }
@@ -402,7 +416,7 @@ fn vitals(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         }
         arc(p, c, r, -90.0, 270.0, Stroke::new(width, track(th)));
         if *val > 0.0 {
-            arc(p, c, r, -90.0, -90.0 + 360.0 * val, Stroke::new(width, level_col(th, *val)));
+            glow_arc(p, c, r, -90.0, -90.0 + 360.0 * val, width, level_col(th, *val));
         }
     }
     let legend = Rect::from_min_max(pos2(body.left() + d + 12.0, body.top()), body.right_bottom());
@@ -410,8 +424,8 @@ fn vitals(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     for (k, (label, val)) in rings.iter().enumerate() {
         let y = legend.top() + k as f32 * row_h + row_h / 2.0;
         p.circle_filled(pos2(legend.left() + 4.0, y), 4.0, level_col(th, *val));
-        p.text(pos2(legend.left() + 14.0, y), Align2::LEFT_CENTER, *label, font(s.small), th.primary);
-        p.text(pos2(legend.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", val * 100.0), font(s.small * 1.4), th.text);
+        p.text(pos2(legend.left() + 14.0, y), Align2::LEFT_CENTER, tr(label), font(s.small), th.primary);
+        p.text(pos2(legend.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", val * 100.0), display(s.small * 1.2), th.text);
     }
 }
 
@@ -438,7 +452,7 @@ fn pulse(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
         .collect();
     p.add(Shape::line(pts, Stroke::new(1.5, th.primary)));
     let col = if bpm > 150.0 || bpm < 40.0 { th.warn } else { th.text };
-    p.text(pos2(body.right(), body.center().y), Align2::RIGHT_CENTER, format!("{bpm:.0}"), font(s.big * 1.2), col);
+    p.text(pos2(body.right(), body.center().y), Align2::RIGHT_CENTER, format!("{bpm:.0}"), display(s.big * 1.2), col);
     p.text(pos2(body.right(), body.center().y + s.big * 0.8), Align2::RIGHT_TOP, "bpm", font(s.small), th.primary);
 }
 
@@ -480,7 +494,7 @@ fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
             p.circle_stroke(node, rad, Stroke::new(1.5, th.text.gamma_multiply(0.35)));
         }
         let col = if *on { th.text } else { th.text.gamma_multiply(0.45) };
-        p.text(pos2(r.center().x, r.bottom()), Align2::CENTER_BOTTOM, *label, font((s.small * 0.9).min(w / 5.0)), col);
+        p.text(pos2(r.center().x, r.bottom()), Align2::CENTER_BOTTOM, tr(label), font((s.small * 0.9).min(w / 5.0)), col);
     }
 }
 

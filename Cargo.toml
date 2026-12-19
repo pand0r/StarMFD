@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 eframe = { version = "0.38.1", features = ["persistence"] }
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
 sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
 sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "time", "sync", "macros"] }

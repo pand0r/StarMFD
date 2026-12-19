@@ -109,7 +109,7 @@ impl Session {
             return;
         }
         let Some(link) = self.rx.channel.borrow().clone() else {
-            let _ = tx.send(format!("{name}: nicht verbunden"));
+            let _ = tx.send(format!("{name}: {}", crate::i18n::tr("nicht verbunden")));
             return;
         };
         rt.spawn(async move {

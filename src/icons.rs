@@ -1,0 +1,109 @@
+//! Official Star Citizen UI icons (CIG asset licence, see assets/icons/LICENSE.md), white SVGs
+//! that the tiles tint in the theme colour.
+
+use eframe::egui::{include_image, ImageSource};
+
+use crate::pages::Tile;
+
+macro_rules! icon {
+    ($name:literal) => {
+        include_image!(concat!("../assets/icons/", $name, ".svg"))
+    };
+}
+
+pub fn for_tile(t: &Tile) -> Option<ImageSource<'static>> {
+    let key = t.action.unwrap_or(t.label);
+    Some(match key {
+        "v_toggle_landing_system" => icon!("v_toggle_landing_system"),
+        "v_master_mode_cycle" => icon!("v_master_mode_cycle"),
+        "v_operator_mode_cycle_forward" => icon!("v_operator_mode_cycle_forward"),
+        "v_invoke_ping" => icon!("v_invoke_ping"),
+        "v_lights" => icon!("v_lights"),
+        "v_vtol_toggle" => icon!("v_vtol_toggle"),
+        "v_flightready" => icon!("v_flightready"),
+        "v_atc_request" => icon!("v_atc_request"),
+        "v_toggle_docking_request" => icon!("v_toggle_docking_request"),
+        "v_target_hail" => icon!("v_target_hail"),
+        "v_toggle_all_doors" => icon!("v_toggle_all_doors"),
+        "v_power_toggle" => icon!("v_power_toggle"),
+        "v_power_toggle_thrusters" => icon!("v_power_toggle_thrusters"),
+        "v_power_toggle_weapons" => icon!("v_power_toggle_weapons"),
+        "v_power_toggle_shields" => icon!("v_power_toggle_shields"),
+        "v_toggle_all_doorlocks" => icon!("v_toggle_all_doorlocks"),
+        "v_toggle_all_portlocks" => icon!("v_toggle_all_portlocks"),
+        "v_light_amplification_toggle" => icon!("v_light_amplification_toggle"),
+        "v_weapon_gimbals_state_toggle" => icon!("v_weapon_gimbals_state_toggle"),
+        "v_weapon_staggered_fire_toggle" => icon!("v_weapon_staggered_fire_toggle"),
+        "v_weapon_pip_prec_line_toggle" => icon!("v_weapon_pip_prec_line_toggle"),
+        "v_weapon_pip_toggle_lead_lag" => icon!("v_weapon_pip_toggle_lead_lag"),
+        "v_weapon_pip_fade_toggle" => icon!("v_weapon_pip_fade_toggle"),
+        "v_weapon_ui_scale_toggle" => icon!("v_weapon_ui_scale_toggle"),
+        "v_set_guns_mode" => icon!("v_set_guns_mode"),
+        "v_ifcs_vector_decoupling_toggle" => icon!("v_ifcs_vector_decoupling_toggle"),
+        "v_ifcs_toggle_esp" => icon!("v_ifcs_toggle_esp"),
+        "v_ifcs_toggle_gforce_safety" => icon!("v_ifcs_toggle_gforce_safety"),
+        "v_ifcs_speed_limiter_toggle" => icon!("v_ifcs_speed_limiter_toggle"),
+        "v_ifcs_proximity_assist_toggle" => icon!("v_ifcs_proximity_assist_toggle"),
+        "v_ifcs_stability_toggle" => icon!("v_ifcs_stability_toggle"),
+        "v_ifcs_core_toggle" => icon!("v_ifcs_core_toggle"),
+        "v_ifcs_gravity_compensation_toggle" => icon!("v_ifcs_gravity_compensation_toggle"),
+        "v_ifcs_wind_compensation_toggle" => icon!("v_ifcs_wind_compensation_toggle"),
+        "v_ifcs_command_toggle" => icon!("v_ifcs_command_toggle"),
+        "v_flight_advanced_hud_toggle" => icon!("v_flight_advanced_hud_toggle"),
+        "v_ifcs_speed_limiter_up" => icon!("v_ifcs_speed_limiter_up"),
+        "v_ifcs_speed_limiter_down" => icon!("v_ifcs_speed_limiter_down"),
+        "v_ifcs_reset_gmeter_max" | "v_salvage_reset_gimbal" | "v_salvage_cycle_modifiers_focused" => icon!("reset"),
+        "mobiglas" => icon!("mobiglas"),
+        "v_starmap" => icon!("v_starmap"),
+        "toggle_flashlight" => icon!("toggle_flashlight"),
+        "toggleEquipHelmet" => icon!("toggleEquipHelmet"),
+        "visor_wipe" => icon!("visor_wipe"),
+        "v_set_mining_mode" => icon!("v_set_mining_mode"),
+        "v_toggle_mining_laser_type" => icon!("v_toggle_mining_laser_type"),
+        "v_mining_use_consumable1" | "v_mining_use_consumable2" | "v_mining_use_consumable3" => icon!("consumable"),
+        "v_mining_use_permanent_modifier" => icon!("v_mining_use_permanent_modifier"),
+        "v_jettison_volatile_cargo" => icon!("v_jettison_volatile_cargo"),
+        "v_set_salvage_mode" => icon!("v_set_salvage_mode"),
+        "v_salvage_toggle_gimbal_mode" => icon!("v_salvage_toggle_gimbal_mode"),
+        "v_salvage_increase_beam_spacing" | "v_salvage_decrease_beam_spacing" => icon!("beam_spacing"),
+        "v_salvage_toggle_beam_spacing_axis" => icon!("v_salvage_toggle_beam_spacing_axis"),
+        "tractor_beam_vehicle_increase_distance" => icon!("tractor_beam_vehicle_increase_distance"),
+        "tractor_beam_vehicle_decrease_distance" => icon!("tractor_beam_vehicle_decrease_distance"),
+        "v_set_scan_mode" => icon!("v_set_scan_mode"),
+        "v_scanning_trigger_scan" => icon!("v_scanning_trigger_scan"),
+        "v_inc_scan_focus_level" | "v_dec_scan_focus_level" => icon!("scan_focus"),
+        // emotes share the game's three emote icons
+        "emote_wave" | "emote_greet" | "emote_salute" | "emote_agree" | "emote_disagree" | "emote_point"
+        | "emote_come" | "emote_wait" | "emote_bow" | "emote_atease" | "emote_attention" => icon!("emote_hand"),
+        "emote_clap" | "emote_cheer" | "emote_laugh" | "emote_dance" | "emote_whistle" | "emote_flex" => {
+            icon!("emote_favourite")
+        }
+        "emote_sit" => icon!("emote_user"),
+        // read-only tiles, keyed by their label
+        "Körper" => icon!("temperature"),
+        "Strahlung" => icon!("radiation"),
+        "Ort" => icon!("location"),
+        "CrimeStat" => icon!("crimestat"),
+        "Atembar" => icon!("oxygen"),
+        "Schwerkraft" => icon!("gravity"),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_action_with_an_icon_file_resolves() {
+        // Spot checks: a toggle, a button, an emote and a label-keyed tile.
+        use crate::pages::{tiles, PageId};
+        let all: Vec<Tile> = [PageId::Pilot, PageId::Social, PageId::SelfPage].into_iter().flat_map(tiles).collect();
+        for key in ["v_toggle_landing_system", "v_invoke_ping", "emote_wave"] {
+            let t = all.iter().find(|t| t.action == Some(key)).expect(key);
+            assert!(for_tile(t).is_some(), "{key}");
+        }
+        let body = all.iter().find(|t| t.label == "Körper").unwrap();
+        assert!(for_tile(body).is_some());
+    }
+}

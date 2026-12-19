@@ -2,6 +2,8 @@
 
 mod context;
 mod demo;
+mod i18n;
+mod icons;
 mod pages;
 mod telemetry;
 mod theme;
