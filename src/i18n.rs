@@ -179,6 +179,9 @@ fn german(en: &str) -> Option<&'static str> {
         "Show MFDs here" => "MFDs hier zeigen",
         // settings and demo
         "Settings" => "Einstellungen",
+        "Display" => "Anzeige",
+        "Game" => "Spiel",
+        "Close" => "Schließen",
         "Address" => "Adresse",
         "Connect" => "Verbinden",
         "Language" => "Sprache",

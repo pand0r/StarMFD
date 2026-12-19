@@ -344,7 +344,7 @@ impl eframe::App for App {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(th.bg).inner_margin(16))
                 .show(ui, |ui| self.server_view(ui, &th, frame.as_ref()));
-            self.settings(&ctx);
+            self.settings(&ctx, &th);
             return;
         }
 
@@ -398,7 +398,7 @@ impl eframe::App for App {
                 }
             });
 
-        self.settings(&ctx);
+        self.settings(&ctx, &th);
     }
 }
 
@@ -924,106 +924,120 @@ impl App {
         }
     }
 
-    fn settings(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_settings;
+    /// Settings as a side sheet that slides in from the right over a dimmed backdrop.
+    fn settings(&mut self, ctx: &egui::Context, th: &Theme) {
+        let k = ease(ctx.animate_bool_with_time(egui::Id::unique("settings_open"), self.show_settings, 0.25));
+        if k <= 0.001 {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.show_settings = false;
+        }
+        let screen = ctx.content_rect();
+        let room = Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - BAR_H));
+        let w = (room.width() * 0.42).clamp(420.0, 600.0).min(room.width());
+        let sheet = Rect::from_min_size(pos2(room.right() - w * k, room.top()), vec2(w, room.height()));
+
+        egui::Area::new(egui::Id::unique("settings_dim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(room.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                ui.painter().rect_filled(room, 0.0, Color32::BLACK.gamma_multiply(0.55 * k));
+                if ui.allocate_rect(room, Sense::click()).clicked() {
+                    self.show_settings = false;
+                }
+            });
+
         #[cfg(not(target_arch = "wasm32"))]
         let mut reconnect = false;
         let mut demo_to = None;
-        egui::Window::new(tr("Settings"))
-            .id(egui::Id::unique("settings_window"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-12.0, -(BAR_H + 12.0)))
+        egui::Area::new(egui::Id::unique("settings_sheet"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(sheet.min)
+            .constrain(false)
             .show(ctx, |ui| {
-                // the QR code makes it taller than small windows; title bar and status bar stay free
-                egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - BAR_H - 80.0).show(ui, |ui| {
-                    ui.spacing_mut().interact_size.y = 32.0;
-                    egui::Grid::new("settings").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
-                        ui.label(tr("Language"));
+                // swallows clicks on empty parts of the sheet, so they don't reach the backdrop
+                ui.interact(sheet, egui::Id::unique("settings_body"), Sense::click());
+                sheet_bg(ui.painter(), sheet, th);
+                let inner = sheet.shrink2(vec2(28.0, 0.0));
+                ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+                    sheet_style(ui, th);
+                    if sheet_header(ui, th) {
+                        self.show_settings = false;
+                    }
+                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        section(ui, th, tr("Display"));
+                        caption(ui, th, tr("Language"));
                         let mut de = i18n::is_german();
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut de, false, "English");
-                            ui.radio_value(&mut de, true, "Deutsch");
-                        });
-                        i18n::set_german(de);
-                        ui.end_row();
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            self.connection_rows(ui, &mut reconnect);
-                            ui.label(tr("Server mode"));
-                            let h = &mut self.host;
-                            if ui.checkbox(&mut h.headless, tr("no MFDs here, only serve the iPad")).changed() && h.headless && !h.web_on {
-                                h.web_on = true;
-                                h.start_web(&self.session);
-                            }
-                            ui.end_row();
+                        if segmented(ui, th, &mut de, &[(false, "English"), (true, "Deutsch")]) {
+                            i18n::set_german(de);
                         }
-                        ui.label(tr("MFDs per window"));
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut self.one_panel, false, "Auto (1–3)");
-                            ui.radio_value(&mut self.one_panel, true, "1");
-                        });
-                        ui.end_row();
-                        ui.label(tr("Debug info"));
-                        ui.vertical(|ui| {
-                            ui.checkbox(&mut self.show_debug, tr("show (FPS, server, network)"));
-                            ui.checkbox(&mut self.monitor.smooth, tr("Smooth Motion on (FPS × 2)"));
-                        });
-                        ui.end_row();
-                        ui.label(tr("Demo mode"));
+                        caption(ui, th, tr("MFDs per window"));
+                        segmented(ui, th, &mut self.one_panel, &[(false, "Auto (1–3)"), (true, "1")]);
+                        ui.add_space(4.0);
+                        toggle(ui, th, &mut self.show_debug, tr("Debug info"), Some(tr("show (FPS, server, network)")));
+                        toggle(ui, th, &mut self.monitor.smooth, tr("Smooth Motion on (FPS × 2)"), None);
+
+                        section(ui, th, tr("Game"));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.connection_rows(ui, th, &mut reconnect);
                         let mut demo = self.session.is_demo();
-                        if ui.checkbox(&mut demo, tr("without the game")).changed() {
+                        if toggle(ui, th, &mut demo, tr("Demo mode"), Some(tr("without the game"))) {
                             demo_to = Some(demo);
-                        }
-                        ui.end_row();
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            ui.label("Updates");
-                            ui.horizontal(|ui| {
-                                let h = &mut self.host;
-                                if ui.checkbox(&mut h.check_updates, tr("check at startup")).changed() && h.check_updates {
-                                    h.updater.check();
-                                }
-                                ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).weak());
-                            });
-                            ui.end_row();
                         }
                         if let Some((mut scenario, mut maker)) = self.session.demo_params() {
                             let before = (scenario, maker.clone());
-                            ui.label(tr("Situation"));
+                            caption(ui, th, tr("Situation"));
                             egui::ComboBox::from_id_salt("scenario")
+                                .width(ui.available_width())
                                 .selected_text(tr(scenario.label()))
                                 .show_ui(ui, |ui| {
                                     for s in Scenario::ALL {
                                         ui.selectable_value(&mut scenario, s, tr(s.label()));
                                     }
                                 });
-                            ui.end_row();
-                            ui.label(tr("Manufacturer"));
+                            caption(ui, th, tr("Manufacturer"));
                             let current = tr(&maker).to_string();
-                            egui::ComboBox::from_id_salt("maker").selected_text(current).show_ui(ui, |ui| {
-                                for (_, t) in theme::THEMES {
-                                    ui.selectable_value(&mut maker, t.name.to_string(), t.name);
-                                }
-                                ui.selectable_value(&mut maker, "Unknown".to_string(), tr("Unknown"));
-                            });
-                            ui.end_row();
+                            egui::ComboBox::from_id_salt("maker")
+                                .width(ui.available_width())
+                                .selected_text(current)
+                                .show_ui(ui, |ui| {
+                                    for (_, t) in theme::THEMES {
+                                        ui.selectable_value(&mut maker, t.name.to_string(), t.name);
+                                    }
+                                    ui.selectable_value(&mut maker, "Unknown".to_string(), tr("Unknown"));
+                                });
                             if (scenario, &maker) != (before.0, &before.1) {
                                 self.session.set_demo_params(scenario, maker);
                             }
                         }
+
                         #[cfg(not(target_arch = "wasm32"))]
-                        self.web_rows(ui);
+                        {
+                            section(ui, th, "iPad / Browser");
+                            self.web_server(ui, th);
+                            let h = &mut self.host;
+                            if toggle(ui, th, &mut h.headless, tr("Server mode"), Some(tr("no MFDs here, only serve the iPad")))
+                                && h.headless
+                                && !h.web_on
+                            {
+                                h.web_on = true;
+                                h.start_web(&self.session);
+                            }
+
+                            section(ui, th, "Updates");
+                            if toggle(ui, th, &mut h.check_updates, tr("check at startup"), None) && h.check_updates {
+                                h.updater.check();
+                            }
+                            ui.add_space(12.0);
+                            caption(ui, th, tr("Several windows: start StarMFD again with --profile <name>."));
+                        }
+                        ui.add_space(20.0);
                     });
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(tr("Several windows: start StarMFD again with --profile <name>.")).small());
-                    }
                 });
             });
-        self.show_settings = open;
         if let Some(on) = demo_to {
             self.set_demo(on);
         }
@@ -1035,41 +1049,41 @@ impl App {
 
     /// Game address and passphrase; the passphrase never leaves the PC.
     #[cfg(not(target_arch = "wasm32"))]
-    fn connection_rows(&mut self, ui: &mut Ui, reconnect: &mut bool) {
-        ui.label(tr("Address"));
-        ui.text_edit_singleline(&mut self.host.addr);
-        ui.end_row();
-        ui.label("Passphrase");
-        ui.add(egui::TextEdit::singleline(&mut self.host.passphrase).password(true));
-        ui.end_row();
-        ui.label("");
-        if ui.button(tr("Connect")).clicked() {
+    fn connection_rows(&mut self, ui: &mut Ui, th: &Theme, reconnect: &mut bool) {
+        caption(ui, th, tr("Address"));
+        ui.add(egui::TextEdit::singleline(&mut self.host.addr).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
+        caption(ui, th, "Passphrase");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.host.passphrase)
+                .password(true)
+                .desired_width(f32::INFINITY)
+                .margin(vec2(10.0, 8.0)),
+        );
+        ui.add_space(4.0);
+        let connect = egui::Button::new(egui::RichText::new(tr("Connect").to_uppercase()).font(display(15.0)).color(th.text))
+            .fill(th.primary.gamma_multiply(0.3))
+            .stroke(Stroke::new(1.0, th.primary))
+            .min_size(vec2(ui.available_width(), 42.0));
+        if ui.add(connect).clicked() {
             *reconnect = true;
         }
-        ui.end_row();
+        ui.add_space(4.0);
     }
 
     /// Web server for the iPad: switch, URL and a QR code to scan.
     #[cfg(not(target_arch = "wasm32"))]
-    fn web_rows(&mut self, ui: &mut Ui) {
-        ui.label("iPad / Browser");
-        ui.vertical(|ui| self.web_server(ui));
-        ui.end_row();
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn web_server(&mut self, ui: &mut Ui) {
-        if ui.checkbox(&mut self.host.web_on, tr("serve on the local network")).changed() {
+    fn web_server(&mut self, ui: &mut Ui, th: &Theme) {
+        if toggle(ui, th, &mut self.host.web_on, tr("serve on the local network"), None) {
             self.host.start_web(&self.session);
         }
         if let Some(w) = &self.host.web {
-            ui.label(egui::RichText::new(&w.url).monospace());
+            ui.label(egui::RichText::new(&w.url).monospace().color(th.accent));
             qr_code(ui, &w.url);
             ui.label(egui::RichText::new(tr("Scan with the iPad camera, then Share › Add to Home Screen.")).small());
             ui.label(format!("{}: {}", tr("iPads connected"), w.clients()));
         }
         if let Some(e) = &self.host.web_error {
-            ui.label(egui::RichText::new(e).color(Color32::from_rgb(255, 90, 90)));
+            ui.label(egui::RichText::new(e).color(th.alert));
         }
     }
 
@@ -1081,7 +1095,7 @@ impl App {
                 ui.label(egui::RichText::new(tr("SERVER MODE")).font(display(22.0)).color(th.primary));
                 ui.label(tr("The MFDs are shown on the iPad."));
                 ui.add_space(12.0);
-                self.web_server(ui);
+                self.web_server(ui, th);
                 ui.add_space(8.0);
                 if ui.button(tr("Show MFDs here")).clicked() {
                     self.host.headless = false;
@@ -1304,6 +1318,158 @@ fn frame_shape(ui: &Ui, r: Rect, th: &Theme, fill: Color32, edge: Color32, glow:
         painter.add(Shape::closed_line(pts.clone(), Stroke::new(th.stroke + 4.0, edge.gamma_multiply(0.25 * glow))));
     }
     painter.add(Shape::closed_line(pts, Stroke::new(th.stroke, edge)));
+}
+
+/// Background of the settings sheet: opaque panel, HUD grid, glowing left edge with accent ticks.
+fn sheet_bg(p: &egui::Painter, r: Rect, th: &Theme) {
+    p.rect_filled(r, 0.0, th.bg.lerp_to_gamma(th.panel, 0.5));
+    hud_grid(p, r, th.primary);
+    let glow = Rect::from_min_size(r.min, vec2(48.0, r.height()));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(glow.left_top(), th.primary.gamma_multiply(0.14));
+    mesh.colored_vertex(glow.right_top(), Color32::TRANSPARENT);
+    mesh.colored_vertex(glow.right_bottom(), Color32::TRANSPARENT);
+    mesh.colored_vertex(glow.left_bottom(), th.primary.gamma_multiply(0.14));
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(Shape::mesh(mesh));
+    p.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.5, th.primary));
+    for y in [r.top(), r.bottom() - 90.0] {
+        p.line_segment([pos2(r.left() + 1.5, y), pos2(r.left() + 1.5, y + 90.0)], Stroke::new(4.0, th.accent));
+    }
+}
+
+/// Bigger type and theme-coloured, slightly angular controls inside the settings sheet.
+fn sheet_style(ui: &mut Ui, th: &Theme) {
+    let st = ui.style_mut();
+    st.text_styles.insert(egui::TextStyle::Body, FontId::proportional(17.0));
+    st.text_styles.insert(egui::TextStyle::Button, FontId::proportional(17.0));
+    st.text_styles.insert(egui::TextStyle::Small, FontId::proportional(13.5));
+    st.text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(15.0));
+    st.spacing.interact_size.y = 40.0;
+    st.spacing.item_spacing = vec2(10.0, 8.0);
+    st.spacing.button_padding = vec2(12.0, 8.0);
+    let v = &mut st.visuals;
+    v.extreme_bg_color = th.bg;
+    v.selection.stroke = Stroke::new(1.5, th.accent);
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = egui::CornerRadius::same(2);
+    }
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, th.primary.gamma_multiply(0.4));
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, th.primary);
+}
+
+/// Title, version and close button; true when the close button was clicked.
+fn sheet_header(ui: &mut Ui, th: &Theme) -> bool {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::hover());
+    let close = Rect::from_center_size(pos2(r.right() - 20.0, r.top() + 40.0), vec2(40.0, 40.0));
+    let resp = ui.interact(close, egui::Id::unique("settings_close"), Sense::click());
+    let p = ui.painter();
+    let title = tr("Settings").to_uppercase();
+    let room = close.left() - r.left() - 16.0;
+    let size = (24.0 * room / p.layout_no_wrap(title.clone(), display(24.0), th.primary).size().x.max(1.0)).clamp(12.0, 24.0);
+    p.text(pos2(r.left(), r.top() + 32.0), Align2::LEFT_CENTER, title, display(size), th.primary);
+    p.text(
+        pos2(r.left(), r.top() + 58.0),
+        Align2::LEFT_CENTER,
+        concat!("StarMFD v", env!("CARGO_PKG_VERSION")),
+        FontId::proportional(13.5),
+        th.text.gamma_multiply(0.5),
+    );
+    let col = if resp.hovered() { th.accent } else { th.text.gamma_multiply(0.7) };
+    if resp.hovered() {
+        p.add(Shape::convex_polygon(outline(close, th.corner), th.primary.gamma_multiply(0.15), Stroke::new(1.0, th.primary)));
+    }
+    let x = close.shrink(13.0);
+    p.line_segment([x.left_top(), x.right_bottom()], Stroke::new(2.0, col));
+    p.line_segment([x.right_top(), x.left_bottom()], Stroke::new(2.0, col));
+    p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, th.primary.gamma_multiply(0.35)));
+    p.line_segment([r.left_bottom(), r.left_bottom() + vec2(64.0, 0.0)], Stroke::new(2.5, th.accent));
+    resp.on_hover_text(tr("Close")).clicked()
+}
+
+/// Section heading: accent marker, display font, rule to the right edge.
+fn section(ui: &mut Ui, th: &Theme, title: &str) {
+    ui.add_space(18.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    let p = ui.painter();
+    let y = r.center().y;
+    p.rect_filled(Rect::from_min_size(pos2(r.left(), y - 7.0), vec2(4.0, 14.0)), 0.0, th.accent);
+    let g = p.layout_no_wrap(title.to_uppercase(), display(14.0), th.primary);
+    let end = r.left() + 14.0 + g.size().x;
+    p.galley(pos2(r.left() + 14.0, y - g.size().y / 2.0), g, th.primary);
+    if end + 12.0 < r.right() {
+        p.line_segment([pos2(end + 12.0, y), pos2(r.right(), y)], Stroke::new(1.0, th.primary.gamma_multiply(0.3)));
+    }
+    ui.add_space(4.0);
+}
+
+fn caption(ui: &mut Ui, th: &Theme, text: &str) {
+    ui.add_space(2.0);
+    ui.label(egui::RichText::new(text).size(13.5).color(th.text.gamma_multiply(0.6)));
+}
+
+/// Settings row with a sliding switch in the theme's corner style; true when it was flipped.
+fn toggle(ui: &mut Ui, th: &Theme, on: &mut bool, label: &str, hint: Option<&str>) -> bool {
+    let w = ui.available_width();
+    let sw = vec2(50.0, 26.0);
+    let text_w = w - sw.x - 32.0;
+    let title = ui.painter().layout(label.to_string(), FontId::proportional(17.0), th.text, text_w);
+    let sub = hint.map(|h| ui.painter().layout(h.to_string(), FontId::proportional(13.5), th.text.gamma_multiply(0.55), text_w));
+    let text_h = title.size().y + sub.as_ref().map_or(0.0, |g| g.size().y + 3.0);
+    let (r, mut resp) = ui.allocate_exact_size(vec2(w, (text_h + 20.0).max(50.0)), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, label));
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.15);
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(r, 2.0, th.primary.gamma_multiply(0.08));
+    }
+    let mut y = r.center().y - text_h / 2.0;
+    let title_h = title.size().y;
+    p.galley(pos2(r.left() + 10.0, y), title, th.text);
+    y += title_h + 3.0;
+    if let Some(g) = sub {
+        p.galley(pos2(r.left() + 10.0, y), g, th.text);
+    }
+    let s = Rect::from_center_size(pos2(r.right() - 10.0 - sw.x / 2.0, r.center().y), sw);
+    let edge = th.primary.gamma_multiply(0.5).lerp_to_gamma(th.accent, t);
+    p.add(Shape::convex_polygon(outline(s, th.corner), th.bg.lerp_to_gamma(th.accent.gamma_multiply(0.45), t), Stroke::new(1.0, edge)));
+    let knob = Rect::from_center_size(pos2(egui::lerp(s.left() + 13.0..=s.right() - 13.0, t), s.center().y), vec2(18.0, 18.0));
+    if t > 0.01 {
+        p.circle_filled(knob.center(), 15.0, th.accent.gamma_multiply(0.18 * t));
+    }
+    p.add(Shape::convex_polygon(outline(knob, th.corner), th.text.gamma_multiply(0.6).lerp_to_gamma(th.text, t), Stroke::NONE));
+    resp.changed()
+}
+
+/// Segmented selector; the highlight slides to the chosen option. True on change.
+fn segmented<T: PartialEq + Copy>(ui: &mut Ui, th: &Theme, value: &mut T, options: &[(T, &str)]) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
+    let cw = r.width() / options.len() as f32;
+    let sel = options.iter().position(|(v, _)| v == value).unwrap_or(0);
+    let x = ui.ctx().animate_value_with_time(resp.id, sel as f32, 0.18);
+    let p = ui.painter();
+    p.add(Shape::convex_polygon(outline(r, th.corner), th.bg, Stroke::new(1.0, th.primary.gamma_multiply(0.4))));
+    let hi = Rect::from_min_size(pos2(r.left() + x * cw, r.top()), vec2(cw, r.height())).shrink(4.0);
+    p.add(Shape::convex_polygon(outline(hi, th.corner), th.primary.gamma_multiply(0.3), Stroke::new(1.0, th.primary)));
+    p.line_segment([pos2(hi.left() + 12.0, hi.bottom() - 4.0), pos2(hi.right() - 12.0, hi.bottom() - 4.0)], Stroke::new(2.0, th.accent));
+    let mut changed = false;
+    for (i, (v, label)) in options.iter().enumerate() {
+        let cell = Rect::from_min_size(pos2(r.left() + i as f32 * cw, r.top()), vec2(cw, r.height()));
+        let c = ui.interact(cell, resp.id.with(i), Sense::click());
+        c.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, v == value, *label));
+        if c.clicked() && v != value {
+            *value = *v;
+            changed = true;
+        }
+        let col = if i == sel { th.text } else { th.text.gamma_multiply(if c.hovered() { 0.85 } else { 0.55 }) };
+        p.text(cell.center(), Align2::CENTER_CENTER, *label, FontId::proportional(16.0), col);
+    }
+    changed
 }
 
 /// Faint HUD grid behind the panels.
