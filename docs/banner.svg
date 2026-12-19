@@ -14,7 +14,7 @@ text{font-family:Orb,"Segoe UI",sans-serif;}</style>
 <path d="M24,70 V46 L46,24 H120" fill="none" stroke="#5AA9FF" stroke-width="4"/>
 <path d="M1256,270 V294 L1234,316 H1160" fill="none" stroke="#5AA9FF" stroke-width="4"/>
 <text x="96" y="96" fill="#5AA9FF" font-size="15" letter-spacing="6" opacity=".85">MFD // SECONDARY DISPLAY</text>
-<text x="92" y="182" fill="#E6F1FF" font-size="84" letter-spacing="10" filter="url(#bloom)">STARMFD</text>
+<text x="92" y="182" fill="#E6F1FF" font-size="84" letter-spacing="10" filter="url(#bloom)">StarMFD</text>
 <rect x="96" y="204" width="560" height="2" fill="url(#scan)"/>
 <text x="96" y="238" fill="#E6F1FF" fill-opacity=".8" font-size="17" letter-spacing="4">MULTI-FUNCTION DISPLAYS FOR STAR CITIZEN</text>
 <rect x="96" y="262" width="22" height="6" rx="1" fill="#5AA9FF"/><rect x="126" y="262" width="22" height="6" rx="1" fill="#9CD45C"/><rect x="156" y="262" width="22" height="6" rx="1" fill="#FF9A2E"/><rect x="186" y="262" width="22" height="6" rx="1" fill="#4FC3FF"/><rect x="216" y="262" width="22" height="6" rx="1" fill="#E8D3A0"/><rect x="246" y="262" width="22" height="6" rx="1" fill="#3FE0B0"/><rect x="276" y="262" width="22" height="6" rx="1" fill="#7FA8FF"/><rect x="306" y="262" width="22" height="6" rx="1" fill="#FFC233"/><rect x="336" y="262" width="22" height="6" rx="1" fill="#FF6A4D"/><rect x="366" y="262" width="22" height="6" rx="1" fill="#B98CFF"/><rect x="396" y="262" width="22" height="6" rx="1" fill="#FF5C5C"/><rect x="426" y="262" width="22" height="6" rx="1" fill="#FF5FA2"/>
