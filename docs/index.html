@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StarMFD – cockpit screens for Star Citizen</title>
+<meta name="description" content="Free Windows app that turns a second screen, touch monitor or iPad into the cockpit panels of your Star Citizen ship.">
+<link rel="canonical" href="https://pand0r.github.io/StarMFD/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="StarMFD">
+<meta property="og:url" content="https://pand0r.github.io/StarMFD/">
+<meta property="og:title" content="StarMFD – cockpit screens for Star Citizen">
+<meta property="og:description" content="Turn a second screen or iPad into the cockpit panels of your ship. Free, unofficial, stays on your PC.">
+<!-- social.png is rendered from social.html -->
+<meta property="og:image" content="https://pand0r.github.io/StarMFD/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="StarMFD: cockpit screens for Star Citizen on your second monitor or iPad">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1254 1254'%3E%3Cpath fill='none' stroke='%230087ff' stroke-width='61' d='M528 1114 A497 497 0 0 1 144 510 M151 482 A497 497 0 0 1 887 203 M1055 374 A497 497 0 0 1 726 1114'/%3E%3Cpath fill='%23ffc233' d='M1025 105L1052 216 1157 243 1052 270 1025 375 998 270 893 243 998 216Z'/%3E%3Cpath fill='%2350afff' d='M627 294L935 950 627 822 319 950Z'/%3E%3Cpath fill='%23fff' d='M627 294L681 620 627 811 573 620Z'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#050A14">
+<style>
+@font-face { font-family: Orb; src: url(fonts/Orbitron-Medium.ttf) format("truetype"); font-display: swap; }
+@font-face { font-family: Saira; src: url(fonts/SairaCondensed-SemiBold.ttf) format("truetype"); font-display: swap; }
+
+:root {
+  --bg: #050A14; --panel: #0B1422; --line: #1C2A40;
+  --blue: #5AA9FF; --green: #3FE0B0; --amber: #FFC233; --red: #FF5C5C;
+  --text: #E6F1FF; --dim: #93A6C2;
+  --cut: 14px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 19px/1.55 Saira, "Segoe UI", system-ui, sans-serif; letter-spacing: .01em;
+  overflow-x: hidden;
+}
+/* grid + drifting stars behind everything */
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background:
+    linear-gradient(rgba(90,169,255,.05) 1px, transparent 1px) 0 0 / 40px 40px,
+    linear-gradient(90deg, rgba(90,169,255,.05) 1px, transparent 1px) 0 0 / 40px 40px;
+}
+.stars { position: fixed; inset: -50% 0 0 0; z-index: -1; pointer-events: none; opacity: .7;
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, #fff, transparent), radial-gradient(1px 1px at 72% 8%, #cfe6ff, transparent),
+    radial-gradient(1.5px 1.5px at 38% 42%, #fff, transparent), radial-gradient(1px 1px at 88% 36%, #fff, transparent),
+    radial-gradient(1px 1px at 22% 66%, #9fc9ff, transparent), radial-gradient(1.5px 1.5px at 58% 78%, #fff, transparent),
+    radial-gradient(1px 1px at 6% 92%, #fff, transparent), radial-gradient(1px 1px at 94% 84%, #cfe6ff, transparent);
+  background-size: 600px 600px; animation: drift 120s linear infinite; }
+@keyframes drift { to { transform: translateY(50%); } }
+
+a { color: var(--blue); }
+h1, h2, h3, .orb { font-family: Orb, "Segoe UI", sans-serif; font-weight: 500; letter-spacing: .08em; }
+h2 { font-size: clamp(26px, 4vw, 40px); margin: 0 0 12px; text-transform: uppercase; }
+h2::before { content: "◢ "; color: var(--blue); }
+h3 { font-size: 17px; margin: 0 0 6px; text-transform: uppercase; color: var(--blue); }
+.kicker { font-family: Orb; font-size: 13px; letter-spacing: .4em; color: var(--blue); text-transform: uppercase; }
+.lead { color: var(--dim); font-size: 21px; max-width: 46rem; }
+.wrap { width: min(1180px, 92vw); margin: 0 auto; }
+section { padding: 110px 0 40px; }
+[id] { scroll-margin-top: 60px; }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+
+/* chamfered HUD frame */
+.hud { position: relative; background: linear-gradient(180deg, rgba(90,169,255,.07), rgba(90,169,255,.02));
+  border: 1px solid var(--line);
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); }
+
+/* ---------- top bar ---------- */
+nav.top { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(10px); background: rgba(5,10,20,.72); border-bottom: 1px solid var(--line); }
+nav.top .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
+nav.top .brand { font-family: Orb; font-size: 20px; letter-spacing: .14em; color: var(--text); text-decoration: none; margin-right: auto; display: flex; align-items: center; gap: 10px; }
+nav.top a.l { color: var(--dim); text-decoration: none; font-size: 17px; text-transform: uppercase; letter-spacing: .1em; }
+nav.top a.l:hover { color: var(--text); }
+@media (max-width: 760px) { nav.top a.l { display: none; } }
+
+/* ---------- buttons ---------- */
+.btn { --c: var(--blue); display: inline-flex; align-items: center; gap: 12px; padding: 16px 28px;
+  font: 500 16px Orb, sans-serif; letter-spacing: .12em; text-transform: uppercase; text-decoration: none;
+  color: var(--bg); background: var(--c); border: 0; cursor: pointer;
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  transition: transform .15s, filter .15s; position: relative; overflow: hidden; }
+.btn:hover { transform: translateY(-2px); filter: brightness(1.12); }
+.btn::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%);
+  transform: translateX(-120%); animation: sheen 4s ease-in-out infinite 1.5s; }
+@keyframes sheen { 0%, 60% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+.btn.ghost { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.btn.ghost::after { display: none; }
+.btn small { font-family: Saira; letter-spacing: .04em; text-transform: none; font-size: 15px; opacity: .8; }
+
+/* ---------- hero ---------- */
+.hero { padding: 70px 0 30px; text-align: center; position: relative; }
+.hero::before { content: ""; position: absolute; left: 50%; top: 40px; width: 900px; height: 600px; translate: -50% 0; z-index: -1;
+  background: radial-gradient(closest-side, rgba(90,169,255,.22), transparent); animation: breathe 6s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .55; } }
+.hero h1 { font-size: clamp(46px, 9vw, 104px); margin: 14px 0 6px; letter-spacing: .12em; text-shadow: 0 0 28px rgba(90,169,255,.55); }
+.hero h1 span { display: inline-block; animation: boot .9s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes boot { from { opacity: 0; filter: blur(12px); transform: scale(1.15); } }
+.hero .scan { height: 2px; width: min(560px, 70vw); margin: 0 auto 26px; background: linear-gradient(90deg, transparent, var(--blue), transparent); animation: grow 1.2s .3s both; }
+@keyframes grow { from { transform: scaleX(0); } }
+.hero .lead { margin: 0 auto 34px; }
+.hero .cta { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
+.facts { display: flex; gap: 10px 26px; justify-content: center; flex-wrap: wrap; margin: 22px 0 0; padding: 0; list-style: none; color: var(--dim); font-size: 16px; }
+.facts li::before { content: "● "; color: var(--green); }
+
+.screen { margin: 64px auto 0; max-width: 1100px; padding: 10px; position: relative; perspective: 1400px; }
+.screen .hud { padding: 8px; transform: rotateX(14deg); transform-origin: 50% 100%; animation: tilt 1.4s .4s cubic-bezier(.2,.8,.2,1) both;
+  box-shadow: 0 40px 120px rgba(90,169,255,.18); }
+@keyframes tilt { from { opacity: 0; transform: rotateX(40deg) translateY(60px); } }
+.screen img { display: block; width: 100%; height: auto; }
+.screen .sweep { position: absolute; left: 0; right: 0; height: 120px; top: -120px; pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(90,169,255,.18) 80%, rgba(160,210,255,.7) 100%); animation: sweep 7s linear infinite 2s; }
+@keyframes sweep { 0% { top: -120px; } 40%, 100% { top: 100%; } }
+.screen .caption { color: var(--dim); font-size: 15px; margin-top: 12px; }
+
+/* ---------- how it works ---------- */
+.flow { display: grid; grid-template-columns: 1fr 120px 1fr 120px 1fr; align-items: center; margin-top: 44px; }
+.node { padding: 26px 22px; text-align: center; }
+.node svg { width: 64px; height: 64px; display: block; margin: 0 auto 12px; }
+.node p { margin: 0; color: var(--dim); font-size: 17px; }
+.wire { height: 2px; position: relative; background: repeating-linear-gradient(90deg, var(--blue) 0 8px, transparent 8px 14px); opacity: .7;
+  background-size: 14px 2px; animation: dash .7s linear infinite; }
+@keyframes dash { to { background-position: 14px 0; } }
+.wire::after { content: ""; position: absolute; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px var(--green);
+  animation: packet 1.8s ease-in-out infinite; }
+.wire.back::after { background: var(--amber); box-shadow: 0 0 12px var(--amber); animation-direction: reverse; animation-delay: .9s; }
+@keyframes packet { from { left: 0; } to { left: calc(100% - 10px); } }
+.legend { display: flex; gap: 28px; justify-content: center; margin-top: 18px; color: var(--dim); font-size: 16px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
+@media (max-width: 860px) {
+  .flow { grid-template-columns: 1fr; gap: 0; }
+  .wire { width: 2px; height: 56px; margin: 0 auto; background: repeating-linear-gradient(180deg, var(--blue) 0 8px, transparent 8px 14px); animation: none; }
+  .wire::after { left: -4px !important; animation-name: packetv; }
+  @keyframes packetv { from { top: 0; } to { top: calc(100% - 10px); } }
+}
+
+/* ---------- features ---------- */
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-top: 40px; }
+.card { padding: 26px 24px 24px; transition: transform .25s, border-color .25s; }
+.card:hover { transform: translateY(-4px); border-color: var(--blue); }
+.card .ico { width: 44px; height: 44px; margin-bottom: 14px; color: var(--blue); }
+.card p { margin: 0; color: var(--dim); font-size: 17px; }
+
+/* ---------- try it ---------- */
+.try { display: grid; grid-template-columns: 1fr 1.2fr; gap: 40px; align-items: center; margin-top: 30px; }
+@media (max-width: 900px) { .try { grid-template-columns: 1fr; } }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 6px; }
+.chip { font: 15px Saira, sans-serif; letter-spacing: .06em; padding: 7px 14px; cursor: pointer; color: var(--text);
+  background: transparent; border: 1px solid var(--line); border-radius: 2px; }
+.chip[aria-pressed="true"] { border-color: var(--sw); color: var(--sw); box-shadow: 0 0 12px color-mix(in srgb, var(--sw) 40%, transparent); }
+.chip::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; background: var(--sw); }
+
+.mfd { --mbg: #1A1A1A; --mp: #6CB8C7; --ma: #63F6FF; --mt: #DDF0F4; --mr: 0px; --mc: 12px;
+  background: var(--mbg); padding: 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--mp) 40%, transparent); position: relative; overflow: hidden;
+  transition: background .5s, border-color .5s; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+.mfd .reboot { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--ma) 35%, transparent) 96%, var(--ma));
+  transform: translateY(-100%); }
+.mfd.booting .reboot { animation: reboot .7s ease-out; }
+@keyframes reboot { to { transform: translateY(100%); } }
+.tile { font: inherit; text-align: left; color: var(--mt); cursor: pointer; min-height: 110px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between;
+  background: color-mix(in srgb, var(--mp) 8%, var(--mbg)); border: 1.5px solid color-mix(in srgb, var(--mp) 55%, transparent);
+  border-radius: var(--mr); clip-path: polygon(var(--mc) 0, 100% 0, 100% calc(100% - var(--mc)), calc(100% - var(--mc)) 100%, 0 100%, 0 var(--mc));
+  transition: background .3s, border-color .3s, transform .1s, box-shadow .3s; position: relative; }
+.tile:active { transform: scale(.97); }
+.tile .lbl { font-size: 14px; color: var(--mp); text-transform: uppercase; letter-spacing: .06em; transition: color .5s; }
+.tile .val { font: 500 clamp(18px, 2.4vw, 26px) Orb, sans-serif; letter-spacing: .04em; }
+.tile.on { background: color-mix(in srgb, var(--ma) 18%, var(--mbg)); border-color: var(--ma); box-shadow: inset 0 0 22px color-mix(in srgb, var(--ma) 25%, transparent); }
+.tile.on .lbl { color: var(--ma); }
+.tile .led { position: absolute; top: 10px; right: 10px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--mp); }
+.tile.on .led { background: var(--ma); border-color: var(--ma); box-shadow: 0 0 10px var(--ma); }
+.tile.busy .val { animation: blink .5s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .35; } }
+.tile.wide { grid-column: span 3; min-height: 92px; cursor: default; }
+.bars { display: flex; gap: 4px; }
+.bars i { flex: 1; height: 10px; background: var(--ma); opacity: .9; transition: opacity .4s, background .5s; }
+.bars i.off { opacity: .12; }
+.hint { color: var(--dim); font-size: 15px; margin-top: 10px; }
+
+/* ---------- gallery ---------- */
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 30px 0 18px; }
+.tab { font: 500 14px Orb, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); background: var(--panel); border: 1px solid var(--line);
+  padding: 12px 18px; cursor: pointer; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
+.tab[aria-selected="true"] { color: var(--text); border-color: var(--blue); background: rgba(90,169,255,.16); box-shadow: inset 0 -3px 0 var(--blue); }
+.stage { padding: 10px; display: grid; }
+.stage figure { grid-area: 1 / 1; margin: 0; opacity: 0; visibility: hidden; transition: opacity .5s, visibility .5s; display: grid; grid-template-columns: 2.2fr 1fr; gap: 26px; align-items: center; }
+.stage figure.show { opacity: 1; visibility: visible; }
+.stage figure.show img { animation: glitch .5s; }
+@keyframes glitch { 0% { clip-path: inset(0 0 100% 0); filter: brightness(2); } 100% { clip-path: inset(0); } }
+.stage img { width: 100%; height: min(42vw, 460px); display: block; object-fit: contain; }
+.stage figcaption h3 { font-size: 22px; }
+.stage figcaption p { color: var(--dim); margin: 0; }
+@media (max-width: 860px) { .stage figure { grid-template-columns: 1fr; } }
+
+/* ---------- steps ---------- */
+.steps { counter-reset: s; display: grid; gap: 18px; margin-top: 40px; }
+.step { display: grid; grid-template-columns: 84px 1fr; gap: 22px; padding: 26px; align-items: start; }
+.step::before { counter-increment: s; content: "0" counter(s); font: 500 40px Orb, sans-serif; color: var(--blue); text-shadow: 0 0 18px rgba(90,169,255,.6); line-height: 1; }
+.step p { margin: 6px 0 0; color: var(--dim); }
+.step b { color: var(--text); font-weight: inherit; }
+.code { position: relative; margin-top: 14px; background: #02060D; border: 1px solid var(--line); padding: 16px 18px; font: 15px/1.7 Consolas, "Cascadia Mono", monospace; color: var(--green); overflow-x: auto; white-space: pre; }
+.copy { position: absolute; top: 8px; right: 8px; font: 13px Orb, sans-serif; letter-spacing: .1em; padding: 6px 10px; color: var(--text); background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+.note { display: block; margin-top: 10px; font-size: 15px; color: var(--amber); }
+kbd { font: 14px Consolas, monospace; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; color: var(--text); }
+
+/* ---------- ipad + faq ---------- */
+.split { display: grid; grid-template-columns: 1.1fr 1fr; gap: 50px; align-items: center; }
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+.split ol { color: var(--dim); padding-left: 22px; } .split li { margin: 8px 0; }
+.tablet { width: min(400px, 82vw); margin: 0 auto; padding: 18px; border-radius: 30px; background: #0E1522; border: 1px solid #2A3A55; box-shadow: 0 30px 80px rgba(90,169,255,.15);
+  animation: float 6s ease-in-out infinite; }
+.tablet img { width: 100%; height: auto; display: block; border-radius: 10px; }
+@keyframes float { 50% { transform: translateY(-12px) rotate(-1deg); } }
+
+details { border-bottom: 1px solid var(--line); padding: 18px 4px; }
+details summary { cursor: pointer; font-size: 21px; list-style: none; display: flex; justify-content: space-between; gap: 20px; }
+details summary::-webkit-details-marker { display: none; }
+details summary::after { content: "+"; font-family: Orb; color: var(--blue); transition: transform .25s; }
+details[open] summary::after { transform: rotate(45deg); }
+details p { color: var(--dim); margin: 10px 0 0; max-width: 52rem; }
+
+/* ---------- final cta + footer ---------- */
+.final { text-align: center; padding: 70px 30px; margin-top: 40px; }
+.final h2::before { content: none; }
+footer { padding: 40px 0 60px; color: var(--dim); font-size: 15px; text-align: center; }
+footer p { margin: 6px 0; }
+
+/* reveal on scroll */
+.rv { opacity: 0; transform: translateY(26px); transition: opacity .8s, transform .8s cubic-bezier(.2,.8,.2,1); }
+.rv.in { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .rv { opacity: 1; transform: none; }
+}
+</style>
+</head>
+<body>
+<div class="stars" aria-hidden="true"></div>
+
+<nav class="top">
+  <div class="wrap">
+    <a class="brand" href="#"><svg width="26" height="26" viewBox="0 0 1254 1254" aria-hidden="true"><g fill="none" stroke="#0087ff"><path stroke-width="61" d="M528 1114 A497 497 0 0 1 144 510 M151 482 A497 497 0 0 1 887 203 M1055 374 A497 497 0 0 1 726 1114"/></g><path fill="#ffc233" d="M1025 105L1052 216 1157 243 1052 270 1025 375 998 270 893 243 998 216Z"/><path fill="#50afff" d="M627 294L935 950 627 822 319 950Z"/><path fill="#fff" d="M627 294L681 620 627 811 573 620Z"/></svg>StarMFD</a>
+    <a class="l" href="#how">How it works</a>
+    <a class="l" href="#features">Features</a>
+    <a class="l" href="#examples">Examples</a>
+    <a class="l" href="#start">Get started</a>
+    <a class="l" href="#faq">FAQ</a>
+  </div>
+</nav>
+
+<header class="hero wrap">
+  <div class="kicker">Multi-function displays for Star Citizen</div>
+  <h1><span>StarMFD</span></h1>
+  <div class="scan"></div>
+  <p class="lead">Put your ship's cockpit screens on a <b>second monitor</b>, a <b>touch screen</b> or your <b>iPad</b>. StarMFD sees what you are doing in the game and shows the right buttons – tap one, and it happens in the game.</p>
+  <div class="cta">
+    <a class="btn dl" href="https://github.com/pand0r/StarMFD/releases/latest">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 3v13m-6-6 6 6 6-6M4 21h16"/></svg>
+      <span class="dl-label">Download for Windows</span>
+    </a>
+    <a class="btn ghost" href="#start">How do I start?</a>
+  </div>
+  <ul class="facts">
+    <li>Free</li><li>Windows 10 / 11</li><li>No installation</li><li class="dl-meta">Latest version</li>
+  </ul>
+
+  <div class="screen">
+    <div class="hud"><img src="screenshots/pilot.png" width="1600" height="760" alt="Three cockpit screens side by side: shields, flight data, power and weapons of an Aegis ship"></div>
+    <div class="sweep" aria-hidden="true"></div>
+    <div class="caption">Three screens side by side while flying an Aegis ship. Everything you see here is tappable.</div>
+  </div>
+</header>
+
+<main>
+<section id="how" class="wrap">
+  <div class="rv">
+    <h2>How it works</h2>
+    <p class="lead">No mods, no hacks. Star Citizen has an official switch that lets small helper apps on your PC read the game's status and press buttons. StarMFD uses exactly that.</p>
+  </div>
+  <div class="flow rv">
+    <div class="node hud">
+      <svg viewBox="0 0 64 64" fill="none" stroke="#5AA9FF" stroke-width="3" aria-hidden="true"><rect x="6" y="10" width="52" height="34" rx="2"/><path d="M24 54h16M32 44v10"/><path d="M20 34l8-12 6 8 4-5 6 9" stroke="#FFC233"/></svg>
+      <h3>1 · The game</h3>
+      <p>Star Citizen runs on your PC as usual.</p>
+    </div>
+    <div class="wire" aria-hidden="true"></div>
+    <div class="node hud">
+      <svg viewBox="0 0 1254 1254" aria-hidden="true"><g fill="none" stroke="#0087ff"><path stroke-width="61" d="M528 1114 A497 497 0 0 1 144 510 M151 482 A497 497 0 0 1 887 203 M1055 374 A497 497 0 0 1 726 1114"/></g><path fill="#ffc233" d="M1025 105L1052 216 1157 243 1052 270 1025 375 998 270 893 243 998 216Z"/><path fill="#50afff" d="M627 294L935 950 627 822 319 950Z"/><path fill="#fff" d="M627 294L681 620 627 811 573 620Z"/></svg>
+      <h3>2 · StarMFD</h3>
+      <p>Reads what is going on: on foot, flying, mining …</p>
+    </div>
+    <div class="wire back" aria-hidden="true"></div>
+    <div class="node hud">
+      <svg viewBox="0 0 64 64" fill="none" stroke="#5AA9FF" stroke-width="3" aria-hidden="true"><rect x="14" y="4" width="36" height="56" rx="5"/><rect x="20" y="12" width="10" height="10" stroke="#3FE0B0"/><rect x="34" y="12" width="10" height="10"/><rect x="20" y="28" width="24" height="10"/><circle cx="32" cy="52" r="2"/></svg>
+      <h3>3 · Your screen</h3>
+      <p>Shows the right buttons. You tap, the game reacts.</p>
+    </div>
+  </div>
+  <div class="legend rv"><span><i style="background:var(--green)"></i>Game status flows to your screen</span><span><i style="background:var(--amber)"></i>Your taps flow back to the game</span></div>
+</section>
+
+<section id="features" class="wrap">
+  <div class="rv">
+    <h2>What it can do</h2>
+    <p class="lead">You don't have to set up pages or buttons. StarMFD does that for you.</p>
+  </div>
+  <div class="grid">
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></svg>
+      <h3>Knows where you are</h3><p>Walking, floating in space, flying, driving, in a turret, mining or salvaging: the matching screens appear by themselves.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11V5a2 2 0 0 1 4 0v5l4.5 1a2 2 0 0 1 1.5 2.3L18 20H9.5L6 15a1.6 1.6 0 0 1 2.5-2L9 14"/></svg>
+      <h3>Tap to act</h3><p>Landing gear, power, lights, doors, quantum drive, emotes and more – one tap. Dangerous buttons like self-destruct are never shown.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.4-1-2.4s.8-1.5 2-1.5H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/></svg>
+      <h3>Looks like your ship</h3><p>Colours and shapes change with the maker of the ship you sit in – Aegis, Drake, Anvil, Origin, MISC and many more.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 16a8 8 0 1 1 16 0"/><path d="m12 16 4-5"/><path d="M3 20h18"/></svg>
+      <h3>Real instruments</h3><p>Shields, speed, altitude, compass, fuel, warning lamps and your heart rate – drawn live, not just numbers.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="13" height="10" rx="1"/><rect x="15" y="8" width="7" height="12" rx="1.5"/><path d="M6 19h5"/></svg>
+      <h3>Any screen, also iPad</h3><p>A second monitor, a small touch display or an iPad over Wi-Fi. One to three screens side by side, big buttons for fingers.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>
+      <h3>Server watch</h3><p>Optional page with FPS, ping and server health. It warns you when the server looks like it is about to crash.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>
+      <h3>Updates itself</h3><p>When a new version is out, a button appears. One click, and it updates and restarts.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="10" rx="1.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+      <h3>Stays on your PC</h3><p>Game data never leaves your home. No account, no tracking, no ads.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+      <h3>Free, open source</h3><p>No cost, no paywall. The code is public on GitHub for everyone to check.</p></article>
+  </div>
+</section>
+
+<section id="try" class="wrap">
+  <div class="try">
+    <div class="rv">
+      <h2>Try it here</h2>
+      <p class="lead">This is a small copy of a StarMFD screen. Tap the buttons, then pick a ship maker and watch the screen change its look – just like in the app.</p>
+      <div class="chips" role="group" aria-label="Ship maker"></div>
+      <p class="hint">In the app this happens by itself when you sit down in a ship.</p>
+    </div>
+    <div class="mfd rv" id="mfd">
+      <div class="reboot" aria-hidden="true"></div>
+      <button class="tile on" data-t="gear"><span class="led"></span><span class="lbl">Landing gear</span><span class="val">DOWN</span></button>
+      <button class="tile" data-t="lights" data-a="OFF" data-b="ON"><span class="led"></span><span class="lbl">Lights</span><span class="val">OFF</span></button>
+      <button class="tile" data-t="doors" data-a="CLOSED" data-b="OPEN"><span class="led"></span><span class="lbl">Doors</span><span class="val">CLOSED</span></button>
+      <button class="tile" data-t="qt"><span class="lbl">Quantum</span><span class="val">READY</span></button>
+      <button class="tile on" data-t="shields" data-a="OFF" data-b="ON"><span class="led"></span><span class="lbl">Shields</span><span class="val">ON</span></button>
+      <button class="tile" data-t="ping"><span class="lbl">Radar</span><span class="val">PING</span></button>
+      <div class="tile wide"><span class="lbl">Shield strength</span><div class="bars" id="bars"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="examples" class="wrap">
+  <div class="rv">
+    <h2>Examples</h2>
+    <p class="lead">Real screenshots of the app. The screens change by themselves depending on what you do.</p>
+  </div>
+  <div class="tabs rv" role="tablist"></div>
+  <div class="stage hud rv"></div>
+</section>
+
+<section id="start" class="wrap">
+  <div class="rv">
+    <h2>Get started in 3 steps</h2>
+    <p class="lead">Takes about five minutes. You don't need any technical knowledge.</p>
+  </div>
+  <div class="steps">
+    <div class="step hud rv"><div>
+      <h3>Download and open</h3>
+      <p>Click <b>Download for Windows</b>. You get a ZIP file. Right-click it, choose <b>Extract all</b>, open the folder and double-click <b>starmfd.exe</b>. Nothing gets installed.</p>
+      <span class="note">⚠ Windows may say "Windows protected your PC". That is normal for small free apps. Click <b>More info</b>, then <b>Run anyway</b>.</span>
+    </div></div>
+    <div class="step hud rv"><div>
+      <h3>Switch on the game's connection</h3>
+      <p>Open your Star Citizen folder (usually <b>C:\Program Files\Roberts Space Industries\StarCitizen\LIVE</b>). Open the file <b>user.cfg</b> with Notepad – if it doesn't exist, create a new text file with that name. Paste these lines and save:</p>
+      <div class="code" id="cfg">server.game.telemetry.enabled = 1
+server.game.telemetry.trigger.actions.enabled = 1
+server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">COPY</button></div>
+      <p>The first line lets StarMFD see the game, the second lets it press buttons, the third (optional) feeds the server-watch page.</p>
+    </div></div>
+    <div class="step hud rv"><div>
+      <h3>Connect</h3>
+      <p>Start the game. In the game go to <b>Options › Comms, FOIP, VR &amp; Head Tracking</b> and copy the <b>passphrase</b> shown there. In StarMFD click the gear ⚙ at the bottom right, paste it and press <b>Connect</b>. Done – the screens come alive.</p>
+      <span class="note">No game running? Switch on ⚙ › <b>Demo mode</b> and look around first.</span>
+    </div></div>
+  </div>
+</section>
+
+<section id="ipad" class="wrap">
+  <div class="split">
+    <div class="rv">
+      <h2>Use your iPad</h2>
+      <p class="lead">Got a tablet lying around? It makes a great cockpit panel.</p>
+      <ol>
+        <li>In StarMFD on the PC: ⚙ › <b>iPad / Browser</b> › switch on. A QR code appears.</li>
+        <li>Scan the QR code with the iPad camera. iPad and PC must be in the same Wi-Fi / home network.</li>
+        <li>In Safari tap <b>Share › Add to Home Screen</b>. From now on it opens like an app.</li>
+        <li>If Windows asks whether StarMFD may use the network, allow <b>private networks</b>.</li>
+        <li>Tip: set the iPad's <b>Auto-Lock</b> to <b>Never</b> while you play.</li>
+      </ol>
+      <p class="hint">Works with Android tablets and other browsers too. StarMFD must keep running on the PC (it may be minimized).</p>
+    </div>
+    <div class="tablet rv"><img src="screenshots/ipad.png" width="768" height="1024" alt="StarMFD on an iPad in portrait format: vitals, pulse, location and quick buttons while on foot" loading="lazy"></div>
+  </div>
+</section>
+
+<section id="faq" class="wrap">
+  <h2 class="rv">Questions</h2>
+  <div class="rv">
+    <details><summary>Is this allowed? Can I get banned?</summary>
+      <p>StarMFD only uses the official telemetry interface that Cloud Imperium built into the game for tools like this, and it only sends documented actions that you trigger yourself. It does not change game files or read the game's memory.</p></details>
+    <details><summary>Does it cost anything?</summary>
+      <p>No. StarMFD is free and will stay free. There are no ads and nothing to buy.</p></details>
+    <details><summary>Is it official?</summary>
+      <p>No. StarMFD is an unofficial, independent fan project. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.</p></details>
+    <details><summary>Is my data sent anywhere?</summary>
+      <p>No. Game data is read on your own PC and stays there. The only outside connection is the check for updates at GitHub, which you can switch off. If you use the iPad, data only goes to devices in your own home network that know the secret link.</p></details>
+    <details><summary>Does it work on Mac or Linux?</summary>
+      <p>The app itself needs Windows, just like Star Citizen. The iPad view works on any tablet or phone with a modern browser.</p></details>
+    <details><summary>Do I need a touch screen?</summary>
+      <p>No. You can also click the buttons with the mouse on a second monitor. A touch screen or tablet is just more fun.</p></details>
+    <details><summary>Something doesn't work. Where do I get help?</summary>
+      <p>Please open an issue on <a href="https://github.com/pand0r/StarMFD/issues">GitHub</a> and describe what happened. Screenshots help a lot.</p></details>
+  </div>
+</section>
+
+<section class="wrap">
+  <div class="final hud rv">
+    <div class="kicker">Ready for launch</div>
+    <h2>Get StarMFD</h2>
+    <p class="lead" style="margin: 0 auto 30px">One download, no installation, no account.</p>
+    <a class="btn dl" href="https://github.com/pand0r/StarMFD/releases/latest">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 3v13m-6-6 6 6 6-6M4 21h16"/></svg>
+      <span class="dl-label">Download for Windows</span>
+    </a>
+    <p class="hint dl-meta" style="margin-top:16px">Always the latest version</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <p>This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.<br>
+  Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of Cloud Imperium Games.</p>
+  <p><a href="https://github.com/pand0r/StarMFD">Source code on GitHub</a> · <a href="https://github.com/pand0r/StarMFD/blob/main/LICENSE">MIT License</a> · <a href="https://github.com/pand0r/StarMFD/issues">Help &amp; feedback</a> · Fonts: Orbitron, Saira Condensed (<a href="fonts/OFL.txt">OFL</a>)</p>
+</footer>
+
+<script>
+// Latest release: fill the download buttons with the real file link; they fall back to /releases/latest.
+fetch("https://api.github.com/repos/pand0r/StarMFD/releases/latest")
+  .then(r => r.ok ? r.json() : Promise.reject())
+  .then(rel => {
+    const a = rel.assets.find(a => a.name.endsWith("x86_64-pc-windows-msvc.zip"));
+    const date = new Date(rel.published_at).toLocaleDateString("en", { year: "numeric", month: "long", day: "numeric" });
+    document.querySelectorAll(".dl-label").forEach(e => e.textContent = "Download " + rel.tag_name);
+    document.querySelectorAll(".dl-meta").forEach(e => e.textContent = rel.tag_name + " · " + date + (a ? " · " + (a.size / 1048576).toFixed(1) + " MB" : ""));
+    if (a) document.querySelectorAll("a.dl").forEach(e => e.href = a.browser_download_url);
+  })
+  .catch(() => {});
+
+// Reveal on scroll
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: .12 });
+document.querySelectorAll(".rv").forEach((e, i) => { e.style.transitionDelay = (i % 3) * 80 + "ms"; io.observe(e); });
+
+// Copy user.cfg lines
+document.querySelector(".copy").onclick = ev => {
+  const b = ev.currentTarget;
+  navigator.clipboard.writeText(document.getElementById("cfg").firstChild.textContent.trim())
+    .then(() => { b.textContent = "COPIED ✓"; setTimeout(() => b.textContent = "COPY", 1800); });
+};
+
+// Gallery
+const shots = [
+  ["On foot", "onfoot.png", 1280, 720, "Walking around: health, oxygen, a calm heart-rate line, where you are, and quick emotes to wave or dance."],
+  ["Pilot", "pilot.png", 1600, 760, "In the pilot seat: shields, speed, altitude, compass, fuel and warning lamps, plus buttons for landing gear, power, lights and doors."],
+  ["Mining", "mining.png", 1280, 720, "Switch to mining mode and the mining screen moves to the front by itself. The colours follow the ship maker, here Argo."],
+  ["Gunner", "gunner.png", 1280, 720, "In a turret seat you only get what a gunner needs: weapons, gimbal and fire modes."],
+  ["Server watch", "server.png", 1600, 800, "The optional debug page (right) shows FPS, server FPS, ping, packet loss and frame times. When the server looks like it is about to crash, it says so – also in the status bar."],
+  ["Touch screen", "touch.png", 600, 900, "On a narrow portrait screen or a tablet StarMFD shows one large screen with big buttons."],
+];
+const tabs = document.querySelector(".tabs"), stage = document.querySelector(".stage");
+shots.forEach(([name, file, w, h, text], i) => {
+  const t = document.createElement("button");
+  t.className = "tab"; t.role = "tab"; t.textContent = name; t.id = "tab" + i;
+  t.setAttribute("aria-controls", "shot" + i);
+  tabs.append(t);
+  const f = document.createElement("figure");
+  f.id = "shot" + i; f.role = "tabpanel"; f.setAttribute("aria-labelledby", t.id);
+  f.innerHTML = `<img src="screenshots/${file}" width="${w}" height="${h}" alt="${name}: ${text}" loading="lazy"><figcaption><h3>${name}</h3><p>${text}</p></figcaption>`;
+  stage.append(f);
+  t.onclick = () => show(i, true);
+});
+let cur = 0, timer;
+function show(i, user) {
+  cur = i;
+  tabs.querySelectorAll(".tab").forEach((t, j) => t.setAttribute("aria-selected", j === i));
+  stage.querySelectorAll("figure").forEach((f, j) => f.classList.toggle("show", j === i));
+  clearInterval(timer);
+  if (!user) timer = setInterval(() => show((cur + 1) % shots.length), 6000); // auto-cycle until the visitor picks one
+}
+show(0);
+
+// Mini MFD demo: colours are the app's maker themes (bg, primary, accent, text, corner).
+const makers = {
+  "Aegis":    ["#1A1A1A", "#6CB8C7", "#63F6FF", "#DDF0F4", "c12"],
+  "Anvil":    ["#08111C", "#36FFD0", "#5CA9DE", "#86E3FC", "c6"],
+  "Drake":    ["#261B0A", "#FF9E39", "#FFFFE0", "#FFFFE0", "r0"],
+  "RSI":      ["#0E1213", "#918DD1", "#F19220", "#FFFEFD", "r4"],
+  "Origin":   ["#172232", "#77A9F4", "#FFFEFD", "#FFFEFD", "r14"],
+  "MISC":     ["#1B1A17", "#C2A957", "#00D7C8", "#FFFEFD", "r8"],
+  "Crusader": ["#000657", "#0084DD", "#0BE3F9", "#D3DEEA", "r10"],
+  "Argo":     ["#181B1B", "#F16604", "#C0DEC2", "#C0DEC2", "r0"],
+};
+const mfd = document.getElementById("mfd"), chips = document.querySelector(".chips");
+function theme(name) {
+  const [bg, p, a, t, shape] = makers[name], n = parseInt(shape.slice(1));
+  Object.entries({ "--mbg": bg, "--mp": p, "--ma": a, "--mt": t,
+    "--mr": shape[0] === "r" ? n + "px" : "0px", "--mc": shape[0] === "c" ? n + "px" : "0px" })
+    .forEach(([k, v]) => mfd.style.setProperty(k, v));
+  chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", c.textContent === name));
+  mfd.classList.remove("booting"); void mfd.offsetWidth; mfd.classList.add("booting");
+}
+Object.entries(makers).forEach(([name, [, p, a]]) => {
+  const c = document.createElement("button");
+  c.className = "chip"; c.type = "button"; c.textContent = name; c.style.setProperty("--sw", a === "#FFFEFD" || a === "#FFFFE0" ? p : a);
+  c.onclick = () => theme(name);
+  chips.append(c);
+});
+theme("Aegis");
+
+const bars = document.getElementById("bars");
+for (let i = 0; i < 16; i++) bars.append(document.createElement("i"));
+let shield = 16;
+function drawShield() { [...bars.children].forEach((b, i) => b.classList.toggle("off", i >= shield)); }
+drawShield();
+
+function flash(tile, busy, done, ms) {
+  const v = tile.querySelector(".val");
+  if (tile.classList.contains("busy")) return;
+  tile.classList.add("busy"); v.textContent = busy;
+  setTimeout(() => { tile.classList.remove("busy"); done(v); }, ms);
+}
+mfd.querySelectorAll("button.tile").forEach(tile => tile.onclick = () => {
+  const v = tile.querySelector(".val"), kind = tile.dataset.t;
+  if (kind === "gear") {
+    const down = tile.classList.contains("on");
+    flash(tile, down ? "RETRACTING" : "DEPLOYING", v => { tile.classList.toggle("on", !down); v.textContent = down ? "UP" : "DOWN"; }, 1400);
+  } else if (kind === "qt") {
+    flash(tile, "SPOOLING", v => { v.textContent = "SENT"; setTimeout(() => v.textContent = "READY", 1500); }, 1200);
+  } else if (kind === "ping") {
+    tile.classList.add("on"); v.textContent = "SENT";
+    setTimeout(() => { tile.classList.remove("on"); v.textContent = "PING"; }, 1200);
+  } else {
+    const on = tile.classList.toggle("on");
+    v.textContent = on ? tile.dataset.b : tile.dataset.a;
+    if (kind === "shields") { clearInterval(window.sh); window.sh = setInterval(() => {
+      shield += on ? 1 : -1; drawShield(); if (shield <= 0 || shield >= 16) clearInterval(window.sh); }, 70); }
+  }
+});
+</script>
+</body>
+</html>

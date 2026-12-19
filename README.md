@@ -9,6 +9,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-B98CFF?style=for-the-badge&labelColor=050A14" alt="MIT"></a>
 </p>
 
+<p align="center"><b><a href="https://pand0r.github.io/StarMFD/">→ Website with a step-by-step guide for beginners</a></b></p>
+
 <p align="center">
   <b>Turn a second screen, tablet monitor or touch display into the cockpit panels of your ship.</b><br>
   StarMFD reads the game's official local telemetry, knows what you are doing and shows the right MFD pages –<br>
@@ -40,7 +42,7 @@
 | | |
 |:---:|:---:|
 | <img src="docs/screenshots/onfoot.png" alt="On foot: vitals, pulse, location and emotes"><br><sub>**On foot** – vitals, pulse, location, emotes</sub> | <img src="docs/screenshots/mining.png" alt="Mining in an Argo ship"><br><sub>**Mining** – the operator mode moves its page to the front</sub> |
-| <img src="docs/screenshots/gunner.png" alt="Gunner seat in a Crusader ship"><br><sub>**Gunner** – weapons, gimbal and fire modes</sub> | <img src="docs/screenshots/server.png" alt="Drake ship with server crash warning"><br><sub>**Server watch** – crash suspicion in the status bar</sub> |
+| <img src="docs/screenshots/gunner.png" alt="Gunner seat in a Crusader ship"><br><sub>**Gunner** – weapons, gimbal and fire modes</sub> | <img src="docs/screenshots/server.png" alt="Drake ship with the debug page showing a server crash warning"><br><sub>**Server watch** – debug page with crash suspicion</sub> |
 
 <p align="center">
   <img src="docs/screenshots/touch.png" alt="Single MFD on a narrow portrait touch display" width="360"><br>
@@ -49,7 +51,7 @@
 
 ## ◢ Quick start
 
-1. **Download** the latest `starmfd-…-windows-msvc.zip` from [Releases](https://github.com/pand0r/StarMFD/releases/latest), unzip it anywhere and run `starmfd.exe`.
+1. **Download** the latest `starmfd-…-windows-msvc.zip` from [Releases](https://github.com/pand0r/StarMFD/releases/latest), unzip it anywhere and run `starmfd.exe`. New to this? The [website](https://pand0r.github.io/StarMFD/) walks you through every step.
    <sub>The app is not code-signed, so Windows SmartScreen may ask once: *More info → Run anyway*.</sub>
 2. **Enable telemetry** in the game, either in the options or in `user.cfg` in your game folder:
    ```ini

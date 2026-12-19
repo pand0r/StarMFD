@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<!-- Source of social.png (1200×630 share preview). Re-render:
+     msedge --headless --hide-scrollbars --window-size=1200,630 --screenshot=social.png social.html -->
+<html><head><meta charset="utf-8"><style>
+@font-face { font-family: Orb; src: url(fonts/Orbitron-Medium.ttf); }
+@font-face { font-family: Saira; src: url(fonts/SairaCondensed-SemiBold.ttf); }
+html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #050A14; color: #E6F1FF; }
+body { position: relative;
+  background:
+    radial-gradient(600px 420px at 26% 48%, rgba(90,169,255,.25), transparent),
+    linear-gradient(rgba(90,169,255,.07) 1px, transparent 1px) 0 0 / 36px 36px,
+    linear-gradient(90deg, rgba(90,169,255,.07) 1px, transparent 1px) 0 0 / 36px 36px, #050A14; }
+.frame { position: absolute; inset: 22px; pointer-events: none; }
+.frame svg { width: 100%; height: 100%; }
+.left { position: absolute; left: 78px; top: 104px; width: 560px; }
+h1 svg { flex: none; }
+.kicker { font: 15px Orb; letter-spacing: .38em; color: #5AA9FF; }
+h1 { font: 500 80px Orb; letter-spacing: .08em; margin: 18px 0 0; text-shadow: 0 0 30px rgba(90,169,255,.7); display: flex; align-items: center; gap: 22px; }
+.scan { width: 470px; height: 2px; margin: 22px 0 26px; background: linear-gradient(90deg, #5AA9FF, transparent); }
+p { font: 34px/1.25 Saira; margin: 0; }
+p span { color: #5AA9FF; }
+.chips { display: flex; gap: 12px; margin-top: 34px; font: 22px Saira; }
+.chips b { font-weight: inherit; padding: 6px 14px; border: 1px solid #2A3E5C; color: #93A6C2; }
+.chips b::before { content: "● "; color: #3FE0B0; }
+.shot { position: absolute; left: 640px; top: 96px; width: 760px; padding: 8px; background: #0B1422; border: 1.5px solid #5AA9FF;
+  transform: perspective(1400px) rotateY(-16deg) rotateX(4deg); transform-origin: 0 50%;
+  box-shadow: 0 30px 90px rgba(90,169,255,.35); }
+.shot img { display: block; width: 100%; }
+.swatch { position: absolute; left: 78px; bottom: 64px; display: flex; gap: 8px; }
+.swatch i { width: 26px; height: 6px; }
+.foot { position: absolute; right: 60px; bottom: 50px; font: 18px Saira; color: #93A6C2; letter-spacing: .04em; }
+</style></head><body>
+<div class="frame"><svg viewBox="0 0 1156 586" preserveAspectRatio="none" fill="none" stroke="#5AA9FF">
+  <path d="M22 0H1156V564L1134 586H0V22Z" stroke-opacity=".5" stroke-width="1.5"/>
+  <path d="M0 50V22L22 0H100" stroke-width="4"/><path d="M1156 536V564L1134 586H1056" stroke-width="4"/></svg></div>
+<div class="left">
+  <div class="kicker">MFD // SECONDARY DISPLAY</div>
+  <h1><svg width="74" height="74" viewBox="0 0 1254 1254"><g fill="none" stroke="#0087ff"><path stroke-width="61" d="M528 1114 A497 497 0 0 1 144 510 M151 482 A497 497 0 0 1 887 203 M1055 374 A497 497 0 0 1 726 1114"/><path stroke-width="31" d="M627 120V256 M125 627H273 M1128 627H981 M273 273L372 372 M954 300L882 372"/></g><path fill="#ffc233" d="M1025 105L1052 216 1157 243 1052 270 1025 375 998 270 893 243 998 216Z"/><path fill="#b3dfff" d="M627 294L935 950 627 822 319 950Z"/><path fill="#50afff" d="M573 620H681L935 950 627 822 319 950Z"/><path fill="#005df4" d="M627 720L935 950 627 822 319 950Z"/><path fill="#fff" d="M627 294L681 620 627 811 573 620Z"/></svg>StarMFD</h1>
+  <div class="scan"></div>
+  <p>Cockpit screens for <span>Star Citizen</span><br>on your second monitor or iPad.</p>
+  <div class="chips"><b>Free</b><b>Windows</b><b>Touch &amp; tablet</b></div>
+</div>
+<div class="shot"><img src="screenshots/pilot.png"></div>
+<div class="swatch"><i style="background:#5AA9FF"></i><i style="background:#9CD45C"></i><i style="background:#FF9A2E"></i><i style="background:#4FC3FF"></i><i style="background:#E8D3A0"></i><i style="background:#3FE0B0"></i><i style="background:#7FA8FF"></i><i style="background:#FFC233"></i><i style="background:#FF6A4D"></i><i style="background:#B98CFF"></i></div>
+<div class="foot">Unofficial fan project · pand0r.github.io/StarMFD</div>
+</body></html>
