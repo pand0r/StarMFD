@@ -190,6 +190,9 @@ fn german(en: &str) -> Option<&'static str> {
         "without the game" => "ohne Spiel",
         "Manufacturer" => "Hersteller",
         "Unknown" => "Unbekannt",
+        "Unofficial and independent. Neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games. Star Citizen is a trademark of Cloud Imperium Games." => {
+            "Inoffiziell und unabhängig. Weder von Roberts Space Industries noch von Cloud Imperium Games unterstützt oder befürwortet. Star Citizen ist eine Marke von Cloud Imperium Games."
+        }
         "Several windows: start StarMFD again with --profile <name>." => {
             "Mehrere Fenster: StarMFD mit --profile <name> erneut starten."
         }

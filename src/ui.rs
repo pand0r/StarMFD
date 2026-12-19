@@ -1034,6 +1034,9 @@ impl App {
                             ui.add_space(12.0);
                             caption(ui, th, tr("Several windows: start StarMFD again with --profile <name>."));
                         }
+                        // Developer Terms §3: community releases must say they are independent
+                        ui.add_space(12.0);
+                        caption(ui, th, tr("Unofficial and independent. Neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games. Star Citizen is a trademark of Cloud Imperium Games."));
                         ui.add_space(20.0);
                     });
                 });

@@ -16,4 +16,9 @@ licence in assets/icons/LICENSE.md (also LICENSES/LicenseRef-CIG-Assets.txt).
 No CIG logos or trademarks are included.
 
 assets/fonts/ contains Orbitron and Saira Condensed under the SIL Open Font
-License 1.1 (assets/fonts/OFL.txt).
+License 1.1 (assets/fonts/OFL.txt, also LICENSES/OFL-1.1.txt). Both fonts are
+embedded in the exe and the web client.
+
+Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of
+Cloud Imperium Games. StarMFD is unofficial and independent. It is neither
+endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
