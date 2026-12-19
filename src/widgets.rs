@@ -46,12 +46,12 @@ pub fn has_data(w: Widget, f: &Frame) -> bool {
     }
 }
 
-/// Draws widget `w` into `body` (the tile minus padding and label). `unit` is one cell's height,
-/// so text sizes match the plain tiles.
 fn debug(f: &Frame) -> Option<&crate::proto::v1::GameDebugInfo> {
     f.game.as_ref()?.debug.as_ref()
 }
 
+/// Draws widget `w` into `body` (the tile minus padding and label). `unit` is one cell's height,
+/// so text sizes match the plain tiles.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32, now: f64, mon: &Monitor) {
     let s = Sizes {

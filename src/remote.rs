@@ -28,8 +28,6 @@ pub enum ConnectionStatus {
     Unauthenticated,
 }
 
-/// Seconds without a new frame before the data counts as stale.
-const STALE_AFTER: Duration = Duration::from_secs(5);
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// The desktop app sends at least every 250 ms; silence means the socket died unnoticed
 /// (an iPad waking from standby keeps a dead socket open).
@@ -42,14 +40,13 @@ struct State {
     /// When the socket went down, for the retry.
     down_since: Option<Instant>,
     update: Option<Update>,
-    result: Option<String>,
+    /// Outcomes of this client's actions not yet shown, oldest first.
+    results: Vec<String>,
 }
 
 pub struct Session {
     ctx: egui::Context,
     state: RefCell<State>,
-    last_seq: Option<u64>,
-    last_change: Instant,
 }
 
 /// The socket next to the page, so the token in the path comes along:
@@ -71,10 +68,8 @@ impl Session {
                 last_msg: Instant::now(),
                 down_since: None,
                 update: None,
-                result: None,
+                results: Vec::new(),
             }),
-            last_seq: None,
-            last_change: Instant::now(),
         };
         s.dial();
         s
@@ -99,9 +94,7 @@ impl Session {
                     WsEvent::Message(WsMessage::Binary(bytes)) => {
                         if let Ok(u) = Update::decode(bytes.as_slice()) {
                             st.last_msg = Instant::now();
-                            if u.result.is_some() {
-                                st.result.clone_from(&u.result);
-                            }
+                            st.results.extend(u.result.clone());
                             st.update = Some(u);
                         }
                     }
@@ -156,16 +149,6 @@ impl Session {
         }
     }
 
-    /// True when connected but no new frame came for `STALE_AFTER`. Call once per UI frame.
-    pub fn stale(&mut self, frame: Option<&Frame>) -> bool {
-        let seq = frame.and_then(|f| f.header.as_ref()).map(|h| h.sequence);
-        if seq != self.last_seq {
-            self.last_seq = seq;
-            self.last_change = Instant::now();
-        }
-        frame.is_some() && self.last_change.elapsed() > STALE_AFTER
-    }
-
     pub fn action(&self, name: &str) -> Option<TriggerableAction> {
         let st = self.state.borrow();
         st.update.as_ref()?.actions.iter().find(|a| a.action_name == name).cloned()
@@ -176,16 +159,17 @@ impl Session {
     }
 
     /// Sends an action the player pressed; the desktop app passes it to the game at once and
-    /// the outcome arrives through `take_result`.
+    /// the outcome arrives through `take_results`.
     pub fn trigger(&self, name: &'static str, hold_ms: Option<u32>) {
         let cmd = Command { action: Some(name.into()), hold_ms, ..Default::default() };
         if !self.send(cmd) {
-            self.state.borrow_mut().result = Some(format!("{name}: {}", tr("not connected")));
+            self.state.borrow_mut().results.push(format!("{name}: {}", tr("not connected")));
         }
     }
 
-    pub fn take_result(&self) -> Option<String> {
-        self.state.borrow_mut().result.take()
+    /// Every outcome that arrived since the last call, oldest first.
+    pub fn take_results(&self) -> Vec<String> {
+        std::mem::take(&mut self.state.borrow_mut().results)
     }
 
     pub fn is_demo(&self) -> bool {

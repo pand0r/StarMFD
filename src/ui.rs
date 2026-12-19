@@ -41,6 +41,8 @@ const BAR_H: f32 = 44.0;
 /// Context-switch animation per panel, and the delay between panels (s).
 const REBOOT_TIME: f32 = 0.9;
 const REBOOT_STAGGER: f32 = 0.12;
+/// Seconds without a new frame before the data counts as stale.
+const STALE_AFTER: f64 = 5.0;
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Options {
@@ -68,7 +70,10 @@ pub struct App {
     fader: Fader,
     applied: Option<Theme>,
     message: Option<(String, f64)>,
-    downed: bool,
+    /// While DOWNED: the lowest health ratio since (see `downed_after`).
+    downed: Option<f32>,
+    /// Newest frame sequence number and when it changed, for STALE.
+    seq: (Option<u64>, f64),
     show_debug: bool,
     monitor: Monitor,
     /// Current context and when it began, for the panels' reboot animation.
@@ -192,7 +197,8 @@ impl App {
             fader: Fader::new(),
             applied: None,
             message: None,
-            downed: false,
+            downed: None,
+            seq: (None, 0.0),
             show_debug: get("debug").as_deref() == Some("1"),
             monitor: {
                 let mut m = Monitor::default();
@@ -209,7 +215,7 @@ impl App {
         if let Some(w) = &self.host.web {
             w.set_link(self.session.link());
         }
-        self.downed = false;
+        self.downed = None;
     }
 
     /// Demo mode on/off: the desktop app builds a new session, the web client asks the desktop app.
@@ -290,22 +296,18 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
         let frame = self.session.frame();
-        let stale = self.session.stale(frame.as_ref());
+        let seq = frame.as_ref().and_then(|f| f.header.as_ref()).map(|h| h.sequence);
+        if seq != self.seq.0 {
+            self.seq = (seq, now);
+        }
+        let stale = frame.is_some() && now - self.seq.1 > STALE_AFTER;
         if let Some(f) = &frame {
-            for e in f.events.iter().flat_map(|e| &e.events) {
-                match e.r#type() {
-                    GameEventType::ActorDowned => self.downed = true,
-                    GameEventType::ActorSpawn | GameEventType::ActorRespawn | GameEventType::ActorDead => {
-                        self.downed = false
-                    }
-                    _ => {}
-                }
-            }
+            self.downed = downed_after(self.downed, f);
         }
         let game = frame.as_ref().and_then(|f| f.game.as_ref());
         let in_game = game.is_some_and(|g| g.state() == GameState::InGame);
         self.monitor.update(game.and_then(|g| g.debug.as_ref()), in_game, now);
-        if let Some(r) = self.session.take_result() {
+        for r in self.session.take_results() {
             // shortcut: parses the "action: STATUS" result line; switch to a typed result if that format changes.
             if let Some((name, status)) = r.split_once(": ") {
                 ctx.data_mut(|d| d.insert_temp(ack_id(name), (now, Some(status.to_string()))));
@@ -389,11 +391,11 @@ impl eframe::App for App {
                 }
                 ui.allocate_rect(area, Sense::hover());
 
-                let dead = self.session.died() || self.downed;
+                let dead = self.session.died() || self.downed.is_some();
                 if dead && frame.is_some() {
                     let p = ui.painter();
                     p.rect_filled(area, 0.0, th.alert.gamma_multiply(0.25));
-                    let text = if self.downed && !self.session.died() { "DOWNED" } else { "DEAD" };
+                    let text = if self.downed.is_some() && !self.session.died() { "DOWNED" } else { "DEAD" };
                     p.text(area.center(), Align2::CENTER_CENTER, tr(text), display(64.0), th.alert);
                 }
             });
@@ -604,7 +606,7 @@ impl App {
         let f = frame.unwrap_or(&empty);
         let tiles: Vec<Tile> = pages::tiles(page)
             .into_iter()
-            .filter(|t| has_value(t, f) || t.current(f).1.is_some_and(|a| self.session.action(a).is_some()))
+            .filter(|t| has_value(t, f) || !t.needs_value && t.current(f).1.is_some_and(|a| self.session.action(a).is_some()))
             .collect();
         if tiles.is_empty() {
             if page == PageId::Debug {
@@ -654,22 +656,34 @@ impl App {
                 if let Some(pos) = resp.interact_pointer_pos() {
                     ui.data_mut(|d| d.insert_temp(id.with("ripple"), (pos, now)));
                 }
-            } else if !pressed && started.is_some() {
+            } else if let Some(started) = started.filter(|_| !pressed) {
                 ui.data_mut(|d| d.remove::<f64>(key));
-                let held_ms = ((now - started.unwrap()) * 1000.0) as u32;
-                let hold = (a.holdable && held_ms >= 250).then_some(held_ms.min(10_000));
-                if hold.is_some() || resp.clicked() {
-                    self.session.trigger(name, hold);
-                    ui.data_mut(|d| d.insert_temp(ack_id(name), (now, None::<String>)));
-                    if let Kind::Ignition(read) = t.kind {
-                        // start or shutdown sequence, played until the game reports the new state
-                        ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
+                // Only a release now counts. A press left over from when the tile vanished mid-press
+                // (page switch, iPad offline) would otherwise fire on its own when the tile returns.
+                if ui.input(|i| i.pointer.any_released()) {
+                    let held_ms = ((now - started) * 1000.0) as u32;
+                    let confirm = pages::HOLD_TO_SEND.contains(&name);
+                    match press(a.holdable, confirm, held_ms, resp.clicked()) {
+                        Some(hold) => {
+                            self.session.trigger(name, hold);
+                            ui.data_mut(|d| d.insert_temp(ack_id(name), (now, None::<String>)));
+                            if let Kind::Ignition(read) = t.kind {
+                                // start or shutdown sequence, played until the game reports the new state
+                                ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
+                            }
+                        }
+                        // a tap on a hold-to-send tile says how to use it
+                        None if confirm && resp.clicked() => {
+                            ui.data_mut(|d| d.insert_temp(ack_id(name), (now, Some("HOLD".to_string()))));
+                        }
+                        None => {}
                     }
                 }
             }
         }
 
-        let label = if th.uppercase { tr(cur_label).to_uppercase() } else { tr(cur_label).to_string() };
+        // aUEC is the game's spelling of the currency, never uppercased
+        let label = if th.uppercase && cur_label != "aUEC" { tr(cur_label).to_uppercase() } else { tr(cur_label).to_string() };
         let fade = |c: Color32| if dim { c.gamma_multiply(0.45) } else { c };
         let ctx = ui.ctx().clone();
 
@@ -678,11 +692,11 @@ impl App {
             Kind::Text(read) => (None, false, Some(read(f).map_or_else(|| "—".into(), |v| tr(&v).to_string()))),
             Kind::Flag(read) => {
                 let s = read(f).map(Switch::from);
-                (s, false, Some(switch_text(s)))
+                (s, false, Some(switch_text(s, t.words)))
             }
             Kind::Switch(read) => {
                 let s = read(f);
-                (s, matches!(s, Some(Switch::Moving { .. })), Some(switch_text(s)))
+                (s, matches!(s, Some(Switch::Moving { .. })), Some(switch_text(s, t.words)))
             }
             Kind::Mode(read) => match read(f) {
                 Some((mode, b)) => (None, b, Some(tr(&mode).to_string())),
@@ -709,9 +723,12 @@ impl App {
             _ => None,
         };
         let powered = matches!(t.kind, Kind::Ignition(read) if read(f) == Some(true));
+        // a switch the game reports no state for (VTOL on some ships) works like a plain button
+        let stateless = matches!(t.kind, Kind::Flag(_) | Kind::Switch(_)) && state.is_none() && action.is_some();
         // plain buttons have no state in the game: show at least whether it took the key press
-        let ack: Option<(f64, Option<String>)> =
-            cur_action.filter(|_| matches!(t.kind, Kind::Button)).and_then(|a| ctx.data(|d| d.get_temp(ack_id(a))));
+        let ack: Option<(f64, Option<String>)> = cur_action
+            .filter(|_| matches!(t.kind, Kind::Button) || stateless)
+            .and_then(|a| ctx.data(|d| d.get_temp(ack_id(a))));
         let pending = matches!(&ack, Some((at, None)) if now - at < 5.0);
         let ack_text = match &ack {
             Some((at, Some(st))) if now - at < 2.0 => Some(ack_label(st)),
@@ -820,7 +837,7 @@ impl App {
                 let body = Rect::from_min_max(pos2(inner.left(), inner.top() + small.size + 4.0), inner.max);
                 widgets::draw(w, &p, body, f, &faded(th, dim), unit, now, &self.monitor);
             }
-            Kind::Button | Kind::Ignition(_) => {
+            _ if stateless || matches!(t.kind, Kind::Button | Kind::Ignition(_)) => {
                 let size = (h * 0.2).clamp(12.0, 24.0);
                 let (label, text_col) = match (ignition, ack_text) {
                     (Some((_, to_on)), _) => (tr(if to_on { "STARTING …" } else { "SHUTTING DOWN …" }).to_string(), th.text),
@@ -1079,11 +1096,27 @@ impl App {
         if toggle(ui, th, &mut self.host.web_on, tr("serve on the local network"), None) {
             self.host.start_web(&self.session);
         }
+        let mut new_address = false;
         if let Some(w) = &self.host.web {
-            ui.label(egui::RichText::new(&w.url).monospace().color(th.accent));
-            qr_code(ui, &w.url);
-            ui.label(egui::RichText::new(tr("Scan with the iPad camera, then Share › Add to Home Screen.")).small());
+            match &w.url {
+                Some(url) => {
+                    ui.label(egui::RichText::new(url).monospace().color(th.accent));
+                    qr_code(ui, url);
+                    ui.label(egui::RichText::new(tr("Scan with the iPad camera, then Share › Add to Home Screen.")).small());
+                }
+                None => {
+                    ui.label(egui::RichText::new(tr("No local network found. Connect this PC to the iPad's network, then switch the server off and on.")).color(th.warn));
+                }
+            }
             ui.label(format!("{}: {}", tr("iPads connected"), w.clients()));
+            let b = egui::Button::new(egui::RichText::new(tr("New address")).color(th.text))
+                .fill(th.primary.gamma_multiply(0.15))
+                .stroke(Stroke::new(1.0, th.primary.gamma_multiply(0.6)));
+            new_address = ui.add(b).on_hover_text(tr("Every device with the old address loses access, home-screen icons included.")).clicked();
+        }
+        if new_address {
+            self.host.web_token = new_token();
+            self.host.start_web(&self.session);
         }
         if let Some(e) = &self.host.web_error {
             ui.label(egui::RichText::new(e).color(th.alert));
@@ -1157,10 +1190,10 @@ fn fit(p: &egui::Painter, text: String, size: f32, area: Rect, color: Color32, b
     p.layout(text, font(size), color, area.width())
 }
 
-fn switch_text(s: Option<Switch>) -> String {
+fn switch_text(s: Option<Switch>, [off, on]: [&str; 2]) -> String {
     tr(match s {
-        Some(Switch::On) => "ON",
-        Some(Switch::Off) => "OFF",
+        Some(Switch::On) => on,
+        Some(Switch::Off) => off,
         Some(Switch::Moving { to_on: true }) => "DEPLOYING",
         Some(Switch::Moving { to_on: false }) => "RETRACTING",
         None => "—",
@@ -1168,7 +1201,47 @@ fn switch_text(s: Option<Switch>) -> String {
     .into()
 }
 
-/// Ease-out cubic, 0..1.
+/// How long a tap holds a holdable action, like a quick key press.
+// shortcut: not calibrated against the game; raise it if a tap on Limit +/- still does nothing.
+const TAP_MS: u32 = 100;
+
+/// How long a hold-to-send tile (`pages::HOLD_TO_SEND`) must be held.
+const CONFIRM_MS: u32 = 1_000;
+
+/// What a released press sends: `None` nothing, else the trigger with its hold. A tap on a holdable
+/// action is a short hold, not a zero-length press: the game steps e.g. the speed limiter only while
+/// the action is held, so a bare tap did nothing on touch. `confirm` actions need `CONFIRM_MS`.
+fn press(holdable: bool, confirm: bool, held_ms: u32, clicked: bool) -> Option<Option<u32>> {
+    let hold = holdable.then_some(held_ms.clamp(TAP_MS, 10_000));
+    if confirm {
+        return (held_ms >= CONFIRM_MS).then_some(hold);
+    }
+    (clicked || hold.is_some_and(|ms| ms >= 250)).then_some(hold)
+}
+
+/// Health rise that ends DOWNED.
+// shortcut: 5 % is a guess, not checked in the game; tune it if DOWNED clears while bleeding out or stays after a med pen.
+const REVIVED_BY: f32 = 0.05;
+
+/// DOWNED after this frame: `Some(lowest health ratio since downed)`, `None` when up. The game has
+/// no "revived" event, so a med pen shows only as health rising again (a respawn as well).
+fn downed_after(prev: Option<f32>, f: &Frame) -> Option<f32> {
+    let health = pages::actor(f).and_then(|a| a.vitals.as_ref()?.health.as_ref()).map(pages::ratio);
+    let mut downed = prev;
+    for e in f.events.iter().flat_map(|e| &e.events) {
+        match e.r#type() {
+            GameEventType::ActorDowned => downed = Some(health.unwrap_or(0.0)),
+            GameEventType::ActorSpawn | GameEventType::ActorRespawn | GameEventType::ActorDead => downed = None,
+            _ => {}
+        }
+    }
+    match (downed, health) {
+        (Some(low), Some(h)) if h > low + REVIVED_BY => None,
+        (Some(low), Some(h)) => Some(low.min(h)),
+        (d, _) => d,
+    }
+}
+
 /// Where a button keeps its last trigger: (when, game's answer once it arrived).
 fn ack_id(action: &str) -> egui::Id {
     egui::Id::unique(("ack", action))
@@ -1181,6 +1254,7 @@ fn ack_label(status: &str) -> (&'static str, bool) {
         "FILTERED" => ("BLOCKED", false),
         "RATE_LIMITED" => ("TOO FAST", false),
         "MAP_INACTIVE" => ("NOT ACTIVE", false),
+        "HOLD" => ("HOLD 1 S", false),
         _ => ("ERROR", false),
     }
 }
@@ -1250,6 +1324,7 @@ fn flip(p: &egui::Painter, off: egui::ImageSource<'_>, on: egui::ImageSource<'_>
     }
 }
 
+/// Ease-out cubic, 0..1.
 fn ease(k: f32) -> f32 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
 }
@@ -1556,7 +1631,7 @@ mod tests {
     use crate::pages::{Kind, Tile};
 
     fn tile(w: u8, h: u8) -> Tile {
-        Tile { label: "", kind: Kind::Button, action: None, w, h }
+        Tile { label: "", kind: Kind::Button, action: None, w, h, needs_value: false, words: ["OFF", "ON"] }
     }
 
     #[test]
@@ -1566,6 +1641,49 @@ mod tests {
         assert_eq!(ack_label("FILTERED"), ("BLOCKED", false));
         assert_eq!(ack_label("RATE_LIMITED"), ("TOO FAST", false));
         assert_eq!(ack_label("not connected"), ("ERROR", false));
+    }
+
+    #[test]
+    fn tap_on_holdable_action_is_a_short_hold() {
+        assert_eq!(press(true, false, 30, true), Some(Some(TAP_MS)));
+        assert_eq!(press(true, false, 600, false), Some(Some(600)));
+        assert_eq!(press(true, false, 60_000, false), Some(Some(10_000)));
+        assert_eq!(press(false, false, 30, true), Some(None));
+        // finger slid off the tile before release
+        assert_eq!(press(true, false, 30, false), None);
+        assert_eq!(press(false, false, 600, false), None);
+    }
+
+    #[test]
+    fn downed_ends_with_death_respawn_or_rising_health() {
+        use crate::proto::v1::{ActorFrame, ActorVitals, EventsFrame, GameEvent, Gauge};
+        let at = |health: f32, event: Option<GameEventType>| Frame {
+            actor: Some(ActorFrame {
+                vitals: Some(ActorVitals { health: Some(Gauge { current: health, max: 1.0, ..Default::default() }), ..Default::default() }),
+                ..Default::default()
+            }),
+            events: event.map(|e| EventsFrame { events: vec![GameEvent { r#type: e as i32, ..Default::default() }] }),
+            ..Default::default()
+        };
+        let down = downed_after(None, &at(0.3, Some(GameEventType::ActorDowned)));
+        assert_eq!(down, Some(0.3));
+        // bleeding out: still down, the low mark follows
+        let down = downed_after(down, &at(0.2, None));
+        assert_eq!(down, Some(0.2));
+        assert_eq!(downed_after(down, &at(0.22, None)), Some(0.2));
+        // med pen: health rises, no event
+        assert_eq!(downed_after(down, &at(0.4, None)), None);
+        assert_eq!(downed_after(down, &at(0.1, Some(GameEventType::ActorDead))), None);
+        assert_eq!(downed_after(None, &at(1.0, None)), None);
+    }
+
+    #[test]
+    fn hold_to_send_ignores_taps() {
+        assert_eq!(press(false, true, 300, true), None);
+        assert_eq!(press(false, true, CONFIRM_MS - 1, false), None);
+        assert_eq!(press(false, true, CONFIRM_MS, false), Some(None));
+        assert_eq!(press(true, true, 1_500, false), Some(Some(1_500)));
+        assert_eq!(ack_label("HOLD"), ("HOLD 1 S", false));
     }
 
     #[test]

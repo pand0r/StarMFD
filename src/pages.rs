@@ -1,7 +1,7 @@
 //! MFD pages as data: each tile reads a value from the frame and/or triggers a game action.
 
 use crate::proto::v1::{
-    vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge,
+    vehicle_annunciator::AnnunciatorState, vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge,
     VehicleComponentDeploymentState, VehicleFlight, VehicleFlightInstruments,
     VehicleMasterMode, VehicleState, WeaponsFrame,
 };
@@ -78,6 +78,10 @@ impl From<bool> for Switch {
 /// Action of the ignition tile while the ship is powered.
 pub const POWER_OFF: &str = "v_power_set_off";
 
+/// Actions that throw something away for good: a tap does nothing, they need a deliberate hold
+/// (`CONFIRM_MS` in `ui.rs`), so a stray touch never costs a cargo load.
+pub const HOLD_TO_SEND: &[&str] = &["v_jettison_volatile_cargo"];
+
 #[derive(Clone, Copy)]
 pub struct Tile {
     pub label: &'static str,
@@ -86,9 +90,20 @@ pub struct Tile {
     /// Cells taken in width and height.
     pub w: u8,
     pub h: u8,
+    /// Shown only while the game reports a value, not merely because the action is listed
+    /// (the action list is the same for every ship).
+    pub needs_value: bool,
+    /// Value words for off and on, where ON/OFF reads oddly (landing gear UP/DOWN).
+    pub words: [&'static str; 2],
 }
 
 impl Tile {
+    /// The same tile with its own words for off and on.
+    const fn says(mut self, off: &'static str, on: &'static str) -> Tile {
+        self.words = [off, on];
+        self
+    }
+
     /// Label and action for the current frame (only the ignition tile changes them).
     pub fn current(&self, f: &Frame) -> (&'static str, Option<&'static str>) {
         match self.kind {
@@ -98,17 +113,19 @@ impl Tile {
     }
 }
 
+const ON_OFF: [&str; 2] = ["OFF", "ON"];
+
 const fn t(label: &'static str, kind: Kind, action: Option<&'static str>) -> Tile {
-    Tile { label, kind, action, w: 1, h: 1 }
+    Tile { label, kind, action, w: 1, h: 1, needs_value: false, words: ON_OFF }
 }
 const fn widget(label: &'static str, w: Widget, cols: u8, rows: u8) -> Tile {
-    Tile { label, kind: Kind::Widget(w), action: None, w: cols, h: rows }
+    Tile { label, kind: Kind::Widget(w), action: None, w: cols, h: rows, needs_value: false, words: ON_OFF }
 }
 const fn text(label: &'static str, f: fn(&Frame) -> Option<String>) -> Tile {
     t(label, Kind::Text(f), None)
 }
 const fn wide(label: &'static str, f: fn(&Frame) -> Option<String>) -> Tile {
-    Tile { label, kind: Kind::Text(f), action: None, w: 2, h: 1 }
+    Tile { label, kind: Kind::Text(f), action: None, w: 2, h: 1, needs_value: false, words: ON_OFF }
 }
 const fn flag(label: &'static str, f: fn(&Frame) -> Option<bool>) -> Tile {
     t(label, Kind::Flag(f), None)
@@ -143,8 +160,10 @@ fn weapons(f: &Frame) -> Option<&WeaponsFrame> {
 pub fn ratio(g: &Gauge) -> f32 {
     if g.max > 0.0 { (g.current / g.max).clamp(0.0, 1.0) } else { 0.0 }
 }
+/// On/off of a flight system. The SDK documents `enabled: false` as "not installed", but the game
+/// also sends it for a system the player switched off (seen with Proximity Assist), so it reads OFF, not "—".
 fn avail(a: Option<&Availability>) -> Option<bool> {
-    a.filter(|a| a.enabled).map(|a| a.active)
+    a.map(|a| a.enabled && a.active)
 }
 fn ifcs(f: &Frame) -> Option<&crate::proto::v1::VehicleFlightSettings> {
     flight(f)?.settings.as_ref()
@@ -161,6 +180,16 @@ fn deployment(s: Option<i32>) -> Option<Switch> {
 }
 fn power(f: &Frame) -> Option<&crate::proto::v1::VehiclePowerState> {
     veh(f)?.power.as_ref()
+}
+/// Whether the ship actually runs: `powerplants` is only the toggle, which is already on in a cold ship;
+/// only a lit PWR warning lamp (nominal or a fault) shows it runs. A cold ship reported it as on.
+// shortcut: a ship that never reports its lamps always offers Flight Ready; untested against the game.
+fn running(f: &Frame) -> Option<bool> {
+    let lit = veh(f)?
+        .annunciators
+        .as_ref()
+        .is_some_and(|a| !matches!(a.pwr(), AnnunciatorState::Off | AnnunciatorState::Unspecified));
+    Some(power(f)?.powerplants && lit)
 }
 pub fn distance(m: f64) -> String {
     if m >= 1.0e9 {
@@ -220,7 +249,8 @@ const OPERATOR: Tile = cycle("Mode", operator_mode_label, "v_operator_mode_cycle
 const LIGHTS: Tile = toggle("Lights", |f| veh(f).map(|v| v.lights_enabled), "v_lights");
 const POWER: Tile = toggle("Power", |f| power(f).map(|p| p.powerplants), "v_power_toggle");
 const DOORS: Tile =
-    toggle("Doors open", |f| Some(veh(f)?.doors.as_ref()?.open_state() == DoorOpenState::Opened), "v_toggle_all_doors");
+    toggle("Doors", |f| Some(veh(f)?.doors.as_ref()?.open_state() == DoorOpenState::Opened), "v_toggle_all_doors")
+        .says("CLOSED", "OPEN");
 
 fn pilot() -> Vec<Tile> {
     vec![
@@ -230,7 +260,8 @@ fn pilot() -> Vec<Tile> {
         widget("Fuel", Widget::Fuel, 2, 1),
         widget("Warnings", Widget::Warnings, 2, 1),
         Tile { action: Some("v_toggle_qdrive_engagement"), ..widget("Quantum", Widget::Quantum, 2, 1) },
-        t("Landing gear", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.gear)), Some("v_toggle_landing_system")),
+        t("Landing gear", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.gear)), Some("v_toggle_landing_system"))
+            .says("UP", "DOWN"),
         t(
             "Master",
             Kind::Mode(|f| {
@@ -249,9 +280,14 @@ fn pilot() -> Vec<Tile> {
         button("Ping", "v_invoke_ping"),
         LIGHTS,
         t("VTOL", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.vtol)), Some("v_vtol_toggle")),
-        t("Transformation", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.transformation)), Some("v_transform_cycle")),
+        // only ships that can transform report a transformation state
+        Tile {
+            needs_value: true,
+            ..t("Transformation", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.transformation)), Some("v_transform_cycle"))
+                .says("RETRACTED", "DEPLOYED")
+        },
         text("G", |f| instr(f)?.g_meter.as_ref().map(|g| format!("{:.1} G\nmax {:.1}", g.current, g.max))),
-        t("Flight Ready", Kind::Ignition(|f| power(f).map(|p| p.powerplants)), Some("v_flightready")),
+        t("Flight Ready", Kind::Ignition(running), Some("v_flightready")),
         button("ATC", "v_atc_request"),
         button("Docking", "v_toggle_docking_request"),
         button("Hail", "v_target_hail"),
@@ -285,11 +321,8 @@ fn ship() -> Vec<Tile> {
         toggle("Shields", |f| power(f).map(|p| p.shield_generators), "v_power_toggle_shields"),
         LIGHTS,
         DOORS,
-        toggle(
-            "Doors locked",
-            |f| Some(veh(f)?.doors.as_ref()?.lock_state() == DoorLockState::Locked),
-            "v_toggle_all_doorlocks",
-        ),
+        toggle("Door lock", |f| Some(veh(f)?.doors.as_ref()?.lock_state() == DoorLockState::Locked), "v_toggle_all_doorlocks")
+            .says("UNLOCKED", "LOCKED"),
         button("Lock ports", "v_toggle_all_portlocks"),
         toggle(
             "Night vision",
@@ -303,10 +336,11 @@ fn ship() -> Vec<Tile> {
 fn weapons_page() -> Vec<Tile> {
     vec![
         widget("Weapons", Widget::Weapons, 2, 2),
-        toggle("Gimbal lock", |f| weapons(f)?.settings.as_ref().map(|s| s.gimbals_locked), "v_weapon_gimbals_state_toggle"),
+        toggle("Gimbals", |f| weapons(f)?.settings.as_ref().map(|s| s.gimbals_locked), "v_weapon_gimbals_state_toggle")
+            .says("FREE", "LOCKED"),
         toggle("Staggered", |f| weapons(f)?.settings.as_ref().map(|s| s.staggered_fire), "v_weapon_staggered_fire_toggle"),
         toggle("Precision lines", |f| weapons(f)?.settings.as_ref().map(|s| s.precision_lines), "v_weapon_pip_prec_line_toggle"),
-        toggle("Lag-PIP", |f| weapons(f)?.settings.as_ref().map(|s| s.use_lag_pips), "v_weapon_pip_toggle_lead_lag"),
+        toggle("PIP", |f| weapons(f)?.settings.as_ref().map(|s| s.use_lag_pips), "v_weapon_pip_toggle_lead_lag").says("LEAD", "LAG"),
         toggle("Fade PIP", |f| weapons(f)?.settings.as_ref().map(|s| s.use_fading_pips), "v_weapon_pip_fade_toggle"),
         toggle("Large UI", |f| weapons(f)?.settings.as_ref().map(|s| s.magnified_ui), "v_weapon_ui_scale_toggle"),
         button("Guns mode", "v_set_guns_mode"),
@@ -316,11 +350,13 @@ fn weapons_page() -> Vec<Tile> {
 
 fn ifcs_page() -> Vec<Tile> {
     vec![
-        toggle("Coupled", |f| avail(ifcs(f)?.ifcs_coupled.as_ref()), "v_ifcs_vector_decoupling_toggle"),
+        toggle("Coupling", |f| avail(ifcs(f)?.ifcs_coupled.as_ref()), "v_ifcs_vector_decoupling_toggle")
+            .says("DECOUPLED", "COUPLED"),
         toggle("ESP", |f| avail(ifcs(f)?.ifcs_esp.as_ref()), "v_ifcs_toggle_esp"),
         toggle("G-Safe", |f| avail(ifcs(f)?.ifcs_g_safe.as_ref()), "v_ifcs_toggle_gforce_safety"),
         toggle("Limiter", |f| avail(ifcs(f)?.ifcs_speed_limiter.as_ref()), "v_ifcs_speed_limiter_toggle"),
-        toggle("Prox-Assist", |f| avail(ifcs(f)?.ifcs_proximity_assist.as_ref()), "v_ifcs_proximity_assist_toggle"),
+        // Prox-Assist hidden: in the game (5.0.4) its telemetry never changes, not even when toggled
+        // on the in-game MFD. Bring back: toggle("Prox-Assist", |f| avail(ifcs(f)?.ifcs_proximity_assist.as_ref()), "v_ifcs_proximity_assist_toggle"),
         toggle("Stability", |f| avail(ifcs(f)?.ifcs_stability.as_ref()), "v_ifcs_stability_toggle"),
         toggle("Core", |f| avail(ifcs(f)?.ifcs_core.as_ref()), "v_ifcs_core_toggle"),
         toggle("Grav. comp.", |f| avail(ifcs(f)?.ifcs_gravity_compensation.as_ref()), "v_ifcs_gravity_compensation_toggle"),
@@ -343,7 +379,7 @@ fn self_page() -> Vec<Tile> {
         }),
         text("Outside", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.0} °C", e.external_temperature))),
         text("Radiation", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.2}", e.ambient_radiation_rate))),
-        flag("Breathable", |f| actor(f)?.environment.as_ref().map(|e| e.breathable_atmosphere)),
+        flag("Breathable", |f| actor(f)?.environment.as_ref().map(|e| e.breathable_atmosphere)).says("NO", "YES"),
         text("Gravity", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} G", v.gravity))),
         wide("Location", |f| {
             let loc = actor(f)?.state.as_ref()?.location.as_ref()?;
@@ -507,7 +543,7 @@ mod tests {
 
     #[test]
     fn ignition_turns_into_power_off_once_the_reactor_runs() {
-        use crate::proto::v1::{VehicleFrame, VehiclePowerState};
+        use crate::proto::v1::{VehicleAnnunciator, VehicleFrame, VehiclePowerState};
         let start = tiles(PageId::Pilot).into_iter().find(|t| t.action == Some("v_flightready")).unwrap();
         let mut f = Frame {
             vehicle: Some(VehicleFrame {
@@ -516,9 +552,28 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
-        f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power.as_mut().unwrap().powerplants = true;
+        let state = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+        state.power.as_mut().unwrap().powerplants = true;
+        // a cold ship: reactor toggle on, but the PWR lamp is missing, unspecified or off
+        assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
+        let state = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+        state.annunciators = Some(VehicleAnnunciator::default());
+        assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
+        let state = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+        state.annunciators = Some(VehicleAnnunciator { pwr: AnnunciatorState::Off as i32, ..Default::default() });
+        assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
+        f.vehicle.as_mut().unwrap().state.as_mut().unwrap().annunciators.as_mut().unwrap().pwr = AnnunciatorState::Nominal as i32;
         assert_eq!(start.current(&f), ("Power off", Some(POWER_OFF)));
         assert!(all_actions().contains(&POWER_OFF));
+    }
+
+    #[test]
+    fn switched_off_system_reads_off() {
+        let a = |enabled, active| avail(Some(&Availability { enabled, active }));
+        assert_eq!(a(true, true), Some(true));
+        assert_eq!(a(true, false), Some(false));
+        assert_eq!(a(false, false), Some(false));
+        assert_eq!(avail(None), None);
     }
 
     #[test]
@@ -540,5 +595,8 @@ mod tests {
         assert!(!all.contains(&"v_self_destruct"));
         assert!(!all.contains(&"v_eject"));
         assert!(all.contains(&"v_toggle_landing_system"));
+        for a in HOLD_TO_SEND {
+            assert!(all.contains(a), "{a} is on no page");
+        }
     }
 }

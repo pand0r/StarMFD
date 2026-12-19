@@ -24,7 +24,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 
 | File | Purpose |
 |---|---|
-| `telemetry.rs` | `Session`: either live (SDK `stream::spawn`, watch channels) or a demo task. Detects stale data (5 s). The clonable `Link` (channels + sim) triggers actions and is also used by the web server. Native only. |
+| `telemetry.rs` | `Session`: either live (SDK `stream::spawn`, watch channels) or a demo task. The clonable `Link` (channels + sim) triggers actions and is also used by the web server. Native only. |
 | `web.rs` | Web server for the iPad (axum, port 8942): embedded `dist/` under `/<token>/`, WebSocket `/<token>/ws` with one `Update` per frame, commands back. Native only. |
 | `remote.rs` | Web client counterpart of `telemetry::Session` (same methods) over `ewebsock`, with reconnect. wasm only. |
 | `wire.rs` | Protocol desktop ↔ iPad: `Update` and `Command` as `prost::Message`. |
@@ -32,7 +32,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 | `context.rs` | Pure function: frame → `Context` (on foot, EVA, pilot, driver, gunner, crew …) and page list. The operator mode mining/salvage/scan pulls its page to the front. |
 | `pages.rs` | Pages as data. `Tile` with `Kind` (Text, Flag, Switch, Mode, Ignition, Button, Widget), optional action and span `w × h`. |
 | `widgets.rs` | Drawn instruments (shields, flight, compass, fuel, warning lamps, quantum, weapons, vitals, pulse, power, debug tiles). Plus the helpers `fitted`/`text_in` (shrink text to the available space) and `arc`/`glow_arc`. |
-| `ui.rs` | Window, status bar, 1–3 panels, grid packing (`pack`), tile rendering, animations, settings, fonts. |
+| `ui.rs` | Window, status bar, STALE (5 s without a new frame) and DOWNED tracking, 1–3 panels, grid packing (`pack`), tile rendering, animations, settings, fonts. |
 | `theme.rs` | Manufacturer themes and cross-fade (`Fader`). |
 | `debug.rs` | `Monitor`: history of the debug values and heuristic for the server state. |
 | `demo.rs` | `Sim`: scenarios, reacts to actions (incl. intermediate states, reactor start). |
@@ -48,7 +48,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
   - for actions `server.game.telemetry.trigger.actions.enabled = 1`
   - for debug info `server.game.telemetry.debug.displayinfo = 1`
 - The SDK crates are not on crates.io, only as a git dependency pinned to a tag. Each SDK version matches a game version. When updating, set all SDK crates to the same tag **and copy `proto/sc/game/telemetry/v1/*.proto` from the new tag**. Reason: `sc-telemetry-proto` pulls in `socket2` via tonic `channel`, which does not build for wasm; the web client compiles the copy with `prost-build`. The test `proto::tests` catches missing fields using the demo frames.
-- Situation: `actor.state.locomotion` (ON_FOOT/EVA/SEATED), `crew_role` (PILOT/GUNNER/CREW), `vehicle.state.type` (SPACESHIP/GROUND/GRAVLEV/BOAT); a present `TurretFrame` means gunner. Death only via events (`LifeEvents` in the SDK); the UI counts DOWNED itself.
+- Situation: `actor.state.locomotion` (ON_FOOT/EVA/SEATED), `crew_role` (PILOT/GUNNER/CREW), `vehicle.state.type` (SPACESHIP/GROUND/GRAVLEV/BOAT); a present `TurretFrame` means gunner. Death only via events (`LifeEvents` in the SDK); the UI counts DOWNED itself. There is no "revived" event: DOWNED ends on death, (re)spawn, or health rising by `REVIVED_BY` (med pen; a guess, untested in the game). The UI sees only the newest frame, so an event in a skipped frame is lost.
 - Shields: `faces` in the order front, back, left, right; 1, 2 or 4 faces. Hull, fuel, boost and quantum progress are values from 0 to 1.
 - Intermediate states: `VehicleComponentDeploymentState` (DEPLOYING/RETRACTING) for landing gear, VTOL and transformation; `master_mode.spooled == false` means the switch is in progress.
 - **Power distribution (power points) does not exist**, only on/off per system group (`VehiclePowerState`). The power tile therefore deliberately shows only reactor, bus and one switch per group (on/off).
@@ -58,8 +58,12 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 
 ## Decisions and reasons
 
-- **No destructive actions:** `v_self_destruct` and `v_eject` are never offered; a test checks this. `v_power_set_off` is allowed (reversible, requested by the user).
-- **Holdable actions** send the real hold duration (`hold_ms`, from 250 ms, max. 10 s).
+- **No destructive actions:** `v_self_destruct` and `v_eject` are never offered; a test checks this. `v_power_set_off` is allowed (reversible, requested by the user). Actions that throw something away for good (`pages::HOLD_TO_SEND`, now jettison volatile cargo) fire only after a 1 s hold; a tap shows "HOLD 1 S".
+- **Tile presses** count only on a real pointer release: a press left over from a tile that vanished mid-press (page switch, iPad offline) is dropped, never sent.
+- **Holdable actions** send the real hold duration (`hold_ms`, from 250 ms, max. 10 s). A tap on a holdable action sends a short hold (`TAP_MS`, uncalibrated), not a zero-length press: the game steps e.g. the speed limiter ± only while held (`press` in `ui.rs`).
+- **IFCS `Availability`:** the game sends `enabled: false` also for a system the player switched off (seen with Proximity Assist), contrary to the SDK's "not installed". It reads as OFF.
+- **Prox-Assist tile hidden** (`pages.rs`, commented out): with game 5.0.4 `ifcs_proximity_assist` never changes, not even when toggled on the in-game MFD (checked in CIG's Telemetry Viewer). Re-enable once the game reports it.
+- **Switches without state:** the game may not report a state although the action works (VTOL on some ships). Such a tile is drawn like a button and shows the game's answer (SENT/BLOCKED). The transformation tile (`needs_value`) only appears while the game reports a transformation state, because the action list is the same for every ship.
 - **Theme** by `manufacturer` (substring) or the prefix of `class_name` (`AEGS_…`), because the game can deliver either. On foot and for unknown manufacturers: neutral HUD theme. Colours and shapes are our own approximations, not game graphics.
 - **Layout:** panels from 480 px width (max. 3), tiles min. 140 × 72 px (touch). `pack()` places multi-cell spans in the first free gap. With too little height it scrolls.
 - **Never break text mid-word:** `fit()` in `ui.rs` keeps values on one line as long as it has to shrink by at most 60 %; egui would otherwise break after dots ("36." / "8 °C"). In instruments every label shrinks to its space via `fitted`/`text_in`. New widgets must do the same, or something overlaps at some window sizes.
@@ -75,7 +79,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - **Language:** the default UI language is English. Write new visible texts in English and add the German translation in `i18n.rs`; anything missing from the table shows in English in the German UI too.
 - **Passphrase** is stored in plain text in the eframe profile (loopback secret; the game stores it the same way).
 - **iPad client (PWA):** the same UI code as wasm instead of a second UI, so nothing drifts apart. Differences via `cfg(target_arch = "wasm32")` in `ui.rs` (struct `Host` native only).
-  - Web server off by default (⚙ › iPad / Browser). Access only with a random token in the path (QR code in ⚙) and only from loopback, private and link-local addresses: telemetry stays in the local network.
+  - Web server off by default (⚙ › iPad / Browser). Access only with a random token in the path (QR code in ⚙) and only from loopback, private and link-local addresses: telemetry stays in the local network. "New address" in ⚙ makes a new token, which locks out every device with the old one. Switching the server off also closes open iPad sockets (they end when the `Server`'s watch sender drops). Without a network route the ⚙ shows a hint instead of a loopback QR code.
   - **Server mode** (⚙ or `--headless`, stored in the profile): no MFDs on the PC, only status, URL/QR and the number of connected iPads. Repaints at 2 Hz so the game keeps the GPU; the iPad gets its data straight from the telemetry task anyway. Server mode always switches the web server on.
   - The server pings every client each second and drops it after 5 s of silence (an iPad in standby sends no close). Browsers answer pings themselves; that keeps the client count right.
   - Actions from the iPad only if they are in `pages::all_actions()` (never self-destruct/eject). They go straight from the WebSocket task to the game without a UI detour; `TCP_NODELAY` is on.

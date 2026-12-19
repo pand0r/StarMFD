@@ -15,7 +15,6 @@ pub enum Corner {
 pub enum GaugeStyle {
     Bar,
     Segments,
-    Ring,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,7 +88,7 @@ const fn maker(
 }
 
 use Corner::{Chamfer, Round};
-use GaugeStyle::{Bar, Ring, Segments};
+use GaugeStyle::{Bar, Segments};
 
 /// (match keys, theme). Keys are matched case-insensitively against the manufacturer name and
 /// the start of the vehicle class name (e.g. `AEGS_Gladius`), since the game may send either.
@@ -97,20 +96,20 @@ pub const THEMES: &[(&[&str], Theme)] = &[
     (&["aegis", "aegs"], maker("Aegis", 0x050A14, 0x0B1626, 0x5AA9FF, 0xE6F1FF, 0xDCEBFF, Chamfer(12.0), 1.5, Segments, true)),
     (&["anvil", "anvl"], maker("Anvil", 0x070A06, 0x10160D, 0x9CD45C, 0xE4F5C8, 0xDCEFC4, Chamfer(6.0), 2.0, Bar, true)),
     (&["drake", "drak"], maker("Drake", 0x0C0702, 0x1A1006, 0xFF9A2E, 0xFFD9A8, 0xFFE2BF, Round(0.0), 3.0, Segments, true)),
-    (&["roberts space", "rsi"], maker("RSI", 0x040A10, 0x0A1824, 0x4FC3FF, 0xFFFFFF, 0xE0F4FF, Round(4.0), 1.5, Ring, true)),
-    (&["origin", "orig"], maker("Origin", 0x0B0A08, 0x17150F, 0xE8D3A0, 0xFFFFFF, 0xF4EDE0, Round(14.0), 1.0, Ring, false)),
+    (&["roberts space", "rsi"], maker("RSI", 0x040A10, 0x0A1824, 0x4FC3FF, 0xFFFFFF, 0xE0F4FF, Round(4.0), 1.5, Bar, true)),
+    (&["origin", "orig"], maker("Origin", 0x0B0A08, 0x17150F, 0xE8D3A0, 0xFFFFFF, 0xF4EDE0, Round(14.0), 1.0, Bar, false)),
     (&["musashi", "misc"], maker("MISC", 0x03100D, 0x08201A, 0x3FE0B0, 0xD2FFF1, 0xD6FBEF, Round(8.0), 1.5, Bar, true)),
-    (&["crusader", "crus"], maker("Crusader", 0x060914, 0x0E1528, 0x7FA8FF, 0xFFFFFF, 0xE4ECFF, Round(10.0), 1.0, Ring, false)),
+    (&["crusader", "crus"], maker("Crusader", 0x060914, 0x0E1528, 0x7FA8FF, 0xFFFFFF, 0xE4ECFF, Round(10.0), 1.0, Bar, false)),
     (&["consolidated outland", "cnou"], maker("Consolidated Outland", 0x0B0B03, 0x181806, 0xE6E23A, 0xFFFFC8, 0xF6F5CF, Round(6.0), 2.0, Bar, true)),
     (&["argo"], maker("Argo", 0x0D0900, 0x1C1402, 0xFFC233, 0xFFF0C2, 0xFFF0CC, Round(0.0), 3.0, Segments, true)),
     (&["esperia", "espr"], maker("Esperia", 0x100604, 0x220E09, 0xFF6A4D, 0xFFD0C4, 0xFFE0D8, Chamfer(10.0), 1.5, Bar, true)),
-    (&["aopoa", "xian", "xnaa"], maker("Aopoa", 0x0A0612, 0x160E26, 0xB98CFF, 0x8CFFE0, 0xEDE2FF, Round(18.0), 1.0, Ring, false)),
-    (&["banu"], maker("Banu", 0x0E0904, 0x1E140A, 0xE0B04A, 0xFF7A3D, 0xF6E6C6, Round(16.0), 1.5, Ring, false)),
-    (&["gatac", "gama"], maker("Gatac", 0x04100C, 0x0A2019, 0x7FE3C6, 0xC6B8FF, 0xDDF8F0, Round(18.0), 1.0, Ring, false)),
+    (&["aopoa", "xian", "xnaa"], maker("Aopoa", 0x0A0612, 0x160E26, 0xB98CFF, 0x8CFFE0, 0xEDE2FF, Round(18.0), 1.0, Bar, false)),
+    (&["banu"], maker("Banu", 0x0E0904, 0x1E140A, 0xE0B04A, 0xFF7A3D, 0xF6E6C6, Round(16.0), 1.5, Bar, false)),
+    (&["gatac", "gama"], maker("Gatac", 0x04100C, 0x0A2019, 0x7FE3C6, 0xC6B8FF, 0xDDF8F0, Round(18.0), 1.0, Bar, false)),
     (&["kruger", "krig"], maker("Kruger", 0x100405, 0x220A0C, 0xFF5C5C, 0xFFD6D6, 0xFFE2E2, Chamfer(8.0), 2.0, Segments, true)),
     (&["tumbril", "tmbl"], maker("Tumbril", 0x060A03, 0x111A08, 0x7CC24A, 0xE0F5C8, 0xE2F2D2, Round(0.0), 3.0, Segments, true)),
     (&["greycat", "grin"], maker("Greycat", 0x0D0B02, 0x1C1704, 0xF2C230, 0xFFF3C4, 0xFBF0CF, Round(2.0), 2.5, Bar, true)),
-    (&["mirai", "mrai"], maker("Mirai", 0x10040B, 0x220A18, 0xFF5FA2, 0xFFFFFF, 0xFFE2EF, Round(12.0), 1.0, Ring, false)),
+    (&["mirai", "mrai"], maker("Mirai", 0x10040B, 0x220A18, 0xFF5FA2, 0xFFFFFF, 0xFFE2EF, Round(12.0), 1.0, Bar, false)),
 ];
 
 pub fn for_vehicle(manufacturer: &str, class_name: &str) -> Theme {

@@ -66,6 +66,8 @@ pub struct Sim {
     qt: QuantumTravelState,
     gimbals: bool,
     doors_open: bool,
+    /// Other toggle actions pressed an odd number of times: each flips its setting from the default.
+    toggled: std::collections::HashSet<String>,
 }
 
 impl Sim {
@@ -89,6 +91,7 @@ impl Sim {
             qt: QuantumTravelState::Idle,
             gimbals: false,
             doors_open: false,
+            toggled: Default::default(),
         }
     }
 
@@ -121,7 +124,11 @@ impl Sim {
                     QuantumTravelState::Traveling
                 }
             }
-            _ => {}
+            _ => {
+                if !self.toggled.remove(action) {
+                    self.toggled.insert(action.into());
+                }
+            }
         }
     }
 
@@ -259,6 +266,7 @@ impl Sim {
             Some(if on { VehicleComponentDeploymentState::Deployed } else { VehicleComponentDeploymentState::Retracted } as i32)
         };
         let av = |on: bool| Some(Availability { enabled: true, active: on });
+        let on = |action: &str, default: bool| default != self.toggled.contains(action);
         let ground = s == Scenario::Ground;
         let speed = if self.gear { 0.0 } else { 180.0 + 120.0 * wave(20.0) };
 
@@ -271,10 +279,10 @@ impl Sim {
                 lights_enabled: self.lights,
                 doors: Some(VehicleDoorState {
                     open_state: if self.doors_open { vehicle_door_state::DoorOpenState::Opened } else { vehicle_door_state::DoorOpenState::Closed } as i32,
-                    lock_state: vehicle_door_state::DoorLockState::Unlocked as i32,
+                    lock_state: if on("v_toggle_all_doorlocks", false) { vehicle_door_state::DoorLockState::Locked } else { vehicle_door_state::DoorLockState::Unlocked } as i32,
                 }),
                 annunciators: (!ground).then(|| VehicleAnnunciator {
-                    pwr: ann(0.0),
+                    pwr: if self.power[0] { ann(0.0) } else { vehicle_annunciator::AnnunciatorState::Off as i32 },
                     wpn: ann(0.0),
                     thr: ann(0.0),
                     shld: ann(wave(17.0)),
@@ -301,11 +309,16 @@ impl Sim {
                         ifcs_coupled: av(self.coupled),
                         ifcs_esp: av(self.esp),
                         ifcs_g_safe: av(self.gsafe),
-                        ifcs_speed_limiter: av(true),
-                        ifcs_proximity_assist: av(true),
-                        ifcs_stability: av(true),
-                        ifcs_core: av(true),
+                        ifcs_speed_limiter: av(on("v_ifcs_speed_limiter_toggle", true)),
+                        ifcs_proximity_assist: av(on("v_ifcs_proximity_assist_toggle", true)),
+                        ifcs_stability: av(on("v_ifcs_stability_toggle", true)),
+                        ifcs_core: av(on("v_ifcs_core_toggle", true)),
+                        ifcs_gravity_compensation: av(on("v_ifcs_gravity_compensation_toggle", true)),
+                        ifcs_wind_compensation: av(on("v_ifcs_wind_compensation_toggle", true)),
+                        ifcs_command_behaviour: av(on("v_ifcs_command_toggle", false)),
                         ifcs_cruise_mode: av(false),
+                        advanced_hud_enabled_scm: on("v_flight_advanced_hud_toggle", true),
+                        flight_light_amplification: on("v_light_amplification_toggle", false),
                         ..Default::default()
                     }),
                     instruments: Some(VehicleFlightInstruments {
@@ -355,7 +368,15 @@ impl Sim {
         });
 
         let weapons = matches!(s, Scenario::Pilot | Scenario::Gunner).then(|| WeaponsFrame {
-            settings: Some(WeaponsSettings { gimbals_locked: self.gimbals, staggered_fire: true, ..Default::default() }),
+            settings: Some(WeaponsSettings {
+                gimbals_locked: self.gimbals,
+                staggered_fire: on("v_weapon_staggered_fire_toggle", true),
+                precision_lines: on("v_weapon_pip_prec_line_toggle", false),
+                use_lag_pips: on("v_weapon_pip_toggle_lead_lag", false),
+                use_fading_pips: on("v_weapon_pip_fade_toggle", false),
+                magnified_ui: on("v_weapon_ui_scale_toggle", false),
+                ..Default::default()
+            }),
             preset_index: 0,
             preset_name: "All weapons".into(),
             weapons: ["Size 3 Laser Repeater", "Size 3 Laser Repeater", "Size 2 Ballistic Cannon"]
@@ -376,7 +397,7 @@ impl Sim {
             events: (!events.is_empty()).then_some(EventsFrame { events }),
             actor: Some(actor),
             force_feedback: None,
-            turret: (s == Scenario::Gunner).then_some(TurretFrame { light_amplification: false }),
+            turret: (s == Scenario::Gunner).then_some(TurretFrame { light_amplification: on("v_light_amplification_toggle", false) }),
             game: Some(GameFrame { state: GameState::InGame as i32, menu_open: false, game_mode: "SC_Default".into(), debug: Some(self.debug_info(t)) }),
         }
     }
@@ -403,6 +424,22 @@ mod tests {
             sim.frame();
         }
         assert!(power(&sim.frame()));
+    }
+
+    #[test]
+    fn every_toggle_tile_flips() {
+        use crate::pages::{tiles, Kind, PageId};
+        let mut sim = Sim::new();
+        sim.scenario = Scenario::Pilot;
+        for page in [PageId::Pilot, PageId::Ship, PageId::Weapons, PageId::Ifcs] {
+            for t in tiles(page) {
+                let (Kind::Flag(read), Some(action)) = (t.kind, t.action) else { continue };
+                let before = read(&sim.frame());
+                assert!(before.is_some(), "{action} has no value");
+                sim.apply(action);
+                assert_ne!(read(&sim.frame()), before, "{action}");
+            }
+        }
     }
 
     #[test]

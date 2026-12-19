@@ -47,7 +47,8 @@ pub struct Server {
     demo_requests: mpsc::Receiver<bool>,
     task: tokio::task::JoinHandle<()>,
     clients: Arc<AtomicUsize>,
-    pub url: String,
+    /// Address for the iPad; `None` when this PC has no network route (only loopback).
+    pub url: Option<String>,
 }
 
 impl Server {
@@ -58,18 +59,11 @@ impl Server {
         let listener = listener.tap_io(|tcp| {
             let _ = tcp.set_nodelay(true);
         });
-        let url = format!("http://{}:{PORT}/{token}/", lan_ip());
+        let url = lan_ip().map(|ip| format!("http://{ip}:{PORT}/{token}/"));
         let (link_tx, link_rx) = watch::channel(link);
         let (demo_tx, demo_rx) = mpsc::channel();
         let clients = Arc::new(AtomicUsize::new(0));
-        let shared = Shared { token, link: link_rx, demo_requests: demo_tx, ctx, clients: Arc::clone(&clients) };
-        let app = Router::new()
-            .route("/{token}", get(|Path(t): Path<String>| async move { Redirect::permanent(&format!("/{t}/")) }))
-            .route("/{token}/", get(|| async { file("index.html") }))
-            .route("/{token}/ws", get(ws))
-            .route("/{token}/{file}", get(|Path((_, name)): Path<(String, String)>| async move { file(&name) }))
-            .layer(middleware::from_fn_with_state(shared.clone(), guard))
-            .with_state(shared);
+        let app = router(Shared { token, link: link_rx, demo_requests: demo_tx, ctx, clients: Arc::clone(&clients) });
         let task = rt.spawn(async move {
             let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
@@ -93,9 +87,21 @@ impl Server {
 }
 
 impl Drop for Server {
+    /// Stops accepting; open sockets end on their own once `link` is gone (see `client`).
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// Every route sits above the `guard` layer: axum applies a layer only to routes added before it.
+fn router(shared: Shared) -> Router {
+    Router::new()
+        .route("/{token}", get(|Path(t): Path<String>| async move { Redirect::permanent(&format!("/{t}/")) }))
+        .route("/{token}/", get(|| async { file("index.html") }))
+        .route("/{token}/ws", get(ws))
+        .route("/{token}/{file}", get(|Path((_, name)): Path<(String, String)>| async move { file(&name) }))
+        .layer(middleware::from_fn_with_state(shared.clone(), guard))
+        .with_state(shared)
 }
 
 /// Every request needs the token as first path segment and must come from the local network,
@@ -116,13 +122,11 @@ fn is_local(ip: IpAddr) -> bool {
 }
 
 /// The address the iPad reaches this PC at: the local end of the default route (UDP connect sends nothing).
-fn lan_ip() -> IpAddr {
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| {
-            s.connect("8.8.8.8:80")?;
-            s.local_addr()
-        })
-        .map_or(IpAddr::from([127, 0, 0, 1]), |a| a.ip())
+/// `None` without a route, where only loopback would be left, which the iPad cannot reach.
+fn lan_ip() -> Option<IpAddr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("8.8.8.8:80").ok()?;
+    s.local_addr().ok().map(|a| a.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
 }
 
 fn file(name: &str) -> Response {
@@ -166,7 +170,11 @@ async fn client(mut socket: WebSocket, s: Shared) {
         let mut result = None;
         tokio::select! {
             Ok(()) = frames.changed() => {}
-            Ok(()) = links.changed() => {
+            changed = links.changed() => {
+                // the server was switched off: this iPad loses access too, not only new ones
+                if changed.is_err() {
+                    return;
+                }
                 link = links.borrow_and_update().clone();
                 frames = link.rx.frames.clone();
             }
@@ -253,6 +261,64 @@ fn allowed_action(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::demo::Sim;
+    use crate::telemetry::Session;
+    use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+
+    /// The router on a free loopback port with token "tok", fed by a demo session.
+    async fn serve() -> (SocketAddr, watch::Sender<Link>, Session) {
+        let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
+        let (link_tx, link_rx) = watch::channel(session.link());
+        let (demo_tx, _) = mpsc::channel();
+        let shared = Shared { token: "tok".into(), link: link_rx, demo_requests: demo_tx, ctx: egui::Context::default(), clients: Default::default() };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router(shared).into_make_service_with_connect_info::<SocketAddr>()).await });
+        (addr, link_tx, session)
+    }
+
+    /// Sends a GET and returns the response head and the open connection.
+    async fn get(addr: SocketAddr, path: &str, headers: &str) -> (String, TcpStream) {
+        let mut tcp = TcpStream::connect(addr).await.unwrap();
+        tcp.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n{headers}\r\n").as_bytes()).await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut b = [0u8];
+            tcp.read_exact(&mut b).await.unwrap();
+            head.push(b[0]);
+        }
+        (String::from_utf8(head).unwrap(), tcp)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_route_needs_the_token() {
+        let (addr, _link, _session) = serve().await;
+        let status = |head: String| head.split(' ').nth(1).unwrap().to_string();
+        assert_eq!(status(get(addr, "/tok", "").await.0), "308");
+        // 200, or 503 when built without dist/: either way past the guard
+        assert!(["200", "503"].contains(&status(get(addr, "/tok/", "").await.0).as_str()));
+        for path in ["/wrong", "/wrong/", "/wrong/ws", "/wrong/index.html", "/", "/tokx/"] {
+            assert_eq!(status(get(addr, path, "").await.0), "404", "{path}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stopping_the_server_closes_open_sockets() {
+        let (addr, link, _session) = serve().await;
+        let upgrade = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+        let (head, mut tcp) = get(addr, "/tok/ws", upgrade).await;
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        let mut buf = [0u8; 4096];
+        assert!(tcp.read(&mut buf).await.unwrap() > 0, "no update while the server runs");
+        drop(link);
+        // well before the 5 s silence timeout would end it anyway
+        let closed = tokio::time::timeout(Duration::from_secs(2), async {
+            while tcp.read(&mut buf).await.unwrap_or(0) > 0 {}
+        });
+        assert!(closed.await.is_ok(), "socket still open after the server stopped");
+    }
 
     #[test]
     fn only_mfd_actions_pass() {

@@ -1,7 +1,7 @@
 //! Link to the game (via the SDK client) or to the demo simulator, behind one interface.
 
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sc_telemetry_client::{stream, trigger_game_action, ConnectionStatus, Passphrase, Receivers};
 use tokio::runtime::Handle;
@@ -43,12 +43,7 @@ pub struct Session {
     demo: Option<tokio::task::JoinHandle<()>>,
     results_tx: mpsc::Sender<String>,
     results: mpsc::Receiver<String>,
-    last_seq: Option<u64>,
-    last_change: Instant,
 }
-
-/// Seconds without a new frame before the data counts as stale.
-const STALE_AFTER: Duration = Duration::from_secs(5);
 
 impl Session {
     pub fn live(rt: &Handle, addr: &str, passphrase: Option<Passphrase>) -> Self {
@@ -93,7 +88,7 @@ impl Session {
 
     fn new(rt: &Handle, link: Link, task: Option<stream::GameTask>, demo: Option<tokio::task::JoinHandle<()>>) -> Self {
         let (results_tx, results) = mpsc::channel();
-        Self { link, rt: rt.clone(), task, demo, results_tx, results, last_seq: None, last_change: Instant::now() }
+        Self { link, rt: rt.clone(), task, demo, results_tx, results }
     }
 
     pub fn link(&self) -> Link {
@@ -108,16 +103,6 @@ impl Session {
         self.link.rx.status.borrow().clone()
     }
 
-    /// True when connected but no new frame came for `STALE_AFTER`. Call once per UI frame.
-    pub fn stale(&mut self, frame: Option<&Frame>) -> bool {
-        let seq = frame.and_then(|f| f.header.as_ref()).map(|h| h.sequence);
-        if seq != self.last_seq {
-            self.last_seq = seq;
-            self.last_change = Instant::now();
-        }
-        frame.is_some() && self.last_change.elapsed() > STALE_AFTER
-    }
-
     pub fn action(&self, name: &str) -> Option<TriggerableAction> {
         let actions = self.link.rx.actions.borrow();
         actions.as_ref()?.iter().find(|a| a.action_name == name).cloned()
@@ -127,7 +112,7 @@ impl Session {
         self.link.rx.life.borrow().last == Some(sc_telemetry_client::LifeEvent::Died)
     }
 
-    /// Sends an action the player pressed; the outcome arrives through `take_result`.
+    /// Sends an action the player pressed; the outcome arrives through `take_results`.
     pub fn trigger(&self, name: &'static str, hold_ms: Option<u32>) {
         let (link, tx) = (self.link.clone(), self.results_tx.clone());
         self.rt.spawn(async move {
@@ -135,8 +120,9 @@ impl Session {
         });
     }
 
-    pub fn take_result(&self) -> Option<String> {
-        self.results.try_iter().last()
+    /// Every outcome that arrived since the last call, oldest first.
+    pub fn take_results(&self) -> Vec<String> {
+        self.results.try_iter().collect()
     }
 
     pub fn is_demo(&self) -> bool {
@@ -172,6 +158,7 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use crate::context::{context, tests::frame, Context};
     use sc_telemetry_mock::MockServer;
     use crate::proto::v1::{ActorCrewRole, ActorLocomotionState};
@@ -185,7 +172,7 @@ mod tests {
             .start()
             .await;
         let rt = Handle::current();
-        let mut session = Session::live(&rt, &mock.addr().to_string(), Passphrase::parse("test-pass").unwrap());
+        let session = Session::live(&rt, &mock.addr().to_string(), Passphrase::parse("test-pass").unwrap());
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while session.frame().is_none() || session.action("v_lights").is_none() {
@@ -193,14 +180,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(context(session.frame().as_ref()), Context::OnFoot);
-        assert!(!session.stale(session.frame().as_ref()));
 
         session.trigger("v_lights", None);
         let calls = mock.wait_for_trigger_calls(1, Duration::from_secs(5)).await;
         assert_eq!(calls, vec!["v_lights".to_string()]);
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            if let Some(r) = session.take_result() {
+            if let Some(r) = session.take_results().pop() {
                 assert_eq!(r, "v_lights: OK");
                 break;
             }
