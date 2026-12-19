@@ -749,17 +749,28 @@ pub fn icon_turned(p: &Painter, src: eframe::egui::ImageSource<'_>, at: Rect, ti
 /// Reactor feeding a bus with one breaker per system group. The game reports on/off only, no
 /// power distribution, so the widget shows which groups are energised.
 fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
-    let Some(pw) = veh(f).and_then(|v| v.power.as_ref()) else { return };
-    let items = [
+    let Some(v) = veh(f) else { return };
+    let Some(pw) = v.power.as_ref() else { return };
+    // The game reports no "has a gravity generator", only on/off: show GRAV once this ship had it on.
+    // shortcut: a ship with gravity shows GRAV only after its first power-up in this session.
+    let grav_id = eframe::egui::Id::unique(("grav", &v.name));
+    let has_grav = pw.gravity_generators || p.ctx().data(|d| d.get_temp::<bool>(grav_id).unwrap_or(false));
+    if pw.gravity_generators {
+        p.ctx().data_mut(|d| d.insert_temp(grav_id, true));
+    }
+    let items: Vec<(&str, bool)> = [
         ("ENGINES", pw.engines),
         ("WEAPONS", pw.weapons),
-        ("SHIELD-G", pw.shield_generators),
-        ("EMITTER", pw.shield_emitters),
+        // generators and emitters are switched together in the game
+        ("SHIELDS", pw.shield_generators && pw.shield_emitters),
         ("COOLERS", pw.coolers),
         ("LIFE", pw.life_support),
         ("GRAV", pw.gravity_generators),
-        ("SENSOR", pw.sensors),
-    ];
+        ("RADAR", pw.sensors),
+    ]
+    .into_iter()
+    .filter(|&(label, _)| label != "GRAV" || has_grav)
+    .collect();
     let ease = |id: &str, on: bool| p.ctx().animate_bool_with_time(eframe::egui::Id::unique(("power", id)), on, 0.35);
     let live = ease("REACTOR", pw.powerplants);
     let wire = |t: f32| th.text.gamma_multiply(0.2).lerp_to_gamma(th.primary, t);
@@ -826,11 +837,13 @@ fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
         p.rect_filled(r, 3.0, th.panel.lerp_to_gamma(th.primary, 0.22 * t));
         p.rect_stroke(r, 3.0, Stroke::new(1.0, th.text.gamma_multiply(0.25).lerp_to_gamma(th.primary, t)), eframe::egui::StrokeKind::Inside);
         let led_r = (r.height() * 0.12).clamp(3.0, 5.0);
-        let led = pos2(r.left() + led_r + 6.0, r.center().y);
-        p.circle_filled(led, led_r * 2.2, th.accent.gamma_multiply(0.22 * t));
+        // the halo keeps clear of the breaker's edge
+        let halo = led_r * 1.9;
+        let led = pos2(r.left() + halo + 6.0, r.center().y);
+        p.circle_filled(led, halo, th.accent.gamma_multiply(0.22 * t));
         p.circle_stroke(led, led_r, Stroke::new(1.0, th.text.gamma_multiply(0.4 * (1.0 - t))));
         p.circle_filled(led, led_r * t, th.accent);
-        let text_l = led.x + led_r + 4.0;
+        let text_l = led.x + halo + 2.0;
         let col = th.text.gamma_multiply(0.45 + 0.55 * t);
         text_in(p, pos2((text_l + r.right()) / 2.0, r.center().y), Align2::CENTER_CENTER, tr(label), s.small, r.right() - text_l - 4.0, font, col);
     }
