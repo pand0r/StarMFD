@@ -19,6 +19,9 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
   1. Copy the SVG from `tools/sc-icons/<category>/<action>__<name>.svg` to `icons/<key>.svg`.
   2. Recolour it white as described above.
   3. Add a match arm in `src/icons.rs`. The key is the action; for tiles without an action, the (English) label.
+- **State icons:** for toggles with an off/on variant (`door_closed`/`door_open`, `door_unlocked`/`door_locked`, `lights_off`/`lights_on`) the pair goes into `icons::pair`.
+- **CrimeStat:** in the original, shield outline and stars are separate layers (`9-law/crimestat__…_outline.svg`, `…_N_star.svg`, `…_tick_neutral.svg`). `crimestat_0`…`crimestat_5` are composed from them (outline + tick or N stars).
+- **Ship images:** the licensed set only has the generic `ship` (`3-ship/ship_status__ui_icon_vehicle_ship.svg`). Per-ship images (website, game files) are not covered by the license.
 
 ## Fonts (`fonts/`)
 

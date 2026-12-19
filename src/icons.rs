@@ -3,7 +3,8 @@
 
 use eframe::egui::{include_image, ImageSource};
 
-use crate::pages::Tile;
+use crate::context::Frame;
+use crate::pages::{actor, Tile};
 
 macro_rules! icon {
     ($name:literal) => {
@@ -11,8 +12,23 @@ macro_rules! icon {
     };
 }
 
+/// Off and on icon of toggles whose icon shows their state; the tile flips between them.
+pub fn pair(action: Option<&str>) -> Option<(ImageSource<'static>, ImageSource<'static>)> {
+    Some(match action? {
+        "v_toggle_all_doors" => (icon!("door_closed"), icon!("door_open")),
+        "v_toggle_all_doorlocks" => (icon!("door_unlocked"), icon!("door_locked")),
+        "v_lights" => (icon!("lights_off"), icon!("lights_on")),
+        _ => return None,
+    })
+}
+
+/// Generic ship silhouette (the licensed set has no per-ship images).
+pub fn ship() -> ImageSource<'static> {
+    icon!("ship")
+}
+
 /// Icon for a tile's current action, or for its label when it has none.
-pub fn for_tile(t: &Tile, action: Option<&str>) -> Option<ImageSource<'static>> {
+pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource<'static>> {
     let key = action.unwrap_or(t.label);
     Some(match key {
         "v_toggle_landing_system" => icon!("v_toggle_landing_system"),
@@ -84,7 +100,15 @@ pub fn for_tile(t: &Tile, action: Option<&str>) -> Option<ImageSource<'static>> 
         "Body" => icon!("temperature"),
         "Radiation" => icon!("radiation"),
         "Location" => icon!("location"),
-        "CrimeStat" => icon!("crimestat"),
+        // the HUD's shield with one star per CrimeStat level, a tick when clean
+        "CrimeStat" => match actor(f).and_then(|a| a.state.as_ref()).map_or(0, |s| s.crime_stat) {
+            0 => icon!("crimestat_0"),
+            1 => icon!("crimestat_1"),
+            2 => icon!("crimestat_2"),
+            3 => icon!("crimestat_3"),
+            4 => icon!("crimestat_4"),
+            _ => icon!("crimestat_5"),
+        },
         "Breathable" => icon!("oxygen"),
         "Gravity" => icon!("gravity"),
         _ => return None,
@@ -102,9 +126,24 @@ mod tests {
         let all: Vec<Tile> = [PageId::Pilot, PageId::Social, PageId::SelfPage].into_iter().flat_map(tiles).collect();
         for key in ["v_toggle_landing_system", "v_invoke_ping", "emote_wave"] {
             let t = all.iter().find(|t| t.action == Some(key)).expect(key);
-            assert!(for_tile(t, t.action).is_some(), "{key}");
+            assert!(for_tile(t, t.action, &Frame::default()).is_some(), "{key}");
         }
         let body = all.iter().find(|t| t.label == "Body").unwrap();
-        assert!(for_tile(body, None).is_some());
+        assert!(for_tile(body, None, &Frame::default()).is_some());
+    }
+
+    #[test]
+    fn crimestat_picks_stars_and_state_toggles_have_pairs() {
+        use crate::proto::v1::{ActorFrame, ActorState};
+        let tile = crate::pages::tiles(crate::pages::PageId::SelfPage).into_iter().find(|t| t.label == "CrimeStat").unwrap();
+        let level = |n| Frame { actor: Some(ActorFrame { state: Some(ActorState { crime_stat: n, ..Default::default() }), ..Default::default() }), ..Default::default() };
+        let uri = |n| match for_tile(&tile, None, &level(n)) { Some(ImageSource::Bytes { uri, .. }) => uri.to_string(), _ => panic!() };
+        assert!(uri(0).ends_with("crimestat_0.svg"));
+        assert!(uri(3).ends_with("crimestat_3.svg"));
+        assert!(uri(7).ends_with("crimestat_5.svg"));
+        for a in ["v_toggle_all_doors", "v_toggle_all_doorlocks", "v_lights"] {
+            assert!(pair(Some(a)).is_some(), "{a}");
+        }
+        assert!(pair(Some("v_toggle_all_portlocks")).is_none());
     }
 }

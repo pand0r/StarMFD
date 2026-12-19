@@ -68,7 +68,7 @@ pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32
         Widget::Weapons => weapons(p, body, f, th, &s),
         Widget::Vitals => vitals(p, body, f, th, &s),
         Widget::Pulse => pulse(p, body, f, th, &s, now),
-        Widget::Power => power(p, body, f, th, &s),
+        Widget::Power => power(p, body, f, th, &s, now),
         Widget::Fps => fps(p, body, f, th, &s, mon),
         Widget::ServerFps => server_fps(p, body, f, th, &s, mon),
         Widget::Network => network(p, body, f, th, &s, mon),
@@ -187,16 +187,11 @@ fn shields(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         level = Some(sh.level);
     }
 
-    // ship glyph, filled by hull health; two triangles because the arrow shape is concave
-    let fill = v.health.map_or(th.panel, |h| level_col(th, h).gamma_multiply(0.2 + 0.6 * h));
-    let stroke = Stroke::new(1.5, th.primary);
-    let nose = c + vec2(0.0, -glyph);
-    let tail = c + vec2(0.0, glyph * 0.45);
-    let right = c + vec2(glyph * 0.75, glyph * 0.85);
-    let left = c + vec2(-glyph * 0.75, glyph * 0.85);
-    p.add(Shape::convex_polygon(vec![nose, right, tail], fill, Stroke::NONE));
-    p.add(Shape::convex_polygon(vec![nose, tail, left], fill, Stroke::NONE));
-    p.add(Shape::closed_line(vec![nose, right, tail, left], stroke));
+    // official ship icon, coloured by hull health
+    let tint = v.health.map_or(th.primary.gamma_multiply(0.6), |h| level_col(th, h).gamma_multiply(0.45 + 0.55 * h));
+    let at = Rect::from_center_size(c, Vec2::splat(glyph * 2.1));
+    p.circle_filled(c, glyph * 0.9, tint.gamma_multiply(0.08));
+    icon(p, crate::icons::ship(), at.size(), at, tint);
     // overall level in the middle under the ship, where the ring never reaches
     if let Some(l) = level {
         let size = (rad * 0.2).clamp(9.0, s.big * 0.8);
@@ -544,45 +539,104 @@ fn pulse(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
     p.text(pos2(body.right(), body.center().y + s.big * 0.8), Align2::RIGHT_TOP, "bpm", font(s.small), th.primary);
 }
 
-fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
+/// Paints a tinted SVG into `at`, rasterised at `size`. Keep `size` fixed while `at` animates:
+/// every new size is a new cached texture.
+pub fn icon(p: &Painter, src: eframe::egui::ImageSource<'_>, size: Vec2, at: Rect, tint: Color32) {
+    use eframe::egui::{load::TexturePoll, SizeHint, TextureOptions};
+    let px = (size * p.ctx().pixels_per_point()).round().max(Vec2::splat(1.0));
+    let hint = SizeHint::Size { width: px.x as u32, height: px.y as u32, maintain_aspect_ratio: false };
+    if let Ok(TexturePoll::Ready { texture }) = src.load(p.ctx(), TextureOptions::LINEAR, hint) {
+        p.image(texture.id, at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+    }
+}
+
+/// Reactor feeding a bus with one breaker per system group. The game reports on/off only, no
+/// power distribution, so the widget shows which groups are energised.
+fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
     let Some(pw) = veh(f).and_then(|v| v.power.as_ref()) else { return };
     let items = [
-        ("REACTOR", pw.powerplants),
         ("ENGINES", pw.engines),
         ("WEAPONS", pw.weapons),
+        ("SHIELD-G", pw.shield_generators),
+        ("EMITTER", pw.shield_emitters),
         ("COOLERS", pw.coolers),
         ("LIFE", pw.life_support),
         ("GRAV", pw.gravity_generators),
         ("SENSOR", pw.sensors),
-        ("SHIELD-G", pw.shield_generators),
-        ("EMITTER", pw.shield_emitters),
     ];
-    let cols = if body.width() / items.len() as f32 >= s.small * 4.5 { items.len() } else { 5 };
-    let rows = items.len().div_ceil(cols);
-    let gap = 6.0;
-    let w = (body.width() - gap * (cols - 1) as f32) / cols as f32;
-    let h = (body.height() - gap * (rows - 1) as f32) / rows as f32;
-    // bus line from the reactor through every consumer
-    let bus = if pw.powerplants { th.primary } else { th.text.gamma_multiply(0.3) };
-    for row in 0..rows {
-        let y = body.top() + row as f32 * (h + gap) + h * 0.3;
-        p.line_segment([pos2(body.left() + w / 2.0, y), pos2(body.right() - w / 2.0, y)], Stroke::new(2.0, bus));
+    let ease = |id: &str, on: bool| p.ctx().animate_bool_with_time(eframe::egui::Id::unique(("power", id)), on, 0.35);
+    let live = ease("REACTOR", pw.powerplants);
+    let wire = |t: f32| th.text.gamma_multiply(0.2).lerp_to_gamma(th.primary, t);
+
+    // reactor block
+    let rw = (body.width() * 0.2).clamp(64.0, 150.0);
+    let reactor = Rect::from_min_max(body.min, pos2(body.left() + rw, body.bottom()));
+    p.rect_filled(reactor, 3.0, th.panel.lerp_to_gamma(th.primary, 0.12 * live));
+    p.rect_stroke(reactor, 3.0, Stroke::new(1.5, wire(live)), eframe::egui::StrokeKind::Inside);
+    let state = if pw.powerplants { "ON" } else { "OFF" };
+    let foot = s.small * 1.1;
+    let core_c = pos2(reactor.center().x, reactor.top() + (reactor.height() - foot) / 2.0);
+    let core_r = ((reactor.height() - foot) * 0.36).min(rw * 0.3).max(4.0);
+    let w = (core_r * 0.28).clamp(2.0, 5.0);
+    arc(p, core_c, core_r, 0.0, 360.0, Stroke::new(w, track(th)));
+    if live > 0.0 {
+        // core charges up on start, then a segment circles slowly while the reactor runs
+        glow_arc(p, core_c, core_r, -90.0, -90.0 + 360.0 * live, w, th.primary);
+        let a = (now * 90.0 % 360.0) as f32;
+        arc(p, core_c, core_r * 0.55, a, a + 120.0, Stroke::new(w * 0.7, th.accent.gamma_multiply(live)));
+        p.circle_filled(core_c, core_r * 0.22, th.accent.gamma_multiply(live));
     }
-    for (k, (label, on)) in items.iter().enumerate() {
-        let r = Rect::from_min_size(
-            pos2(body.left() + (k % cols) as f32 * (w + gap), body.top() + (k / cols) as f32 * (h + gap)),
-            vec2(w, h),
-        );
-        let node = pos2(r.center().x, r.top() + h * 0.3);
-        let rad = (h * 0.18).clamp(5.0, 14.0);
-        if *on {
-            p.circle_filled(node, rad, th.primary);
-        } else {
-            p.circle_filled(node, rad, th.bg);
-            p.circle_stroke(node, rad, Stroke::new(1.5, th.text.gamma_multiply(0.35)));
+    text_in(p, pos2(reactor.center().x, reactor.bottom() - 2.0), Align2::CENTER_BOTTOM,
+        &format!("{} {state}", tr("REACTOR")), s.small * 0.9, rw - 6.0, font, if pw.powerplants { th.text } else { th.text.gamma_multiply(0.5) });
+
+    // breakers: one row when each fits, else two rows with the bus between them
+    let gap = 6.0;
+    let area = Rect::from_min_max(pos2(reactor.right() + 14.0, body.top()), body.max);
+    let one_row = area.width() / items.len() as f32 >= s.small * 6.0;
+    let cols = if one_row { items.len() } else { items.len().div_ceil(2) };
+    let lane = 12.0;
+    let ch = if one_row { body.height() - lane } else { (body.height() - lane) / 2.0 };
+    let cw = (area.width() - gap * (cols - 1) as f32) / cols as f32;
+    let bus_y = if one_row { body.bottom() - lane / 2.0 } else { body.center().y };
+    let cell = |k: usize| {
+        let (c, r) = (k % cols, k / cols);
+        let top = if r == 0 { body.top() } else { body.bottom() - ch };
+        Rect::from_min_size(pos2(area.left() + c as f32 * (cw + gap), top), vec2(cw, ch))
+    };
+
+    // bus: from the reactor to the last breaker, never further
+    let x0 = reactor.right();
+    let x1 = cell(cols - 1).center().x;
+    p.line_segment([pos2(x0, bus_y), pos2(x1, bus_y)], Stroke::new(5.0, th.primary.gamma_multiply(0.15 * live)));
+    p.line_segment([pos2(x0, bus_y), pos2(x1, bus_y)], Stroke::new(2.0, wire(live)));
+    if live > 0.5 {
+        // energy flowing along the bus (moves at the 20 Hz UI rate, slow enough to look smooth)
+        for j in 0..3 {
+            let x = x0 + ((now * 0.35 + j as f64 / 3.0).fract() as f32) * (x1 - x0);
+            p.circle_filled(pos2(x, bus_y), 5.0, th.accent.gamma_multiply(0.2));
+            p.circle_filled(pos2(x, bus_y), 2.0, th.accent);
         }
-        let col = if *on { th.text } else { th.text.gamma_multiply(0.45) };
-        p.text(pos2(r.center().x, r.bottom()), Align2::CENTER_BOTTOM, tr(label), font((s.small * 0.9).min(w / 5.0)), col);
+    }
+
+    for (k, (label, on)) in items.iter().enumerate() {
+        let r = cell(k);
+        let t = ease(label, *on);
+        let fed = t * live;
+        // stub from the bus into the breaker
+        let edge = if r.center().y < bus_y { r.bottom() } else { r.top() };
+        p.line_segment([pos2(r.center().x, bus_y), pos2(r.center().x, edge)], Stroke::new(2.0, wire(fed)));
+        p.circle_filled(pos2(r.center().x, bus_y), 3.0, wire(fed));
+
+        p.rect_filled(r, 3.0, th.panel.lerp_to_gamma(th.primary, 0.22 * t));
+        p.rect_stroke(r, 3.0, Stroke::new(1.0, th.text.gamma_multiply(0.25).lerp_to_gamma(th.primary, t)), eframe::egui::StrokeKind::Inside);
+        let led_r = (r.height() * 0.12).clamp(3.0, 5.0);
+        let led = pos2(r.left() + led_r + 6.0, r.center().y);
+        p.circle_filled(led, led_r * 2.2, th.accent.gamma_multiply(0.22 * t));
+        p.circle_stroke(led, led_r, Stroke::new(1.0, th.text.gamma_multiply(0.4 * (1.0 - t))));
+        p.circle_filled(led, led_r * t, th.accent);
+        let text_l = led.x + led_r + 4.0;
+        let col = th.text.gamma_multiply(0.45 + 0.55 * t);
+        text_in(p, pos2((text_l + r.right()) / 2.0, r.center().y), Align2::CENTER_CENTER, tr(label), s.small, r.right() - text_l - 4.0, font, col);
     }
 }
 

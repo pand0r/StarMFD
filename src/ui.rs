@@ -38,6 +38,9 @@ const TILE_MIN_W: f32 = 140.0;
 const TILE_MIN_H: f32 = 72.0;
 const TILE_MAX_H: f32 = 170.0;
 const BAR_H: f32 = 44.0;
+/// Context-switch animation per panel, and the delay between panels (s).
+const REBOOT_TIME: f32 = 0.9;
+const REBOOT_STAGGER: f32 = 0.12;
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Options {
@@ -68,6 +71,8 @@ pub struct App {
     downed: bool,
     show_debug: bool,
     monitor: Monitor,
+    /// Current context and when it began, for the panels' reboot animation.
+    switch: (Context, f64),
 }
 
 /// Desktop only: game connection, demo simulator, self-update and the web server for the iPad.
@@ -194,6 +199,7 @@ impl App {
                 m.smooth = get("smooth").as_deref() == Some("1");
                 m
             },
+            switch: (Context::Offline, f64::NEG_INFINITY),
         }
     }
 
@@ -300,10 +306,18 @@ impl eframe::App for App {
         let in_game = game.is_some_and(|g| g.state() == GameState::InGame);
         self.monitor.update(game.and_then(|g| g.debug.as_ref()), in_game, now);
         if let Some(r) = self.session.take_result() {
+            // shortcut: parses the "action: STATUS" result line; switch to a typed result if that format changes.
+            if let Some((name, status)) = r.split_once(": ") {
+                ctx.data_mut(|d| d.insert_temp(ack_id(name), (now, Some(status.to_string()))));
+            }
             self.message = Some((r, now));
         }
 
         let (th, _) = self.fader.update(Self::theme_for(frame.as_ref()), now);
+        let current = context::context(frame.as_ref());
+        if current != self.switch.0 {
+            self.switch = (current, now);
+        }
         self.apply_visuals(&ctx, &th);
         #[cfg(not(target_arch = "wasm32"))]
         let headless = self.host.headless;
@@ -366,6 +380,12 @@ impl eframe::App for App {
                     ui.scope_builder(UiBuilder::new().max_rect(rect).id_salt(("panel", i)), |ui| {
                         self.panel(ui, i, &pages, &th, frame.as_ref(), stale, now);
                     });
+                    // panels reboot one after another
+                    let k = ((now - self.switch.1) as f32 - i as f32 * REBOOT_STAGGER) / REBOOT_TIME;
+                    if k < 1.0 {
+                        reboot(ui.painter(), rect, &th, tr(self.switch.0.label()), k.max(0.0));
+                        ctx.request_repaint();
+                    }
                 }
                 ui.allocate_rect(area, Sense::hover());
 
@@ -640,6 +660,7 @@ impl App {
                 let hold = (a.holdable && held_ms >= 250).then_some(held_ms.min(10_000));
                 if hold.is_some() || resp.clicked() {
                     self.session.trigger(name, hold);
+                    ui.data_mut(|d| d.insert_temp(ack_id(name), (now, None::<String>)));
                     if let Kind::Ignition(read) = t.kind {
                         // start or shutdown sequence, played until the game reports the new state
                         ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
@@ -688,7 +709,15 @@ impl App {
             _ => None,
         };
         let powered = matches!(t.kind, Kind::Ignition(read) if read(f) == Some(true));
-        let busy = busy || ignition.is_some();
+        // plain buttons have no state in the game: show at least whether it took the key press
+        let ack: Option<(f64, Option<String>)> =
+            cur_action.filter(|_| matches!(t.kind, Kind::Button)).and_then(|a| ctx.data(|d| d.get_temp(ack_id(a))));
+        let pending = matches!(&ack, Some((at, None)) if now - at < 5.0);
+        let ack_text = match &ack {
+            Some((at, Some(st))) if now - at < 2.0 => Some(ack_label(st)),
+            _ => None,
+        };
+        let busy = busy || ignition.is_some() || pending;
         let busy_col = if matches!(ignition, Some((_, true))) { th.accent } else { th.warn };
         let switchy = matches!(t.kind, Kind::Flag(_) | Kind::Switch(_));
         let on = state == Some(Switch::On);
@@ -776,7 +805,7 @@ impl App {
         let pad = (h * 0.1).clamp(6.0, 12.0);
         let inner = rect.shrink(pad);
         let small = FontId::proportional((h * 0.15).clamp(11.0, 18.0));
-        let icon = icons::for_tile(t, cur_action);
+        let icon = icons::for_tile(t, cur_action, f);
         let icon_col = fade(if busy {
             busy_col
         } else if powered {
@@ -793,9 +822,10 @@ impl App {
             }
             Kind::Button | Kind::Ignition(_) => {
                 let size = (h * 0.2).clamp(12.0, 24.0);
-                let label = match ignition {
-                    Some((_, to_on)) => tr(if to_on { "STARTING …" } else { "SHUTTING DOWN …" }).to_string(),
-                    None => label,
+                let (label, text_col) = match (ignition, ack_text) {
+                    (Some((_, to_on)), _) => (tr(if to_on { "STARTING …" } else { "SHUTTING DOWN …" }).to_string(), th.text),
+                    (None, Some((text, ok))) => (tr(text).to_string(), if ok { th.accent } else { th.warn }),
+                    (None, None) => (label, th.text),
                 };
                 match icon {
                     Some(src) if inner.height() > 56.0 => {
@@ -810,11 +840,11 @@ impl App {
                         }
                         let icon_rect = if matches!(t.kind, Kind::Ignition(_)) { icon_rect.shrink(side * 0.2) } else { icon_rect };
                         egui::Image::new(src).tint(icon_col.lerp_to_gamma(th.accent, t_press)).paint_at(ui, icon_rect);
-                        let g = fit(&p, label, size, text_rect, fade(th.text), false);
+                        let g = fit(&p, label, size, text_rect, fade(text_col), false);
                         p.galley(pos2(inner.center().x - g.size().x / 2.0, text_rect.top()), g, th.text);
                     }
                     _ => {
-                        let g = fit(&p, label, (h * 0.24).clamp(13.0, 30.0), inner, fade(th.text), false);
+                        let g = fit(&p, label, (h * 0.24).clamp(13.0, 30.0), inner, fade(text_col), false);
                         p.galley(rect.center() - g.size() / 2.0, g, th.text);
                     }
                 }
@@ -837,7 +867,14 @@ impl App {
                 if let Some(src) = icon {
                     let side = (value_rect.height() * 0.62).min(value_rect.width() * 0.3).min(44.0);
                     let icon_rect = Rect::from_center_size(pos2(value_rect.right() - side / 2.0, value_rect.center().y), vec2(side, side));
-                    egui::Image::new(src).tint(icon_col.gamma_multiply(0.8)).paint_at(ui, icon_rect);
+                    let tint = icon_col.gamma_multiply(0.8);
+                    match icons::pair(cur_action).filter(|_| state.is_some()) {
+                        Some((off_icon, on_icon)) => {
+                            let k = ctx.animate_bool_with_time(id.with("flip"), on, 0.45);
+                            flip(&p, off_icon, on_icon, icon_rect, k, tint, th.accent);
+                        }
+                        None => egui::Image::new(src).tint(tint).paint_at(ui, icon_rect),
+                    }
                     value_rect.max.x -= side + 6.0;
                 }
                 let text_col = fade(if matches!(state, Some(Switch::Moving { .. })) { th.warn } else { th.text });
@@ -1115,6 +1152,87 @@ fn switch_text(s: Option<Switch>) -> String {
 }
 
 /// Ease-out cubic, 0..1.
+/// Where a button keeps its last trigger: (when, game's answer once it arrived).
+fn ack_id(action: &str) -> egui::Id {
+    egui::Id::unique(("ack", action))
+}
+
+/// Tile text for the game's answer to a trigger, and whether it was accepted.
+fn ack_label(status: &str) -> (&'static str, bool) {
+    match status {
+        s if s.starts_with("OK") => ("SENT", true),
+        "FILTERED" => ("BLOCKED", false),
+        "RATE_LIMITED" => ("TOO FAST", false),
+        "MAP_INACTIVE" => ("NOT ACTIVE", false),
+        _ => ("ERROR", false),
+    }
+}
+
+/// MFD reboot after a context switch, `k` running 0 → 1: the panel flashes and goes dark, a scan
+/// line sweeps down and reveals the new page, the context name glows in the middle.
+fn reboot(p: &egui::Painter, r: Rect, th: &Theme, label: &str, k: f32) {
+    let p = p.with_clip_rect(r.expand(2.0));
+    let reveal = ease(((k - 0.15) / 0.7).clamp(0.0, 1.0));
+    let y = r.top() + reveal * r.height();
+    // dark below the scan line, with a flash right after the switch
+    let dark = Rect::from_min_max(pos2(r.left(), y), r.max);
+    p.rect_filled(dark.expand2(vec2(2.0, 0.0)), 0.0, th.bg);
+    if k < 0.15 {
+        p.rect_filled(r, 0.0, th.accent.gamma_multiply(0.2 * (1.0 - k / 0.15)));
+    }
+    if reveal > 0.0 && reveal < 1.0 {
+        // CRT lines fading on the freshly drawn part
+        let mut ly = r.top();
+        while ly < y {
+            p.line_segment([pos2(r.left(), ly), pos2(r.right(), ly)], Stroke::new(1.0, th.bg.gamma_multiply(0.35 * (1.0 - reveal))));
+            ly += 3.0;
+        }
+        // glow trailing the beam, then the beam
+        let band = (r.height() * 0.12).clamp(16.0, 60.0);
+        let mut mesh = egui::Mesh::default();
+        for (bx, c) in [(y - band, Color32::TRANSPARENT), (y, th.accent.gamma_multiply(0.45))] {
+            mesh.colored_vertex(pos2(r.left(), bx), c);
+            mesh.colored_vertex(pos2(r.right(), bx), c);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 2, 3);
+        p.add(Shape::mesh(mesh));
+        p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(6.0, th.accent.gamma_multiply(0.35)));
+        p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(2.0, th.accent));
+    }
+    // context name: fades in while dark, out as the page settles
+    let a = (k / 0.15).min(1.0) * ((1.0 - k) / 0.3).clamp(0.0, 1.0);
+    if a > 0.0 {
+        let size = (r.width() / 9.0).clamp(22.0, 52.0) * (0.92 + 0.08 * ease(k));
+        let g = p.layout_no_wrap(label.to_string(), display(size), th.accent.gamma_multiply(a));
+        let c = r.center();
+        let plate = Rect::from_center_size(c, g.size() + vec2(size * 1.6, size * 0.6));
+        p.rect_filled(plate, 2.0, th.bg.gamma_multiply(0.92 * a));
+        for side in [-1.0, 1.0] {
+            let x = c.x + side * plate.width() / 2.0;
+            let tick = side * size * 0.3;
+            let pts = vec![pos2(x - tick, plate.top()), pos2(x, plate.top()), pos2(x, plate.bottom()), pos2(x - tick, plate.bottom())];
+            p.add(Shape::line(pts, Stroke::new(1.5, th.primary.gamma_multiply(a))));
+        }
+        p.galley(c - g.size() / 2.0, g, th.accent);
+    }
+}
+
+/// Card flip between a toggle's off and on icon, `k` easing 0 → 1: the old icon folds to its
+/// edge, a light seam flashes, the new one unfolds.
+fn flip(p: &egui::Painter, off: egui::ImageSource<'_>, on: egui::ImageSource<'_>, r: Rect, k: f32, tint: Color32, glow: Color32) {
+    let (src, open) = if k < 0.5 { (off, 1.0 - 2.0 * k) } else { (on, 2.0 * k - 1.0) };
+    let open = ease(open);
+    let at = Rect::from_center_size(r.center(), vec2((r.width() * open).max(1.0), r.height() * (0.9 + 0.1 * open)));
+    widgets::icon(p, src, r.size(), at, tint.gamma_multiply(0.35 + 0.65 * open));
+    if k > 0.0 && k < 1.0 {
+        let seam = 1.0 - open;
+        p.circle_filled(r.center(), r.width() * 0.55, glow.gamma_multiply(0.18 * seam));
+        p.line_segment([pos2(r.center().x, r.top()), pos2(r.center().x, r.bottom())], Stroke::new(2.0, glow.gamma_multiply(seam)));
+        p.ctx().request_repaint();
+    }
+}
+
 fn ease(k: f32) -> f32 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
 }
@@ -1270,6 +1388,15 @@ mod tests {
 
     fn tile(w: u8, h: u8) -> Tile {
         Tile { label: "", kind: Kind::Button, action: None, w, h }
+    }
+
+    #[test]
+    fn ack_label_maps_trigger_status() {
+        assert_eq!(ack_label("OK"), ("SENT", true));
+        assert_eq!(ack_label("OK (Demo)"), ("SENT", true));
+        assert_eq!(ack_label("FILTERED"), ("BLOCKED", false));
+        assert_eq!(ack_label("RATE_LIMITED"), ("TOO FAST", false));
+        assert_eq!(ack_label("not connected"), ("ERROR", false));
     }
 
     #[test]

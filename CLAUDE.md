@@ -51,8 +51,9 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - Situation: `actor.state.locomotion` (ON_FOOT/EVA/SEATED), `crew_role` (PILOT/GUNNER/CREW), `vehicle.state.type` (SPACESHIP/GROUND/GRAVLEV/BOAT); a present `TurretFrame` means gunner. Death only via events (`LifeEvents` in the SDK); the UI counts DOWNED itself.
 - Shields: `faces` in the order front, back, left, right; 1, 2 or 4 faces. Hull, fuel, boost and quantum progress are values from 0 to 1.
 - Intermediate states: `VehicleComponentDeploymentState` (DEPLOYING/RETRACTING) for landing gear, VTOL and transformation; `master_mode.spooled == false` means the switch is in progress.
-- **Power distribution (power points) does not exist**, only on/off per system group (`VehiclePowerState`). The power tile therefore deliberately shows only an on/off bus.
+- **Power distribution (power points) does not exist**, only on/off per system group (`VehiclePowerState`). The power tile therefore deliberately shows only reactor, bus and one switch per group (on/off).
 - Debug info (`GameFrame.debug`) arrives about once per second. The server values are "as last reported by the server", so they freeze when the server is dead.
+- **ATC, docking and hail have no state** in the SDK (neither field nor event). The tile only shows the response to the button press (`TriggerGameActionResponse`): "SENT", "BLOCKED", "TOO FAST" … This applies to all `Kind::Button`. `ui.rs` reads the result line `action: STATUS` for this (`ack_label`).
 - Action names: see `actions.toml` in the StarDeck repo. At runtime `ListTriggerableActions` is authoritative; tiles only appear if their action is listed there.
 
 ## Decisions and reasons
@@ -65,6 +66,8 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - **Animations only for discrete changes** (Flag/Switch/Mode/Ignition): cross-fade, light pulse, LED halo. Measurements (G, speed) change every frame; animated they would appear doubled all the time.
 - **Repaint:** flat 20 Hz (telemetry rate, marked `shortcut:`). Animations and the pulse curve request repaints actively while running.
 - **Pulse curve** deliberately calm rather than realistic: soft wave, 0.6 waves/s up to 100 bpm, faster above (max. 2/s), red from 120 bpm. The phase is integrated over time; otherwise the curve jumps at every pulse change.
+- **Icons by state:** doors, door lock and lights each have an official off/on icon (`icons::pair`); on change the icon flips like a card (`flip` in `ui.rs`). For animated sizes paint icons via `widgets::icon` with a fixed grid size: every new size is otherwise a new texture in the cache. CrimeStat shows the HUD shield with 0–5 stars.
+- **Context switch** (e.g. on foot → pilot): every panel "reboots" (`reboot` in `ui.rs`): short flash, a scan line reveals the new page from the top, context name in the middle. Panels staggered by `REBOOT_STAGGER`, duration `REBOOT_TIME`.
 - **Ignition button (`Kind::Ignition`):** label and action depend on the reactor state (`Tile::current`). The sequence runs on the UI side until the game reports the target state (max. 10 s).
 - **Smooth Motion:** only doubles the displayed client FPS (frame generation); frame times stay real.
 - **Server crash detection** (`debug.rs`) is a heuristic, not a game signal. The thresholds are estimates (`shortcut:`) and untested against real crashes. It is also unclear whether the universe clock comes from the server or the client. A crash warning also appears with the debug page hidden, "strained" only with it shown.

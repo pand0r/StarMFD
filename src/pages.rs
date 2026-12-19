@@ -199,6 +199,8 @@ pub fn operator_mode_label(f: &Frame) -> Option<String> {
 const OPERATOR: Tile = cycle("Mode", operator_mode_label, "v_operator_mode_cycle_forward");
 const LIGHTS: Tile = toggle("Lights", |f| veh(f).map(|v| v.lights_enabled), "v_lights");
 const POWER: Tile = toggle("Power", |f| power(f).map(|p| p.powerplants), "v_power_toggle");
+const DOORS: Tile =
+    toggle("Doors open", |f| Some(veh(f)?.doors.as_ref()?.open_state() == DoorOpenState::Opened), "v_toggle_all_doors");
 
 fn pilot() -> Vec<Tile> {
     vec![
@@ -245,7 +247,7 @@ fn drive() -> Vec<Tile> {
         LIGHTS,
         POWER,
         OPERATOR,
-        button("Doors", "v_toggle_all_doors"),
+        DOORS,
     ]
 }
 
@@ -262,11 +264,7 @@ fn ship() -> Vec<Tile> {
         toggle("Weapons", |f| power(f).map(|p| p.weapons), "v_power_toggle_weapons"),
         toggle("Shields", |f| power(f).map(|p| p.shield_generators), "v_power_toggle_shields"),
         LIGHTS,
-        toggle(
-            "Doors open",
-            |f| Some(veh(f)?.doors.as_ref()?.open_state() == DoorOpenState::Opened),
-            "v_toggle_all_doors",
-        ),
+        DOORS,
         toggle(
             "Doors locked",
             |f| Some(veh(f)?.doors.as_ref()?.lock_state() == DoorLockState::Locked),
