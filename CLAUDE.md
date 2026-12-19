@@ -1,99 +1,121 @@
-# StarMFD – Projektwissen
+# StarMFD – project knowledge
 
-Desktop-App (Rust, eframe/egui 0.38) für Maus und Touch, die Star-Citizen-MFDs darstellt. Sie reagiert auf die Spielsituation und löst Aktionen im Spiel aus. Ausdrücklich **kein** Stream-Deck-Plugin. Referenz war das offizielle Plugin `cig-oss/sc-stardeck-plugin`.
+Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen MFDs. The same UI code runs as a WebAssembly client on the iPad (PWA), served by the desktop app's web server. It reacts to the game situation and triggers actions in the game. Explicitly **not** a Stream Deck plugin. The reference was the official plugin `cig-oss/sc-stardeck-plugin`.
 
-## Bauen und Testen
+## Language
 
-- `protoc` (Protobuf-Compiler) ist Pflicht: `sc-telemetry-proto` kompiliert die `.proto`-Dateien im Build-Skript.
-  - Auf dieser Maschine liegt er per winget unter `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Google.Protobuf_Microsoft.Winget.Source_8wekyb3d8bbwe\bin\protoc.exe`.
-  - Der winget-Link fehlt im `PATH` der Claude-Shell, deshalb vor `cargo` `PROTOC` auf diesen Pfad setzen.
-- `cargo test`: Unit-Tests für Kontextlogik, Themes, Raster-Packing, Crash-Heuristik, Demo, Icons und i18n. Dazu ein echter gRPC-Test gegen `sc-telemetry-mock` in `telemetry.rs`.
-- `cargo run -- --demo`: ohne Spiel, mit simulierten Frames.
-  - Weitere Flags: `--fullscreen`, `--profile <name>`. Jedes Profil hat eigene Einstellungen und Fensterposition unter `%APPDATA%\StarMFD-<name>\data\app.ron`.
-- Die laufende `starmfd.exe` sperrt den Build unter Windows („Zugriff verweigert“). Vorher nur die selbst gestarteten Instanzen beenden.
+- **English is the primary language** for code, comments, UI texts in the source, CLAUDE.md files, commit messages and docs.
+- German exists only as a UI translation (`i18n.rs`).
 
-## Architektur (`src/`)
+## Building and testing
 
-| Datei | Aufgabe |
+- `protoc` (Protobuf compiler) is required: `sc-telemetry-proto` compiles the `.proto` files in its build script.
+  - On this machine it is installed via winget at `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Google.Protobuf_Microsoft.Winget.Source_8wekyb3d8bbwe\bin\protoc.exe`.
+  - The winget link is missing from the Claude shell's `PATH`, so set `PROTOC` to this path before `cargo`.
+- **Web client (iPad):** once, `rustup target add wasm32-unknown-unknown` and `cargo install --locked trunk`.
+  - `trunk build --release` writes `dist/` (config `Trunk.toml`, page `web/index.html`). The desktop build embeds `dist/` via `build.rs`, so **trunk first, then cargo**. Without `dist/` the app still builds; the server then reports "not built".
+  - On its first run trunk downloads `wasm-bindgen` (matching the version in the lockfile) and `wasm-opt` itself.
+- `cargo test`: unit tests for context logic, themes, grid packing, crash heuristic, demo, icons and i18n. Plus a real gRPC test against `sc-telemetry-mock` in `telemetry.rs`.
+- `cargo run -- --demo`: without the game, with simulated frames.
+  - More flags: `--fullscreen`, `--headless` (server mode), `--profile <name>`. Each profile has its own settings and window position under `%APPDATA%\StarMFD-<name>\data\app.ron`.
+- A running `starmfd.exe` locks the build on Windows ("Access denied"). Stop only the instances you started yourself first.
+
+## Architecture (`src/`)
+
+| File | Purpose |
 |---|---|
-| `telemetry.rs` | `Session`: entweder live (SDK `stream::spawn`, watch-Kanäle) oder Demo-Task. Löst Aktionen aus, erkennt veraltete Daten (5 s). |
-| `context.rs` | Reine Funktion: Frame → `Context` (zu Fuß, EVA, Pilot, Fahrer, Schütze, Crew …) und Seitenliste. Der Operator-Modus Mining/Salvage/Scan zieht seine Seite nach vorn. |
-| `pages.rs` | Seiten als Daten. `Tile` mit `Kind` (Text, Flag, Switch, Mode, Ignition, Button, Widget), optionaler Aktion und Span `w × h`. |
-| `widgets.rs` | Gezeichnete Instrumente (Schilde, Flug, Kompass, Treibstoff, Warnlampen, Quantum, Waffen, Vitalwerte, Puls, Energie, Debug-Kacheln). Dazu die Helfer `fitted`/`text_in` (Text auf verfügbaren Platz schrumpfen) und `arc`/`glow_arc`. |
-| `ui.rs` | Fenster, Statusleiste, 1–3 Panels, Raster-Packing (`pack`), Kachel-Rendering, Animationen, Einstellungen, Schriften. |
-| `theme.rs` | Hersteller-Themes und Überblendung (`Fader`). |
-| `debug.rs` | `Monitor`: Verlauf der Debug-Werte und Heuristik für den Server-Zustand. |
-| `demo.rs` | `Sim`: Szenarien, reagiert auf Aktionen (inkl. Zwischenzustände, Reaktor-Start). |
-| `i18n.rs` | `tr()`: Texte stehen auf Deutsch im Code, Englisch kommt aus einer Tabelle. |
-| `icons.rs` | Aktion bzw. Label → eingebettetes SVG (`include_image!`). |
-| `update.rs` | Selbst-Update über GitHub-Releases (`self_update`): Check beim Start im Hintergrund, Installation per Klick in der Statusleiste, Neustart. Nicht in Debug-Builds. |
+| `telemetry.rs` | `Session`: either live (SDK `stream::spawn`, watch channels) or a demo task. Detects stale data (5 s). The clonable `Link` (channels + sim) triggers actions and is also used by the web server. Native only. |
+| `web.rs` | Web server for the iPad (axum, port 8942): embedded `dist/` under `/<token>/`, WebSocket `/<token>/ws` with one `Update` per frame, commands back. Native only. |
+| `remote.rs` | Web client counterpart of `telemetry::Session` (same methods) over `ewebsock`, with reconnect. wasm only. |
+| `wire.rs` | Protocol desktop ↔ iPad: `Update` and `Command` as `prost::Message`. |
+| `proto.rs` | `crate::proto::v1`: native the SDK types, on the web the same schemas from `proto/` with prost (see below). |
+| `context.rs` | Pure function: frame → `Context` (on foot, EVA, pilot, driver, gunner, crew …) and page list. The operator mode mining/salvage/scan pulls its page to the front. |
+| `pages.rs` | Pages as data. `Tile` with `Kind` (Text, Flag, Switch, Mode, Ignition, Button, Widget), optional action and span `w × h`. |
+| `widgets.rs` | Drawn instruments (shields, flight, compass, fuel, warning lamps, quantum, weapons, vitals, pulse, power, debug tiles). Plus the helpers `fitted`/`text_in` (shrink text to the available space) and `arc`/`glow_arc`. |
+| `ui.rs` | Window, status bar, 1–3 panels, grid packing (`pack`), tile rendering, animations, settings, fonts. |
+| `theme.rs` | Manufacturer themes and cross-fade (`Fader`). |
+| `debug.rs` | `Monitor`: history of the debug values and heuristic for the server state. |
+| `demo.rs` | `Sim`: scenarios, reacts to actions (incl. intermediate states, reactor start). |
+| `i18n.rs` | `tr()`: texts are English in the code, German comes from a table. |
+| `icons.rs` | Action or label → embedded SVG (`include_image!`). |
+| `update.rs` | Self-update via GitHub releases (`self_update`): check at startup in the background, install with a click in the status bar, restart. Not in debug builds. |
 
-## Telemetrie: Fakten aus dem SDK (Tag `sc-5.0.4`)
+## Telemetry: facts from the SDK (tag `sc-5.0.4`)
 
-- gRPC `sc.game.telemetry.v1.GameTelemetryService` auf `127.0.0.1:2942`, Klartext, Header `authorization: Bearer <Passphrase>`. Der Client nimmt die Passphrase nur als String; sie wird nicht aus dem Spielprofil gelesen.
-- Im Spiel (bzw. in der `user.cfg`) nötig:
+- gRPC `sc.game.telemetry.v1.GameTelemetryService` on `127.0.0.1:2942`, plaintext, header `authorization: Bearer <passphrase>`. The client takes the passphrase only as a string; it is not read from the game profile.
+- Needed in the game (or in `user.cfg`):
   - `server.game.telemetry.enabled = 1`
-  - für Aktionen `server.game.telemetry.trigger.actions.enabled = 1`
-  - für Debug-Infos `server.game.telemetry.debug.displayinfo = 1`
-- Die SDK-Crates gibt es nicht auf crates.io, nur als Git-Abhängigkeit, auf einen Tag gepinnt. Jede SDK-Version passt zu einer Spielversion. Beim Update alle SDK-Crates auf denselben Tag setzen.
-- Situation: `actor.state.locomotion` (ON_FOOT/EVA/SEATED), `crew_role` (PILOT/GUNNER/CREW), `vehicle.state.type` (SPACESHIP/GROUND/GRAVLEV/BOAT), `TurretFrame` vorhanden heißt Schütze. Tod nur über Events (`LifeEvents` im SDK); DOWNED zählt die UI selbst mit.
-- Schilde: `faces` in der Reihenfolge Front, Back, Left, Right; 1, 2 oder 4 Flächen. Hülle, Treibstoff, Boost und Quantum-Fortschritt sind Werte von 0 bis 1.
-- Zwischenzustände: `VehicleComponentDeploymentState` (DEPLOYING/RETRACTING) für Fahrwerk, VTOL und Transformation; `master_mode.spooled == false` heißt, der Wechsel läuft.
-- **Energieverteilung (Powerpoints) gibt es nicht**, nur An/Aus pro Systemgruppe (`VehiclePowerState`). Die Energie-Kachel zeigt deshalb bewusst nur einen An/Aus-Bus.
-- Debug-Infos (`GameFrame.debug`) kommen etwa 1×/s. Die Server-Werte gelten „as last reported by the server“, frieren bei einem toten Server also ein.
-- Aktionsnamen: siehe `actions.toml` im StarDeck-Repo. Maßgeblich ist zur Laufzeit `ListTriggerableActions`; Kacheln erscheinen nur, wenn die Aktion dort gelistet ist.
+  - for actions `server.game.telemetry.trigger.actions.enabled = 1`
+  - for debug info `server.game.telemetry.debug.displayinfo = 1`
+- The SDK crates are not on crates.io, only as a git dependency pinned to a tag. Each SDK version matches a game version. When updating, set all SDK crates to the same tag **and copy `proto/sc/game/telemetry/v1/*.proto` from the new tag**. Reason: `sc-telemetry-proto` pulls in `socket2` via tonic `channel`, which does not build for wasm; the web client compiles the copy with `prost-build`. The test `proto::tests` catches missing fields using the demo frames.
+- Situation: `actor.state.locomotion` (ON_FOOT/EVA/SEATED), `crew_role` (PILOT/GUNNER/CREW), `vehicle.state.type` (SPACESHIP/GROUND/GRAVLEV/BOAT); a present `TurretFrame` means gunner. Death only via events (`LifeEvents` in the SDK); the UI counts DOWNED itself.
+- Shields: `faces` in the order front, back, left, right; 1, 2 or 4 faces. Hull, fuel, boost and quantum progress are values from 0 to 1.
+- Intermediate states: `VehicleComponentDeploymentState` (DEPLOYING/RETRACTING) for landing gear, VTOL and transformation; `master_mode.spooled == false` means the switch is in progress.
+- **Power distribution (power points) does not exist**, only on/off per system group (`VehiclePowerState`). The power tile therefore deliberately shows only an on/off bus.
+- Debug info (`GameFrame.debug`) arrives about once per second. The server values are "as last reported by the server", so they freeze when the server is dead.
+- Action names: see `actions.toml` in the StarDeck repo. At runtime `ListTriggerableActions` is authoritative; tiles only appear if their action is listed there.
 
-## Entscheidungen und Begründungen
+## Decisions and reasons
 
-- **Keine destruktiven Aktionen:** `v_self_destruct` und `v_eject` werden nie angeboten; ein Test prüft das. `v_power_set_off` ist erlaubt (reversibel, vom Nutzer gewünscht).
-- **Haltbare Aktionen** senden die echte Haltedauer (`hold_ms`, ab 250 ms, max. 10 s).
-- **Theme** nach `manufacturer` (Teilstring) oder dem Präfix der `class_name` (`AEGS_…`), weil das Spiel beides liefern kann. Zu Fuß und bei unbekanntem Hersteller: neutrales HUD-Theme. Farben und Formen sind eigene Annäherungen, keine Spielgrafiken.
-- **Layout:** Panels ab 480 px Breite (max. 3), Kacheln min. 140 × 72 px (Touch). `pack()` belegt Mehrfach-Spans in der ersten freien Lücke. Bei zu wenig Höhe wird gescrollt.
-- **Text nie mitten im Wort umbrechen:** `fit()` in `ui.rs` hält Werte einzeilig, solange höchstens 60 % verkleinert werden muss; egui würde sonst nach Punkten umbrechen („36.“ / „8 °C“). In Instrumenten schrumpft jede Beschriftung per `fitted`/`text_in` auf ihren Platz. Neue Widgets müssen das auch tun, sonst überlappt bei manchen Fenstergrößen etwas.
-- **Animationen nur bei diskreten Wechseln** (Flag/Switch/Mode/Ignition): Überblendung, Lichtimpuls, LED-Hof. Messwerte (G, Speed) ändern sich jeden Frame; animiert würden sie dauerhaft doppelt erscheinen.
-- **Repaint:** pauschal 20 Hz (Telemetrie-Rate, als `shortcut:` markiert). Animationen und die Pulskurve fordern solange aktiv Repaints an.
-- **Pulskurve** bewusst ruhig statt realistisch: weiche Welle, 0,6 Wellen/s bis 100 bpm, darüber schneller (max. 2/s), rot ab 120 bpm. Die Phase wird über die Zeit integriert; sonst springt die Kurve bei jeder Pulsänderung.
-- **Zünd-Button (`Kind::Ignition`):** Label und Aktion hängen vom Reaktorzustand ab (`Tile::current`). Die Sequenz läuft UI-seitig, bis das Spiel den Zielzustand meldet (max. 10 s).
-- **Smooth Motion:** verdoppelt nur die angezeigten Client-FPS (Frame Generation); Frame-Zeiten bleiben echt.
-- **Server-Crash-Erkennung** (`debug.rs`) ist eine Heuristik, kein Spielsignal. Die Schwellen sind Schätzungen (`shortcut:`) und mit echten Abstürzen ungeprüft. Unklar ist auch, ob die Universums-Uhr vom Server oder vom Client kommt. Eine Crash-Warnung erscheint auch bei ausgeblendeter Debug-Seite, „unter Last“ nur bei eingeblendeter.
-- **Sprache:** Standard ist Englisch. Neue sichtbare Texte auf Deutsch schreiben und in `i18n.rs` ergänzen; was in der Tabelle fehlt, erscheint auch in der englischen UI auf Deutsch.
-- **Passphrase** steht im Klartext im eframe-Profil (Loopback-Geheimnis; das Spiel speichert sie ebenso).
+- **No destructive actions:** `v_self_destruct` and `v_eject` are never offered; a test checks this. `v_power_set_off` is allowed (reversible, requested by the user).
+- **Holdable actions** send the real hold duration (`hold_ms`, from 250 ms, max. 10 s).
+- **Theme** by `manufacturer` (substring) or the prefix of `class_name` (`AEGS_…`), because the game can deliver either. On foot and for unknown manufacturers: neutral HUD theme. Colours and shapes are our own approximations, not game graphics.
+- **Layout:** panels from 480 px width (max. 3), tiles min. 140 × 72 px (touch). `pack()` places multi-cell spans in the first free gap. With too little height it scrolls.
+- **Never break text mid-word:** `fit()` in `ui.rs` keeps values on one line as long as it has to shrink by at most 60 %; egui would otherwise break after dots ("36." / "8 °C"). In instruments every label shrinks to its space via `fitted`/`text_in`. New widgets must do the same, or something overlaps at some window sizes.
+- **Animations only for discrete changes** (Flag/Switch/Mode/Ignition): cross-fade, light pulse, LED halo. Measurements (G, speed) change every frame; animated they would appear doubled all the time.
+- **Repaint:** flat 20 Hz (telemetry rate, marked `shortcut:`). Animations and the pulse curve request repaints actively while running.
+- **Pulse curve** deliberately calm rather than realistic: soft wave, 0.6 waves/s up to 100 bpm, faster above (max. 2/s), red from 120 bpm. The phase is integrated over time; otherwise the curve jumps at every pulse change.
+- **Ignition button (`Kind::Ignition`):** label and action depend on the reactor state (`Tile::current`). The sequence runs on the UI side until the game reports the target state (max. 10 s).
+- **Smooth Motion:** only doubles the displayed client FPS (frame generation); frame times stay real.
+- **Server crash detection** (`debug.rs`) is a heuristic, not a game signal. The thresholds are estimates (`shortcut:`) and untested against real crashes. It is also unclear whether the universe clock comes from the server or the client. A crash warning also appears with the debug page hidden, "strained" only with it shown.
+- **Language:** the default UI language is English. Write new visible texts in English and add the German translation in `i18n.rs`; anything missing from the table shows in English in the German UI too.
+- **Passphrase** is stored in plain text in the eframe profile (loopback secret; the game stores it the same way).
+- **iPad client (PWA):** the same UI code as wasm instead of a second UI, so nothing drifts apart. Differences via `cfg(target_arch = "wasm32")` in `ui.rs` (struct `Host` native only).
+  - Web server off by default (⚙ › iPad / Browser). Access only with a random token in the path (QR code in ⚙) and only from loopback, private and link-local addresses: telemetry stays in the local network.
+  - **Server mode** (⚙ or `--headless`, stored in the profile): no MFDs on the PC, only status, URL/QR and the number of connected iPads. Repaints at 2 Hz so the game keeps the GPU; the iPad gets its data straight from the telemetry task anyway. Server mode always switches the web server on.
+  - The server pings every client each second and drops it after 5 s of silence (an iPad in standby sends no close). Browsers answer pings themselves; that keeps the client count right.
+  - Actions from the iPad only if they are in `pages::all_actions()` (never self-destruct/eject). They go straight from the WebSocket task to the game without a UI detour; `TCP_NODELAY` is on.
+  - The iPad ⚙ shows display options (in localStorage) and the host's demo controls. Address and passphrase stay on the PC; the passphrase never goes over Wi-Fi.
+  - No HTTPS: over `http://` in the LAN there is neither a service worker nor wake lock. "Add to Home Screen" still works; against dimming only "Auto-Lock: Never" on the iPad helps.
+  - No WebGPU without a secure context; egui-wgpu falls back to WebGL2.
 
-## Lizenz und Marken (Star Citizen Developer Terms)
+## License and trademarks (Star Citizen Developer Terms)
 
-- Nur kostenlos und nicht-kommerziell, nur für Star Citizen. Eigener Name, keine CIG-Logos und keine Herstellerlogos.
-- In der README steht die Zeile „unofficial and independent“. Lizenztexte liegen in `LICENSES/`, Hinweise in `NOTICE`.
-- Tools, die sich mit dem Spiel verbinden, dürfen nur dokumentierte, vom Spieler ausgelöste Befehle senden; Telemetrie bleibt lokal.
-- Support- und Datenschutz-Kontakt: GitHub Issues (steht in der README). Keine private E-Mail eintragen.
-- Eigener Code steht unter MIT (`LICENSE`); die CIG-Bedingungen gelten zusätzlich für SDK und Icons.
-- Icons und Schriften: siehe `assets/CLAUDE.md`.
+- Free and non-commercial only, only for Star Citizen. Own name, no CIG logos and no manufacturer logos.
+- The README contains the line "unofficial and independent". License texts are in `LICENSES/`, notices in `NOTICE`.
+- Tools that connect to the game may only send documented, player-triggered commands; telemetry stays local.
+- Support and privacy contact: GitHub Issues (stated in the README). Do not add a private email.
+- Our own code is MIT (`LICENSE`); the CIG terms apply additionally to the SDK and icons.
+- Icons, fonts and the app icon: see `assets/CLAUDE.md`.
 
-## egui/eframe 0.38: Eigenheiten
+## egui/eframe 0.38 quirks
 
-- `App::ui(&mut self, ui, frame)` statt `update`; Panels mit `egui::Panel::bottom(..).show(ui, ..)`; `Id::unique` statt des deprecated `Id::new`; `ui.scope_id()` statt `ui.id()`.
-- Fullscreen nur bei Änderung senden (`ViewportCommand::Fullscreen`); jeden Frame gesendet stört es Fenster und Eingaben.
-- Eigene Schriftfamilie `"display"` (Orbitron) mit Fallback auf die Body-Kette, damit Zeichen wie °, ›, — und ● weiter rendern. Icons über `egui_extras::install_image_loaders` (Feature `svg`), weiße SVGs per `tint` eingefärbt.
+- `App::ui(&mut self, ui, frame)` instead of `update`; panels with `egui::Panel::bottom(..).show(ui, ..)`; `Id::unique` instead of the deprecated `Id::new`; `ui.scope_id()` instead of `ui.id()`.
+- Send fullscreen only on change (`ViewportCommand::Fullscreen`); sent every frame it disturbs the window and input.
+- While the window is minimized eframe calls only `App::logic`, never `App::ui`. Whatever the iPad needs from the app (demo on/off) is handled in `logic`; `ctx.request_repaint()` from another thread wakes it.
+- Own font family `"display"` (Orbitron) with fallback to the body chain, so characters like °, ›, — and ● still render. Icons via `egui_extras::install_image_loaders` (feature `svg`), white SVGs coloured with `tint`.
 
-## Repo, Releases, Updates
+## Repo, releases, updates
 
-- Repo: `https://github.com/pand0r/StarMFD` (öffentlich), Branch `main`.
-- Release: Version in `Cargo.toml` erhöhen, committen, `git tag vX.Y.Z`, Tag pushen. `.github/workflows/release.yml` prüft Tag == Cargo-Version, testet, baut und veröffentlicht `starmfd-vX.Y.Z-x86_64-pc-windows-msvc.zip` (exe im Zip-Root).
-- `self_update` wählt das Asset über das Target-Triple im Namen und vergleicht Semver (führendes `v` erlaubt). Asset-Namen und Zip-Aufbau deshalb nicht ändern, sonst finden installierte Kopien kein Update mehr.
-- Die exe ist nicht signiert (SmartScreen-Hinweis beim ersten Start).
-- README-Screenshots: `docs/screenshots/`, Banner `docs/banner.svg` (Orbitron eingebettet). Neue Screenshots wie unten beschrieben per `PrintWindow`.
+- Repo: `https://github.com/pand0r/StarMFD` (public), branch `main`.
+- Release: bump the version in `Cargo.toml`, commit, `git tag vX.Y.Z`, push the tag. `.github/workflows/release.yml` checks tag == Cargo version, tests, builds the web client (trunk) first, then the exe, and publishes `starmfd-vX.Y.Z-x86_64-pc-windows-msvc.zip` (exe in the zip root).
+- `self_update` picks the asset by the target triple in its name and compares semver (leading `v` allowed). So do not change asset names or the zip layout, or installed copies won't find updates any more.
+- The exe is not signed (SmartScreen notice on first start).
+- README screenshots: `docs/screenshots/`, banner `docs/banner.svg` (Orbitron embedded). Take new screenshots with `PrintWindow` as described below.
 
-## Arbeitsweise und Stolpersteine (Windows)
+## Workflow and pitfalls (Windows)
 
-- **Zeilenenden:** Python schreibt unter Windows CRLF. Immer `open(..., 'w', newline='\n')` verwenden. Die `.gitattributes` erzwingt LF.
-- **UI prüfen ohne Klicks:** Synthetische Mausklicks erreichen das Fenster nicht zuverlässig, Computer-Use ist nicht verfügbar. Bewährt hat sich:
-  - Screenshot per Win32 `PrintWindow(hwnd, hdc, 2)`. Das geht auch, wenn das Fenster verdeckt ist, und holt es nicht nach vorn. `CopyFromScreen` fotografiert dagegen, was gerade obenauf liegt, oft den Browser des Nutzers.
-  - Szenario oder Zustand für den Screenshot temporär im Code setzen (z. B. Startszenario in `Sim::new`), bauen, fotografieren, Datei wiederherstellen und neu bauen.
-  - Fenstergröße per `SetWindowPos` mit `SWP_NOACTIVATE`. **PowerShell unterscheidet nicht zwischen `$h` und `$H`.** Ein Parameter `$H` (Höhe) wird von `$h = …MainWindowHandle` überschrieben. Das ergab eine absurde Fensterhöhe und einen wgpu-Absturz („Surface width and height must be within the maximum supported texture size“), der wie ein App-Fehler aussah.
-- Für Testläufe eigene Profile verwenden (`--profile shotN`), damit die Einstellungen des Nutzers unangetastet bleiben. Ein Profil mit gesetzten Werten lässt sich per `app.ron` vorbereiten, z. B. `{"lang": "de", "demo": "1", "debug": "1"}`.
-- Der Nutzer probiert gern parallel in der laufenden Demo; Screenshots können deshalb geöffnete Einstellungen oder ein maximiertes Fenster zeigen.
+- **Line endings:** Python writes CRLF on Windows. Always use `open(..., 'w', newline='\n')`. `.gitattributes` enforces LF.
+- **Checking the UI without clicks:** synthetic mouse clicks don't reliably reach the window, computer use is not available. What works:
+  - Screenshot via Win32 `PrintWindow(hwnd, hdc, 2)`. This works even when the window is covered and doesn't bring it to the front. `CopyFromScreen` instead captures whatever is on top, often the user's browser.
+  - Set the scenario or state for the screenshot temporarily in code (e.g. start scenario in `Sim::new`), build, capture, restore the file and rebuild.
+  - Window size via `SetWindowPos` with `SWP_NOACTIVATE`. **PowerShell does not distinguish `$h` from `$H`.** A parameter `$H` (height) gets overwritten by `$h = …MainWindowHandle`. That produced an absurd window height and a wgpu crash ("Surface width and height must be within the maximum supported texture size") that looked like an app bug.
+- Use separate profiles for test runs (`--profile shotN`) so the user's settings stay untouched. A profile with preset values can be prepared via `app.ron`, e.g. `{"lang": "de", "demo": "1", "debug": "1"}`.
+- The user likes to try things in the running demo in parallel; screenshots may therefore show open settings or a maximised window.
 
-## Offen / nicht geprüft
+## Open / not verified
 
-- Betrieb mit dem echten Spiel (Kontextwechsel, Aktionen, Zwischenzustände, Debug-Werte) ist ungetestet.
-- Die Crash-Heuristik ist nicht kalibriert.
-- Theme-Überschreibungen pro Schiff (`class_name`) und ein Seiten-Editor sind bewusst nicht gebaut.
+- The iPad client is only tested in a browser on the PC, not on a real iPad (touch, home screen, waking from standby).
+- Operation with the real game (context switches, actions, intermediate states, debug values) is untested.
+- The crash heuristic is not calibrated.
+- Theme overrides per ship (`class_name`) and a page editor are deliberately not built.

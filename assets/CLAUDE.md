@@ -1,27 +1,37 @@
-# assets/ – Icons und Schriften
+# assets/ – icons, fonts and app icon
 
-Beides wird per `include_bytes!`/`include_image!` in die exe eingebettet; zur Laufzeit liest die App nichts von hier.
+Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the .ico as resource); the app reads nothing from here at runtime.
 
 ## Icons (`icons/`)
 
-- Herkunft: `cig-oss/sc-stardeck-plugin`, Ordner `tools/sc-icons/` (rund 200 offizielle Spiel-Icons, 64×64-SVG). Das SDK selbst enthält nur ein App-Icon.
-- Lizenz: CIG-Asset-Lizenz (`icons/LICENSE.md`, auch `LICENSES/LicenseRef-CIG-Assets.txt`). Erlaubt ist die Nutzung in kostenloser Software für Star Citizen. Bedingungen:
-  - den Hinweis bei den Dateien lassen,
-  - die Icons nicht einzeln oder als Asset-Paket weitergeben,
-  - nichts verkaufen und keine Funktionen hinter eine Bezahlschranke legen,
-  - nicht den Eindruck erwecken, das Tool sei von CIG.
-- **Keine Logos:** Die Lizenz deckt nur das Urheberrecht, keine Marken. Die Ordner `1-logo` und `11-makers` (Herstellerlogos) bleiben deshalb bewusst draußen.
-- Unsere Kopien sind umbenannt (Dateiname = Aktionsname bzw. Kurzname) und **weiß umgefärbt**:
-  - Einige Originale haben dunkle oder farbige Füllungen (#231F20, #010202, Rot, Grün …). Beim Einfärben per `tint` würden sie fast schwarz.
-  - Manche Pfade haben gar keine Füllung, was standardmäßig Schwarz ergibt.
-  - Deshalb sind alle Hex-Füllungen auf `#FFFFFF` gesetzt, und jedes `<svg>`-Element hat `fill="#FFFFFF"` als Standard. Die Änderung ist am Ende von `icons/LICENSE.md` vermerkt.
-- **Neues Icon hinzufügen:**
-  1. Das SVG aus `tools/sc-icons/<Kategorie>/<aktion>__<name>.svg` nach `icons/<key>.svg` kopieren.
-  2. Weiß einfärben wie oben beschrieben.
-  3. In `src/icons.rs` einen Match-Arm ergänzen. Schlüssel ist die Aktion; für Kacheln ohne Aktion das deutsche Label.
+- Source: `cig-oss/sc-stardeck-plugin`, folder `tools/sc-icons/` (about 200 official game icons, 64×64 SVG). The SDK itself only contains an app icon.
+- License: CIG asset license (`icons/LICENSE.md`, also `LICENSES/LicenseRef-CIG-Assets.txt`). Use in free software for Star Citizen is allowed. Conditions:
+  - keep the notice with the files,
+  - do not redistribute the icons on their own or as an asset pack,
+  - sell nothing and put no features behind a paywall,
+  - do not give the impression the tool is made by CIG.
+- **No logos:** the license only covers copyright, not trademarks. The folders `1-logo` and `11-makers` (manufacturer logos) are therefore deliberately left out.
+- Our copies are renamed (file name = action name or short name) and **recoloured white**:
+  - Some originals have dark or coloured fills (#231F20, #010202, red, green …). Tinted with `tint` they would come out almost black.
+  - Some paths have no fill at all, which defaults to black.
+  - So every hex fill is set to `#FFFFFF`, and every `<svg>` element has `fill="#FFFFFF"` as default. The change is noted at the end of `icons/LICENSE.md`.
+- **Adding an icon:**
+  1. Copy the SVG from `tools/sc-icons/<category>/<action>__<name>.svg` to `icons/<key>.svg`.
+  2. Recolour it white as described above.
+  3. Add a match arm in `src/icons.rs`. The key is the action; for tiles without an action, the (English) label.
 
-## Schriften (`fonts/`)
+## Fonts (`fonts/`)
 
-- Orbitron Medium (Zahlen, Reiter; Familie `"display"`) und Saira Condensed SemiBold (Beschriftungen), beide unter der SIL OFL 1.1 (`fonts/OFL.txt`). Kopiert aus `crates/sc-streamdeck/assets/fonts/` im StarDeck-Repo.
-- Der CIG-Font `CIGGEOCON.otf` dort steht unter der CIG-Asset-Lizenz und wird nicht verwendet.
-- Orbitron hat nicht alle Zeichen. Die Familienkette in `ui::install_fonts` fällt deshalb auf Saira und die egui-Standardschriften zurück. Neue Sonderzeichen trotzdem im Screenshot prüfen.
+- Orbitron Medium (numbers, tabs; family `"display"`) and Saira Condensed SemiBold (labels), both under the SIL OFL 1.1 (`fonts/OFL.txt`). Copied from `crates/sc-streamdeck/assets/fonts/` in the StarDeck repo.
+- The CIG font `CIGGEOCON.otf` there is under the CIG asset license and is not used.
+- Orbitron lacks some characters. The family chain in `ui::install_fonts` therefore falls back to Saira and the egui default fonts. Still check new special characters in a screenshot.
+
+## App icon (`app/` and `web/`)
+
+- The project's own icon (compass ring, arrow, star), supplied by the user as `StarMFD-Icons.zip`. Source `app/StarMFD.svg`; no CIG material in it.
+- `app/StarMFD.ico` (16–256 px, the small sizes are simplified by hand) goes into the exe as Windows resource via `winresource` in `build.rs`. It needs the resource compiler from the Windows SDK, which comes with the MSVC toolchain.
+- The window icon is set separately (`with_icon` in `main.rs`, from `web/icon-192.png`); otherwise eframe shows its own egui logo in the title bar.
+- PWA files in `web/`, copied to `dist/` by trunk (`copy-file` in `web/index.html`):
+  - `icon-192.png`, `icon-512.png`: rounded corners with transparency (`purpose: any`, favicon).
+  - `maskable-512.png`: square, opaque, motif inside the safe zone; Android crops it to its own shape.
+  - `apple-touch-icon.png` (180 px): square and opaque on purpose, iOS rounds the corners itself. Transparent corners would turn black on the home screen.
