@@ -38,9 +38,71 @@
       padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     }
     canvas { display: block; width: 100%; height: 100%; outline: none; }
+    /* install hint, only in a browser tab on iOS/Android */
+    #install {
+      position: fixed; inset: 0; z-index: 10;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, .6);
+      touch-action: manipulation;
+      font: 17px/1.45 -apple-system, system-ui, sans-serif;
+    }
+    #install[hidden] { display: none; }
+    #install .box {
+      position: relative; box-sizing: border-box; max-width: min(420px, 90vw);
+      padding: 20px 52px 20px 22px;
+      background: #05090c; color: #d8e4ea;
+      border: 1px solid #2c4a58; border-radius: 10px;
+    }
+    #install h2 { margin: 0 0 8px; font-size: 19px; }
+    #install p { margin: 0; }
+    #install button {
+      position: absolute; top: 4px; right: 4px; width: 44px; height: 44px;
+      border: 0; background: none; color: inherit; font-size: 28px; cursor: pointer;
+    }
   </style>
 </head>
 <body>
   <canvas id="mfd"></canvas>
+  <div id="install" hidden>
+    <div class="box" role="dialog" aria-modal="true" aria-labelledby="install-title">
+      <h2 id="install-title"></h2>
+      <p id="install-text"></p>
+      <button type="button" id="install-close">×</button>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var installed = matchMedia('(display-mode: fullscreen)').matches
+        || matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+      var ua = navigator.userAgent;
+      // iPadOS reports a Mac user agent; only the touch points give it away
+      var ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+      var android = /Android/.test(ua);
+      if (installed || !(ios || android)) return;
+      var lang = localStorage.getItem('lang'); // the app's own language setting
+      var de = lang ? lang === 'de' : /^de/.test(navigator.language);
+      var t = de ? {
+        title: 'Als App installieren', close: 'Schließen',
+        ios: 'In Safari auf Teilen (□↑) tippen, dann <b>Zum Home-Bildschirm</b>. StarMFD danach vom Home-Bildschirm öffnen.',
+        android: 'Browser-Menü (⋮) öffnen, dann <b>Zum Startbildschirm hinzufügen</b> (oder <b>App installieren</b>). StarMFD danach vom Startbildschirm öffnen.'
+      } : {
+        title: 'Install as app', close: 'Close',
+        ios: 'Tap Share (□↑) in Safari, then <b>Add to Home Screen</b>. Open StarMFD from the home screen.',
+        android: 'Open the browser menu (⋮), then <b>Add to Home screen</b> (or <b>Install app</b>). Open StarMFD from the home screen.'
+      };
+      var el = document.getElementById('install');
+      var btn = document.getElementById('install-close');
+      document.getElementById('install-title').textContent = t.title;
+      document.getElementById('install-text').innerHTML = ios ? t.ios : t.android;
+      btn.setAttribute('aria-label', t.close);
+      function close() { el.hidden = true; document.removeEventListener('keydown', onKey); }
+      function onKey(e) { if (e.key === 'Escape') close(); }
+      btn.addEventListener('click', close);
+      el.addEventListener('click', function (e) { if (e.target === el) close(); });
+      document.addEventListener('keydown', onKey);
+      el.hidden = false;
+      btn.focus();
+    })();
+  </script>
 </body>
 </html>

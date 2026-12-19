@@ -80,6 +80,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
   - The server pings every client each second and drops it after 5 s of silence (an iPad in standby sends no close). Browsers answer pings themselves; that keeps the client count right.
   - Actions from the iPad only if they are in `pages::all_actions()` (never self-destruct/eject). They go straight from the WebSocket task to the game without a UI detour; `TCP_NODELAY` is on.
   - The iPad ⚙ shows display options (in localStorage) and the host's demo controls. Address and passphrase stay on the PC; the passphrase never goes over Wi-Fi.
+  - Install hint: opened in a browser tab (not from the home screen) on iOS/Android, `web/index.html` shows a closable HTML overlay with the "add to home screen" steps. Plain JS outside the wasm app, so its EN/DE texts are inline, not in `i18n.rs`. Not remembered: it shows on every browser visit.
   - No HTTPS: over `http://` in the LAN there is neither a service worker nor wake lock. "Add to Home Screen" still works; against dimming only "Auto-Lock: Never" on the iPad helps.
   - No WebGPU without a secure context; egui-wgpu falls back to WebGL2.
 
