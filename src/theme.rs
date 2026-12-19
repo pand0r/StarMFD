@@ -1,7 +1,7 @@
 //! Look of the MFD: follows the manufacturer of the vehicle you sit in, neutral HUD otherwise.
 //!
-//! The colours and shapes are approximations of each maker's in-game MFDs, not taken from game
-//! assets. Tune them in `THEMES`.
+//! The colours are the values of each maker's in-game HUD/MFD style (game data as of 4.x, read
+//! from a community dump); the shapes are our own approximations. Tune them in `THEMES`.
 
 use eframe::egui::Color32;
 
@@ -38,7 +38,8 @@ const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-const WARN: Color32 = rgb(0xFFB020);
+// The game's "Moderate" yellow. ALERT stays brighter than its "Critical" (CE2127) for legibility.
+const WARN: Color32 = rgb(0xFEE752);
 const ALERT: Color32 = rgb(0xFF3B30);
 
 pub const NEUTRAL: Theme = Theme {
@@ -58,10 +59,10 @@ pub const NEUTRAL: Theme = Theme {
 };
 
 /// Builds a maker theme from the neutral one; only what differs is spelled out.
+/// The panel is the background pulled slightly towards the primary colour.
 const fn maker(
     name: &'static str,
     bg: u32,
-    panel: u32,
     primary: u32,
     accent: u32,
     text: u32,
@@ -70,10 +71,14 @@ const fn maker(
     gauge: GaugeStyle,
     uppercase: bool,
 ) -> Theme {
+    const fn ch(bg: u32, primary: u32, shift: u32) -> u32 {
+        let (b, p) = ((bg >> shift) & 0xFF, (primary >> shift) & 0xFF);
+        (if p > b { b + (p - b) / 12 } else { b }) << shift
+    }
     Theme {
         name,
         bg: rgb(bg),
-        panel: rgb(panel),
+        panel: rgb(ch(bg, primary, 16) | ch(bg, primary, 8) | ch(bg, primary, 0)),
         primary: rgb(primary),
         accent: rgb(accent),
         warn: WARN,
@@ -92,24 +97,28 @@ use GaugeStyle::{Bar, Segments};
 
 /// (match keys, theme). Keys are matched case-insensitively against the manufacturer name and
 /// the start of the vehicle class name (e.g. `AEGS_Gladius`), since the game may send either.
+///
+/// Columns: bg, primary, accent, text = the game style's Background, Base, Accent1, Bright.
+/// Where Accent1 is dark, alarm red or equal to Base (Argo, Drake, Origin) the accent is Bright,
+/// because we use it for "on" highlights.
 pub const THEMES: &[(&[&str], Theme)] = &[
-    (&["aegis", "aegs"], maker("Aegis", 0x050A14, 0x0B1626, 0x5AA9FF, 0xE6F1FF, 0xDCEBFF, Chamfer(12.0), 1.5, Segments, true)),
-    (&["anvil", "anvl"], maker("Anvil", 0x070A06, 0x10160D, 0x9CD45C, 0xE4F5C8, 0xDCEFC4, Chamfer(6.0), 2.0, Bar, true)),
-    (&["drake", "drak"], maker("Drake", 0x0C0702, 0x1A1006, 0xFF9A2E, 0xFFD9A8, 0xFFE2BF, Round(0.0), 3.0, Segments, true)),
-    (&["roberts space", "rsi"], maker("RSI", 0x040A10, 0x0A1824, 0x4FC3FF, 0xFFFFFF, 0xE0F4FF, Round(4.0), 1.5, Bar, true)),
-    (&["origin", "orig"], maker("Origin", 0x0B0A08, 0x17150F, 0xE8D3A0, 0xFFFFFF, 0xF4EDE0, Round(14.0), 1.0, Bar, false)),
-    (&["musashi", "misc"], maker("MISC", 0x03100D, 0x08201A, 0x3FE0B0, 0xD2FFF1, 0xD6FBEF, Round(8.0), 1.5, Bar, true)),
-    (&["crusader", "crus"], maker("Crusader", 0x060914, 0x0E1528, 0x7FA8FF, 0xFFFFFF, 0xE4ECFF, Round(10.0), 1.0, Bar, false)),
-    (&["consolidated outland", "cnou"], maker("Consolidated Outland", 0x0B0B03, 0x181806, 0xE6E23A, 0xFFFFC8, 0xF6F5CF, Round(6.0), 2.0, Bar, true)),
-    (&["argo"], maker("Argo", 0x0D0900, 0x1C1402, 0xFFC233, 0xFFF0C2, 0xFFF0CC, Round(0.0), 3.0, Segments, true)),
-    (&["esperia", "espr"], maker("Esperia", 0x100604, 0x220E09, 0xFF6A4D, 0xFFD0C4, 0xFFE0D8, Chamfer(10.0), 1.5, Bar, true)),
-    (&["aopoa", "xian", "xnaa"], maker("Aopoa", 0x0A0612, 0x160E26, 0xB98CFF, 0x8CFFE0, 0xEDE2FF, Round(18.0), 1.0, Bar, false)),
-    (&["banu"], maker("Banu", 0x0E0904, 0x1E140A, 0xE0B04A, 0xFF7A3D, 0xF6E6C6, Round(16.0), 1.5, Bar, false)),
-    (&["gatac", "gama"], maker("Gatac", 0x04100C, 0x0A2019, 0x7FE3C6, 0xC6B8FF, 0xDDF8F0, Round(18.0), 1.0, Bar, false)),
-    (&["kruger", "krig"], maker("Kruger", 0x100405, 0x220A0C, 0xFF5C5C, 0xFFD6D6, 0xFFE2E2, Chamfer(8.0), 2.0, Segments, true)),
-    (&["tumbril", "tmbl"], maker("Tumbril", 0x060A03, 0x111A08, 0x7CC24A, 0xE0F5C8, 0xE2F2D2, Round(0.0), 3.0, Segments, true)),
-    (&["greycat", "grin"], maker("Greycat", 0x0D0B02, 0x1C1704, 0xF2C230, 0xFFF3C4, 0xFBF0CF, Round(2.0), 2.5, Bar, true)),
-    (&["mirai", "mrai"], maker("Mirai", 0x10040B, 0x220A18, 0xFF5FA2, 0xFFFFFF, 0xFFE2EF, Round(12.0), 1.0, Bar, false)),
+    (&["aegis", "aegs"], maker("Aegis", 0x1A1A1A, 0x6CB8C7, 0x63F6FF, 0xDDF0F4, Chamfer(12.0), 1.5, Segments, true)),
+    (&["anvil", "anvl"], maker("Anvil", 0x08111C, 0x36FFD0, 0x5CA9DE, 0x86E3FC, Chamfer(6.0), 2.0, Bar, true)),
+    (&["drake", "drak"], maker("Drake", 0x261B0A, 0xFF9E39, 0xFFFFE0, 0xFFFFE0, Round(0.0), 3.0, Segments, true)),
+    (&["roberts space", "rsi"], maker("RSI", 0x0E1213, 0x918DD1, 0xF19220, 0xFFFEFD, Round(4.0), 1.5, Bar, true)),
+    (&["origin", "orig"], maker("Origin", 0x172232, 0x77A9F4, 0xFFFEFD, 0xFFFEFD, Round(14.0), 1.0, Bar, false)),
+    (&["musashi", "misc"], maker("MISC", 0x1B1A17, 0xC2A957, 0x00D7C8, 0xFFFEFD, Round(8.0), 1.5, Bar, true)),
+    (&["crusader", "crus"], maker("Crusader", 0x000657, 0x0084DD, 0x0BE3F9, 0xD3DEEA, Round(10.0), 1.0, Bar, false)),
+    (&["consolidated outland", "cnou"], maker("Consolidated Outland", 0x080919, 0xEBFAFB, 0xDBF73D, 0xEFEFEF, Round(6.0), 2.0, Bar, true)),
+    (&["argo"], maker("Argo", 0x181B1B, 0xF16604, 0xC0DEC2, 0xC0DEC2, Round(0.0), 3.0, Segments, true)),
+    (&["esperia", "espr"], maker("Esperia", 0x0F1014, 0xF70C2D, 0x788CA7, 0xFFFEFD, Chamfer(10.0), 1.5, Bar, true)),
+    (&["aopoa", "xian", "xnaa"], maker("Aopoa", 0x111F19, 0x2B92CC, 0xA0D223, 0xF9FAF7, Round(18.0), 1.0, Bar, false)),
+    (&["banu"], maker("Banu", 0x11090F, 0xFF4300, 0xEEF73D, 0xFFFFC9, Round(16.0), 1.5, Bar, false)),
+    (&["gatac", "gama"], maker("Gatac", 0x110D24, 0xA56DFD, 0x71DEF7, 0xFFFEFD, Round(18.0), 1.0, Bar, false)),
+    (&["kruger", "krig"], maker("Kruger", 0x161F19, 0xDDDBB7, 0x48E4AC, 0x48E4AC, Chamfer(8.0), 2.0, Segments, true)),
+    (&["tumbril", "tmbl"], maker("Tumbril", 0x0E0909, 0xEE4925, 0x13B4E3, 0xFFFEFD, Round(0.0), 3.0, Segments, true)),
+    (&["greycat", "grin"], maker("Greycat", 0x120D1B, 0x93CAA0, 0xFCF19E, 0xFFFEFD, Round(2.0), 2.5, Bar, true)),
+    (&["mirai", "mrai"], maker("Mirai", 0x0E0E2E, 0x4488EA, 0x20EDF8, 0xFFFEFD, Round(12.0), 1.0, Bar, false)),
 ];
 
 pub fn for_vehicle(manufacturer: &str, class_name: &str) -> Theme {

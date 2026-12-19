@@ -886,6 +886,16 @@ impl App {
                     let icon_rect = Rect::from_center_size(pos2(value_rect.right() - side / 2.0, value_rect.center().y), vec2(side, side));
                     let tint = icon_col.gamma_multiply(0.8);
                     match icons::pair(cur_action).filter(|_| state.is_some()) {
+                        // landing gear: only the arrow turns, up as soon as the gear retracts
+                        _ if cur_action == Some("v_toggle_landing_system") && state.is_some() => {
+                            let up = matches!(state, Some(Switch::Off | Switch::Moving { to_on: false }));
+                            let k = ctx.animate_bool_with_time(id.with("gear"), up, 0.45);
+                            let (wheel, arrow) = icons::landing_gear();
+                            egui::Image::new(wheel).tint(tint).paint_at(ui, icon_rect);
+                            // the arrow's centre in the 64 × 64 icon grid
+                            let pivot = icon_rect.min + icon_rect.size() * vec2(53.1 / 64.0, 38.55 / 64.0);
+                            widgets::icon_turned(&p, arrow, icon_rect, tint, std::f32::consts::PI * ease(k), pivot);
+                        }
                         Some((off_icon, on_icon)) => {
                             let k = ctx.animate_bool_with_time(id.with("flip"), on, 0.45);
                             flip(&p, off_icon, on_icon, icon_rect, k, tint, th.accent);

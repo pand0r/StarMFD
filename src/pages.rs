@@ -1,7 +1,7 @@
 //! MFD pages as data: each tile reads a value from the frame and/or triggers a game action.
 
 use crate::proto::v1::{
-    vehicle_annunciator::AnnunciatorState, vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge,
+    vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge,
     VehicleComponentDeploymentState, VehicleFlight, VehicleFlightInstruments,
     VehicleMasterMode, VehicleState, WeaponsFrame,
 };
@@ -184,12 +184,10 @@ fn power(f: &Frame) -> Option<&crate::proto::v1::VehiclePowerState> {
 /// Whether the ship actually runs: `powerplants` is only the toggle, which is already on in a cold ship;
 /// only a lit PWR warning lamp (nominal or a fault) shows it runs. A cold ship reported it as on.
 // shortcut: a ship that never reports its lamps always offers Flight Ready; untested against the game.
+// A cold ship already reports reactor on and the PWR lamp nominal (game 5.0.4); only flight ready powers the engines.
 fn running(f: &Frame) -> Option<bool> {
-    let lit = veh(f)?
-        .annunciators
-        .as_ref()
-        .is_some_and(|a| !matches!(a.pwr(), AnnunciatorState::Off | AnnunciatorState::Unspecified));
-    Some(power(f)?.powerplants && lit)
+    let p = power(f)?;
+    Some(p.powerplants && p.engines)
 }
 pub fn distance(m: f64) -> String {
     if m >= 1.0e9 {
@@ -403,8 +401,8 @@ fn self_page() -> Vec<Tile> {
         button("mobiGlas", "mobiglas"),
         button("Starmap", "v_starmap"),
         button("Flashlight", "toggle_flashlight"),
-        button("Helmet", "toggleEquipHelmet"),
-        button("Visor", "visor_wipe"),
+        button("Helmet on/off", "toggleEquipHelmet"),
+        button("Wipe visor", "visor_wipe"),
     ]
 }
 
@@ -422,7 +420,6 @@ fn social() -> Vec<Tile> {
         ("Come", "emote_come"),
         ("Wait", "emote_wait"),
         ("Bow", "emote_bow"),
-        ("Dance", "emote_dance"),
         ("Sit", "emote_sit"),
         ("At ease", "emote_atease"),
         ("Attention", "emote_attention"),
@@ -543,7 +540,7 @@ mod tests {
 
     #[test]
     fn ignition_turns_into_power_off_once_the_reactor_runs() {
-        use crate::proto::v1::{VehicleAnnunciator, VehicleFrame, VehiclePowerState};
+        use crate::proto::v1::{VehicleFrame, VehiclePowerState};
         let start = tiles(PageId::Pilot).into_iter().find(|t| t.action == Some("v_flightready")).unwrap();
         let mut f = Frame {
             vehicle: Some(VehicleFrame {
@@ -552,17 +549,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
-        let state = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
-        state.power.as_mut().unwrap().powerplants = true;
-        // a cold ship: reactor toggle on, but the PWR lamp is missing, unspecified or off
+        // a cold ship as the game reports it: reactor, coolers and life support on, engines off
+        let power = f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power.as_mut().unwrap();
+        (power.powerplants, power.coolers, power.life_support) = (true, true, true);
         assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
-        let state = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
-        state.annunciators = Some(VehicleAnnunciator::default());
-        assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
-        let state = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
-        state.annunciators = Some(VehicleAnnunciator { pwr: AnnunciatorState::Off as i32, ..Default::default() });
-        assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
-        f.vehicle.as_mut().unwrap().state.as_mut().unwrap().annunciators.as_mut().unwrap().pwr = AnnunciatorState::Nominal as i32;
+        f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power.as_mut().unwrap().engines = true;
         assert_eq!(start.current(&f), ("Power off", Some(POWER_OFF)));
         assert!(all_actions().contains(&POWER_OFF));
     }

@@ -415,6 +415,30 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     text_in(p, top.left_top(), Align2::LEFT_TOP, tr(state), size, top.width() * 0.52, display, col);
 }
 
+/// The game (5.0.4) sends the entity name ("KLWE_LaserRepeater_S3_1003628084142")
+/// instead of the display name the SDK promises. Make that readable; real names pass through.
+fn weapon_name(raw: &str) -> String {
+    if raw.contains(' ') || !raw.contains('_') {
+        return raw.to_owned();
+    }
+    let base = match raw.rsplit_once('_') {
+        Some((b, id)) if id.len() > 4 && id.bytes().all(|c| c.is_ascii_digit()) => b,
+        _ => raw,
+    };
+    let mut out = String::new();
+    let mut prev_lower = false;
+    for c in base.chars() {
+        if c == '_' || (c.is_uppercase() && prev_lower) {
+            out.push(' ');
+        }
+        if c != '_' {
+            out.push(c);
+        }
+        prev_lower = c.is_lowercase();
+    }
+    out
+}
+
 fn weapons(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let Some(w) = f.weapons.as_ref() else { return };
     p.text(body.left_top(), Align2::LEFT_TOP, format!("{} · {}", w.preset_index + 1, w.preset_name), font(s.small * 1.2), th.accent);
@@ -435,7 +459,7 @@ fn weapons(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
             p.circle_filled(dot, 5.0, th.warn);
         }
         let col = if x.contained_in_preset { th.text } else { th.text.gamma_multiply(0.5) };
-        p.text(pos2(list.left() + 20.0, y), Align2::LEFT_CENTER, &x.name, font(s.small * 1.1), col);
+        p.text(pos2(list.left() + 20.0, y), Align2::LEFT_CENTER, weapon_name(&x.name), font(s.small * 1.1), col);
     }
     let n = w.countermeasures.len().max(1);
     let gap = 6.0;
@@ -456,35 +480,38 @@ fn weapons(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
 
 fn vitals(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let Some(v) = actor(f).and_then(|a| a.vitals.as_ref()) else { return };
-    let rings: Vec<(&str, f32)> = [
-        ("HEALTH", v.health.as_ref()),
-        ("O2", v.oxygen.as_ref()),
-        ("HUNGER", v.hunger.as_ref()),
-        ("THIRST", v.thirst.as_ref()),
+    // Fixed colour per value so ring and legend line pair up; none is amber or red, which mean "low".
+    let rings: Vec<(&str, Color32, f32)> = [
+        ("HEALTH", Color32::from_rgb(0x4C, 0xD9, 0x64), v.health.as_ref()),
+        ("O2", Color32::from_rgb(0x50, 0xE3, 0xE3), v.oxygen.as_ref()),
+        ("HUNGER", Color32::from_rgb(0xB4, 0x8C, 0xFF), v.hunger.as_ref()),
+        ("THIRST", Color32::from_rgb(0x3C, 0x8C, 0xFF), v.thirst.as_ref()),
     ]
     .into_iter()
-    .filter_map(|(l, g)| g.map(|g| (l, ratio(g))))
+    .filter_map(|(l, col, g)| g.map(|g| (l, col, ratio(g))))
     .collect();
     let d = body.height().min(body.width() * 0.5);
     let c = pos2(body.left() + d / 2.0, body.center().y);
     let width = (d * 0.075).clamp(3.0, 12.0);
-    for (k, (_, val)) in rings.iter().enumerate() {
+    for (k, (_, col, val)) in rings.iter().enumerate() {
         let r = d / 2.0 - width / 2.0 - k as f32 * (width + 3.0);
         if r <= width {
             break;
         }
-        arc(p, c, r, -90.0, 270.0, Stroke::new(width, track(th)));
+        arc(p, c, r, -90.0, 270.0, Stroke::new(width, col.gamma_multiply(0.15)));
         if *val > 0.0 {
-            glow_arc(p, c, r, -90.0, -90.0 + 360.0 * val, width, level_col(th, *val));
+            glow_arc(p, c, r, -90.0, -90.0 + 360.0 * val, width, *col);
         }
     }
     let legend = Rect::from_min_max(pos2(body.left() + d + 12.0, body.top()), body.right_bottom());
     let row_h = legend.height() / rings.len().max(1) as f32;
-    for (k, (label, val)) in rings.iter().enumerate() {
+    for (k, (label, col, val)) in rings.iter().enumerate() {
         let y = legend.top() + k as f32 * row_h + row_h / 2.0;
-        p.circle_filled(pos2(legend.left() + 4.0, y), 4.0, level_col(th, *val));
-        text_in(p, pos2(legend.left() + 14.0, y), Align2::LEFT_CENTER, tr(label), s.small, legend.width() * 0.55 - 14.0, font, th.primary);
-        p.text(pos2(legend.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", val * 100.0), display(s.small * 1.2), th.text);
+        p.circle_filled(pos2(legend.left() + 4.0, y), 4.0, *col);
+        text_in(p, pos2(legend.left() + 14.0, y), Align2::LEFT_CENTER, tr(label), s.small, legend.width() * 0.55 - 14.0, font, *col);
+        // the number still warns when a value runs low
+        let num = if *val < 0.5 { level_col(th, *val) } else { th.text };
+        p.text(pos2(legend.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", val * 100.0), display(s.small * 1.2), num);
     }
 }
 
@@ -547,6 +574,19 @@ pub fn icon(p: &Painter, src: eframe::egui::ImageSource<'_>, size: Vec2, at: Rec
     let hint = SizeHint::Size { width: px.x as u32, height: px.y as u32, maintain_aspect_ratio: false };
     if let Ok(TexturePoll::Ready { texture }) = src.load(p.ctx(), TextureOptions::LINEAR, hint) {
         p.image(texture.id, at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+    }
+}
+
+/// Like `icon`, but turned by `angle` (radians) around `pivot`.
+pub fn icon_turned(p: &Painter, src: eframe::egui::ImageSource<'_>, at: Rect, tint: Color32, angle: f32, pivot: Pos2) {
+    use eframe::egui::{emath::Rot2, load::TexturePoll, Mesh, SizeHint, TextureOptions};
+    let px = (at.size() * p.ctx().pixels_per_point()).round().max(Vec2::splat(1.0));
+    let hint = SizeHint::Size { width: px.x as u32, height: px.y as u32, maintain_aspect_ratio: false };
+    if let Ok(TexturePoll::Ready { texture }) = src.load(p.ctx(), TextureOptions::LINEAR, hint) {
+        let mut mesh = Mesh::with_texture(texture.id);
+        mesh.add_rect_with_uv(at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+        mesh.rotate(Rot2::from_angle(angle), pivot);
+        p.add(Shape::mesh(mesh));
     }
 }
 
@@ -777,6 +817,13 @@ fn server_health(p: &Painter, body: Rect, th: &Theme, s: &Sizes, health: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weapon_names_are_readable() {
+        assert_eq!(weapon_name("KLWE_LaserRepeater_S3_1003628084142"), "KLWE Laser Repeater S3");
+        assert_eq!(weapon_name("APAR_BallisticGatling_S4"), "APAR Ballistic Gatling S4");
+        assert_eq!(weapon_name("CF-227 Badger Laser Repeater"), "CF-227 Badger Laser Repeater");
+    }
 
     #[test]
     fn wave_is_calm_at_rest_and_faster_only_when_high() {

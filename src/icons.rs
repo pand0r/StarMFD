@@ -22,6 +22,11 @@ pub fn pair(action: Option<&str>) -> Option<(ImageSource<'static>, ImageSource<'
     })
 }
 
+/// The landing gear icon in two layers (wheel, arrow pointing down), so the arrow alone can turn.
+pub fn landing_gear() -> (ImageSource<'static>, ImageSource<'static>) {
+    (icon!("landing_wheel"), icon!("landing_arrow"))
+}
+
 /// Generic ship silhouette (the licensed set has no per-ship images).
 pub fn ship() -> ImageSource<'static> {
     icon!("ship")
@@ -92,7 +97,7 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         // emotes share the game's three emote icons
         "emote_wave" | "emote_greet" | "emote_salute" | "emote_agree" | "emote_disagree" | "emote_point"
         | "emote_come" | "emote_wait" | "emote_bow" | "emote_atease" | "emote_attention" => icon!("emote_hand"),
-        "emote_clap" | "emote_cheer" | "emote_laugh" | "emote_dance" | "emote_whistle" | "emote_flex" => {
+        "emote_clap" | "emote_cheer" | "emote_laugh" | "emote_whistle" | "emote_flex" => {
             icon!("emote_favourite")
         }
         "emote_sit" => icon!("emote_user"),

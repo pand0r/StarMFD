@@ -61,6 +61,7 @@
     }
     #install h2 { margin: 0 0 8px; font-size: 19px; }
     #install p { margin: 0; }
+    #install .share { width: 1.2em; height: 1.2em; vertical-align: -0.25em; }
     #install button {
       position: absolute; top: 4px; right: 4px; width: 44px; height: 44px;
       border: 0; background: none; color: inherit; font-size: 28px; cursor: pointer;
@@ -85,15 +86,19 @@
       var ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
       var android = /Android/.test(ua);
       if (installed || !(ios || android)) return;
+      // Safari's share symbol as SVG: the "□↑" text glyphs render differently or not at all on iOS
+      var share = '<svg class="share" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+        + '<path d="M8.5 9.5H7a1.5 1.5 0 0 0-1.5 1.5v8.5A1.5 1.5 0 0 0 7 21h10a1.5 1.5 0 0 0 1.5-1.5V11A1.5 1.5 0 0 0 17 9.5h-1.5"/>'
+        + '<path d="M12 14.5V3M8.5 6.5 12 3l3.5 3.5"/></svg>';
       var lang = localStorage.getItem('lang'); // the app's own language setting
       var de = lang ? lang === 'de' : /^de/.test(navigator.language);
       var t = de ? {
         title: 'Als App installieren', close: 'Schließen',
-        ios: 'In Safari auf Teilen (□↑) tippen, dann <b>Zum Home-Bildschirm</b>. StarMFD danach vom Home-Bildschirm öffnen.',
+        ios: 'In Safari auf Teilen ' + share + ' tippen, dann <b>Zum Home-Bildschirm</b>. StarMFD danach vom Home-Bildschirm öffnen.',
         android: 'Browser-Menü (⋮) öffnen, dann <b>Zum Startbildschirm hinzufügen</b> (oder <b>App installieren</b>). StarMFD danach vom Startbildschirm öffnen.'
       } : {
         title: 'Install as app', close: 'Close',
-        ios: 'Tap Share (□↑) in Safari, then <b>Add to Home Screen</b>. Open StarMFD from the home screen.',
+        ios: 'Tap Share ' + share + ' in Safari, then <b>Add to Home Screen</b>. Open StarMFD from the home screen.',
         android: 'Open the browser menu (⋮), then <b>Add to Home screen</b> (or <b>Install app</b>). Open StarMFD from the home screen.'
       };
       var el = document.getElementById('install');

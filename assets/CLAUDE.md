@@ -20,6 +20,7 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
   2. Recolour it white as described above.
   3. Add a match arm in `src/icons.rs`. The key is the action; for tiles without an action, the (English) label.
 - **State icons:** for toggles with an off/on variant (`door_closed`/`door_open`, `door_unlocked`/`door_locked`, `lights_off`/`lights_on`) the pair goes into `icons::pair`.
+- **Landing gear:** `landing_wheel` and `landing_arrow` are the two shapes of `v_toggle_landing_system`, split so the tile can turn the arrow alone (`icons::landing_gear`, up = retracted). The whole icon stays for the tile without a reported state.
 - **CrimeStat:** in the original, shield outline and stars are separate layers (`9-law/crimestat__…_outline.svg`, `…_N_star.svg`, `…_tick_neutral.svg`). `crimestat_0`…`crimestat_5` are composed from them (outline + tick or N stars).
 - **Ship images:** the licensed set only has the generic `ship` (`3-ship/ship_status__ui_icon_vehicle_ship.svg`). Per-ship images (website, game files) are not covered by the license.
 

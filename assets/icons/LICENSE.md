@@ -33,3 +33,4 @@ For commercial use, contact legal@cloudimperiumgames.com about a separate licens
 StarMFD note: these icons are copied from cig-oss/sc-stardeck-plugin (tools/sc-icons),
 renamed, and recoloured to white so the app can tint them in its theme colours.
 The crimestat_* icons combine the shield outline with the star or tick layer of the original into one file.
+The landing_wheel and landing_arrow icons are the two shapes of v_toggle_landing_system, split so the app can turn the arrow.
