@@ -174,6 +174,26 @@ pub fn distance(m: f64) -> String {
     }
 }
 
+/// Rounds to three significant digits with a unit: 1_284_310 → "1.28 M" ("1,28 Mio" in German).
+pub fn compact(n: i64, german: bool) -> String {
+    let units = if german { ["", "k", "Mio", "Mrd", "Bio"] } else { ["", "k", "M", "B", "T"] };
+    let (mut v, mut i) = (n.unsigned_abs() as f64, 0);
+    while v >= 999.5 && i < units.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    let digits = if i == 0 || v >= 99.95 { 0 } else if v >= 9.995 { 1 } else { 2 };
+    let mut s = format!("{v:.digits$}");
+    if s.contains('.') {
+        s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+    }
+    if german {
+        s = s.replace('.', ",");
+    }
+    let sign = if n < 0 { "-" } else { "" };
+    if i == 0 { format!("{sign}{s}") } else { format!("{sign}{s} {}", units[i]) }
+}
+
 pub fn operator_mode_label(f: &Frame) -> Option<String> {
     let s = actor(f)?.state.as_ref()?;
     s.operator_mode?;
@@ -334,7 +354,7 @@ fn self_page() -> Vec<Tile> {
             }
             Some(s)
         }),
-        text("aUEC", |f| actor(f)?.state.as_ref().map(|s| s.uec_balance.to_string())),
+        text("aUEC", |f| actor(f)?.state.as_ref().map(|s| compact(s.uec_balance, crate::i18n::is_german()))),
         text("CrimeStat", |f| actor(f)?.state.as_ref().map(|s| s.crime_stat.to_string())),
         wide("Mission", |f| {
             let d = actor(f)?.state.as_ref()?.tracked_contract.as_ref()?.details.as_ref()?;
@@ -499,6 +519,19 @@ mod tests {
         f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power.as_mut().unwrap().powerplants = true;
         assert_eq!(start.current(&f), ("Power off", Some(POWER_OFF)));
         assert!(all_actions().contains(&POWER_OFF));
+    }
+
+    #[test]
+    fn compact_rounds_to_units() {
+        assert_eq!(compact(0, false), "0");
+        assert_eq!(compact(999, false), "999");
+        assert_eq!(compact(1_000, false), "1 k");
+        assert_eq!(compact(12_340, false), "12.3 k");
+        assert_eq!(compact(999_600, false), "1 M");
+        assert_eq!(compact(1_284_310, false), "1.28 M");
+        assert_eq!(compact(1_284_310, true), "1,28 Mio");
+        assert_eq!(compact(2_500_000_000, true), "2,5 Mrd");
+        assert_eq!(compact(-45_600, false), "-45.6 k");
     }
 
     #[test]
