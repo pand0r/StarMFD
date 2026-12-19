@@ -7,6 +7,7 @@ use sc_telemetry_proto::v1::{
 };
 
 use crate::context::Frame;
+use crate::debug::{Health, Level, Monitor};
 use crate::i18n::tr;
 use crate::pages::{actor, distance, instr, ratio, veh};
 use crate::theme::{GaugeStyle, Theme};
@@ -23,6 +24,11 @@ pub enum Widget {
     Vitals,
     Pulse,
     Power,
+    Fps,
+    ServerFps,
+    Network,
+    FrameTimes,
+    ServerHealth,
 }
 
 pub fn has_data(w: Widget, f: &Frame) -> bool {
@@ -34,12 +40,20 @@ pub fn has_data(w: Widget, f: &Frame) -> bool {
         Widget::Weapons => f.weapons.is_some(),
         Widget::Vitals | Widget::Pulse => actor(f).is_some_and(|a| a.vitals.is_some()),
         Widget::Power => veh(f).is_some_and(|v| v.power.is_some()),
+        Widget::Fps | Widget::FrameTimes | Widget::ServerHealth => debug(f).is_some(),
+        Widget::ServerFps => debug(f).is_some_and(|d| d.server.is_some()),
+        Widget::Network => debug(f).is_some_and(|d| d.network.is_some()),
     }
 }
 
 /// Draws widget `w` into `body` (the tile minus padding and label). `unit` is one cell's height,
 /// so text sizes match the plain tiles.
-pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32, now: f64) {
+fn debug(f: &Frame) -> Option<&sc_telemetry_proto::v1::GameDebugInfo> {
+    f.game.as_ref()?.debug.as_ref()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32, now: f64, mon: &Monitor) {
     let s = Sizes {
         big: (unit * 0.26).clamp(13.0, 34.0),
         small: (unit * 0.13).clamp(10.0, 16.0),
@@ -55,6 +69,11 @@ pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32
         Widget::Vitals => vitals(p, body, f, th, &s),
         Widget::Pulse => pulse(p, body, f, th, &s, now),
         Widget::Power => power(p, body, f, th, &s),
+        Widget::Fps => fps(p, body, f, th, &s, mon),
+        Widget::ServerFps => server_fps(p, body, f, th, &s, mon),
+        Widget::Network => network(p, body, f, th, &s, mon),
+        Widget::FrameTimes => frame_times(p, body, f, th, &s),
+        Widget::ServerHealth => server_health(p, body, th, &s, mon.health(now), now),
     }
 }
 
@@ -74,8 +93,21 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(DISPLAY.into()))
 }
 
+/// Largest size up to `size` at which `text` fits into `width` on one line.
+fn fitted(p: &Painter, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId) -> f32 {
+    let w = p.layout_no_wrap(text.to_string(), font_of(size), Color32::WHITE).size().x;
+    if w > width && w > 0.0 { (size * width / w).max(6.0) } else { size }
+}
+
+/// Text shrunk to fit `width`.
+#[allow(clippy::too_many_arguments)]
+fn text_in(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId, col: Color32) {
+    let size = fitted(p, text, size, width, font_of);
+    p.text(pos, align, text, font_of(size), col);
+}
+
 /// Value arc with a soft glow underneath.
-fn glow_arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, width: f32, col: Color32) {
+pub(crate) fn glow_arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, width: f32, col: Color32) {
     arc(p, c, r, a0, a1, Stroke::new(width * 2.2, col.gamma_multiply(0.18)));
     arc(p, c, r, a0, a1, Stroke::new(width, col));
 }
@@ -95,7 +127,7 @@ fn track(th: &Theme) -> Color32 {
 }
 
 /// Arc from angle `a0` to `a1` (degrees, 0 = right, -90 = up).
-fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, stroke: Stroke) {
+pub(crate) fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, stroke: Stroke) {
     let (a0, a1) = (a0.to_radians(), a1.to_radians());
     let n = ((a1 - a0).abs() / 0.04).ceil().max(2.0) as usize;
     let pts = (0..=n).map(|k| c + Vec2::angled(a0 + (a1 - a0) * k as f32 / n as f32) * r).collect();
@@ -127,6 +159,7 @@ fn shields(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let width = (rad * 0.13).clamp(4.0, 16.0);
     let ring = rad - width / 2.0;
     let mut glyph = rad * 0.5;
+    let mut level = None;
 
     if let Some(sh) = &v.shields {
         let faces: Vec<f32> = if sh.faces.is_empty() { vec![sh.level] } else { sh.faces.clone() };
@@ -151,7 +184,7 @@ fn shields(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         if faces.len() > 1 {
             glyph = rad * 0.32;
         }
-        p.text(body.right_top(), Align2::RIGHT_TOP, format!("{:.0}%", sh.level * 100.0), display(s.big), th.text);
+        level = Some(sh.level);
     }
 
     // ship glyph, filled by hull health; two triangles because the arrow shape is concave
@@ -164,6 +197,11 @@ fn shields(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     p.add(Shape::convex_polygon(vec![nose, right, tail], fill, Stroke::NONE));
     p.add(Shape::convex_polygon(vec![nose, tail, left], fill, Stroke::NONE));
     p.add(Shape::closed_line(vec![nose, right, tail, left], stroke));
+    // overall level in the middle under the ship, where the ring never reaches
+    if let Some(l) = level {
+        let size = (rad * 0.2).clamp(9.0, s.big * 0.8);
+        p.text(c + vec2(0.0, glyph * 0.9 + size * 0.6), Align2::CENTER_CENTER, format!("{:.0}%", l * 100.0), display(size), th.text);
+    }
     if let Some(h) = v.health {
         let at = pos2(body.left(), body.bottom());
         p.text(at, Align2::LEFT_BOTTOM, format!("{} {:.0}%", tr("HÜLLE"), h * 100.0), font(s.small), level_col(th, h));
@@ -175,11 +213,12 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let ground = veh(f).is_some_and(|v| matches!(v.r#type(), VehicleType::Ground | VehicleType::Gravlev | VehicleType::Boat));
     let max = if ground { 60.0 } else { 1200.0 };
 
-    let d = body.height().min(body.width() * 0.6);
+    // the dial takes at most 55% of the width, the rest goes to the readouts and the V/S bar
+    let d = body.height().min(body.width() * 0.55);
     let dial = Rect::from_center_size(pos2(body.left() + d / 2.0, body.center().y), vec2(d, d));
     let c = dial.center();
     let rad = d / 2.0 - 2.0;
-    let width = (rad * 0.11).clamp(4.0, 12.0);
+    let width = (rad * 0.11).clamp(3.0, 12.0);
     let r = rad - width / 2.0;
     let ratio = (i.speed / max).clamp(0.0, 1.0);
     arc(p, c, r, 135.0, 405.0, Stroke::new(width, track(th)));
@@ -199,16 +238,16 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
             arc(p, c, rb, 135.0, 135.0 + 270.0 * b.reserves.clamp(0.0, 1.0), Stroke::new(width * 0.45, col));
         }
     }
-    p.text(c, Align2::CENTER_CENTER, format!("{:.0}", i.speed), display(s.big * 1.2), th.text);
-    p.text(c + vec2(0.0, s.big * 0.9), Align2::CENTER_CENTER, "m/s", font(s.small), th.primary);
+    let speed_size = (s.big * 1.2).min(rad * 0.5);
+    text_in(p, c, Align2::CENTER_CENTER, &format!("{:.0}", i.speed), speed_size, rad * 1.1, display, th.text);
+    p.text(c + vec2(0.0, speed_size * 0.8), Align2::CENTER_CENTER, "m/s", font((s.small).min(rad * 0.22)), th.primary);
 
-    // right column: altitude readouts and vertical-speed bar
-    let col = Rect::from_min_max(pos2(dial.right() + 10.0, body.top()), body.right_bottom());
-    if col.width() < 60.0 {
+    // V/S bar in its own strip at the right edge
+    let vsi_w = (body.width() * 0.03).clamp(5.0, 10.0);
+    if body.right() - dial.right() < vsi_w + 6.0 {
         return;
     }
-    let vsi_w = 10.0;
-    let vsi = Rect::from_min_max(pos2(col.right() - vsi_w, col.top()), col.right_bottom());
+    let vsi = Rect::from_min_max(pos2(body.right() - vsi_w, body.top()), body.right_bottom());
     p.rect_filled(vsi, 1.0, track(th));
     let mid = vsi.center().y;
     let v = (i.vertical_speed_indicator / 50.0).clamp(-1.0, 1.0);
@@ -216,16 +255,23 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     p.rect_filled(fill, 1.0, th.primary);
     p.line_segment([pos2(vsi.left() - 3.0, mid), pos2(vsi.right() + 3.0, mid)], Stroke::new(1.0, th.text));
 
+    // readouts between dial and bar, sized to the room they get
+    let col = Rect::from_min_max(pos2(dial.right() + 8.0, body.top()), pos2(vsi.left() - 6.0, body.bottom()));
+    if col.width() < 36.0 {
+        return;
+    }
     let rows = [
         ("ALT", i.altitude.map_or("—".into(), |a| distance(a as f64))),
         ("RADAR", distance(i.radar_altitude as f64)),
         ("V/S", format!("{:+.0} m/s", i.vertical_speed_indicator)),
     ];
     let row_h = col.height() / rows.len() as f32;
-    for (k, (label, value)) in rows.iter().enumerate() {
-        let y = col.top() + k as f32 * row_h;
-        p.text(pos2(col.left(), y + row_h * 0.15), Align2::LEFT_TOP, *label, font(s.small), th.primary);
-        p.text(pos2(col.left(), y + row_h * 0.15 + s.small + 2.0), Align2::LEFT_TOP, value, display(s.big * 0.75), th.text);
+    let label = (row_h * 0.26).clamp(7.0, s.small);
+    let value = (row_h * 0.5).min(s.big * 0.75);
+    for (k, (name, text)) in rows.iter().enumerate() {
+        let y = col.top() + k as f32 * row_h + (row_h - label - value - 2.0).max(0.0) / 2.0;
+        p.text(pos2(col.left(), y), Align2::LEFT_TOP, *name, font(label), th.primary);
+        text_in(p, pos2(col.left(), y + label + 2.0), Align2::LEFT_TOP, text, value, col.width(), display, th.text);
     }
 }
 
@@ -235,7 +281,10 @@ fn heading(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let span = 120.0;
     let px = body.width() / span;
     let base = body.bottom() - 2.0;
-    let tick = (body.height() * 0.22).clamp(6.0, 20.0);
+    // tick, label and the number share the height, so short tiles never overlap
+    let tick = (body.height() * 0.2).clamp(4.0, 20.0);
+    let label = s.small.min(body.height() * 0.2);
+    let number = s.big.min(body.height() - tick - label - 6.0).max(8.0);
     p.line_segment([pos2(body.left(), base), pos2(body.right(), base)], Stroke::new(1.0, th.primary.gamma_multiply(0.5)));
     let from = (hdg - span / 2.0).floor() as i32;
     let to = (hdg + span / 2.0).ceil() as i32;
@@ -247,20 +296,20 @@ fn heading(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         let len = if d % 30 == 0 { tick } else if d % 10 == 0 { tick * 0.6 } else { tick * 0.3 };
         p.line_segment([pos2(x, base), pos2(x, base - len)], Stroke::new(1.0, th.primary));
         if d % 30 == 0 {
-            let label = match d.rem_euclid(360) {
+            let name = match d.rem_euclid(360) {
                 0 => "N".to_string(),
                 90 => "O".to_string(),
                 180 => "S".to_string(),
                 270 => "W".to_string(),
                 n => format!("{:02}", n / 10),
             };
-            p.text(pos2(x, base - len - 2.0), Align2::CENTER_BOTTOM, tr(&label), font(s.small), th.text);
+            p.text(pos2(x, base - tick - 2.0), Align2::CENTER_BOTTOM, tr(&name), font(label), th.text);
         }
     }
     let c = body.center().x;
     let m = tick * 0.5;
     p.add(Shape::convex_polygon(vec![pos2(c, base - m), pos2(c + m * 0.7, base), pos2(c - m * 0.7, base)], th.accent, Stroke::NONE));
-    p.text(pos2(c, body.top()), Align2::CENTER_TOP, format!("{hdg:03.0}°"), display(s.big), th.accent);
+    p.text(pos2(c, body.top()), Align2::CENTER_TOP, format!("{hdg:03.0}°"), display(number), th.accent);
 }
 
 fn fuel(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
@@ -334,26 +383,41 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         QuantumTravelState::Cooldown => ("COOLDOWN", th.warn),
         _ => ("—", th.text),
     };
-    p.text(body.left_top(), Align2::LEFT_TOP, tr(state), display(s.big * 0.8), col);
-    if let Some(d) = &q.destination {
-        p.text(pos2(body.left(), body.top() + s.big + 2.0), Align2::LEFT_TOP, &d.display_name, font(s.small * 1.1), th.text);
+
+    // bottom band: spool and calibration bars
+    let label = (s.small * 0.85).min(body.height() * 0.13);
+    let bar_h = (body.height() * 0.07).clamp(3.0, 7.0);
+    let row = label.max(bar_h) + 3.0;
+    let bars_top = body.bottom() - 2.0 * row;
+    for (k, (name, v)) in [("SPOOL", q.spool_ratio), ("KAL", q.calibration_ratio)].iter().enumerate() {
+        let y = bars_top + k as f32 * row + row / 2.0;
+        p.text(pos2(body.left(), y), Align2::LEFT_CENTER, tr(name), font(label), th.primary);
+        let r = Rect::from_min_max(pos2(body.left() + label * 4.0, y - bar_h / 2.0), pos2(body.right(), y + bar_h / 2.0));
+        bar(p, r, *v, th.accent, th);
+    }
+
+    // top area: state on the left, destination / distance / ETA on the right
+    let top = Rect::from_min_max(body.min, pos2(body.right(), bars_top - 3.0));
+    if top.height() < 8.0 {
+        return;
     }
     let mut right = Vec::new();
+    if let Some(d) = &q.destination {
+        right.push(d.display_name.clone());
+    }
     if let Some(m) = q.remaining_distance_m {
         right.push(distance(m));
     }
     if let Some(e) = q.eta_seconds {
         right.push(format!("ETA {:.0} s", e));
     }
-    for (k, line) in right.iter().enumerate() {
-        p.text(pos2(body.right(), body.top() + k as f32 * (s.small + 4.0)), Align2::RIGHT_TOP, line, font(s.small), th.text);
+    let line_h = top.height() / right.len().max(1) as f32;
+    let line = (line_h * 0.85).min(s.small);
+    for (k, text) in right.iter().enumerate() {
+        text_in(p, pos2(top.right(), top.top() + k as f32 * line_h), Align2::RIGHT_TOP, text, line, top.width() * 0.44, font, th.text);
     }
-    let h = (body.height() * 0.1).clamp(4.0, 8.0);
-    for (k, (label, v)) in [("SPOOL", q.spool_ratio), ("KAL", q.calibration_ratio)].iter().enumerate() {
-        let y = body.bottom() - (1 - k) as f32 * (h + s.small * 0.9) - h;
-        p.text(pos2(body.left(), y + h / 2.0), Align2::LEFT_CENTER, tr(label), font(s.small * 0.85), th.primary);
-        bar(p, Rect::from_min_max(pos2(body.left() + s.small * 4.0, y), pos2(body.right(), y + h)), *v, th.accent, th);
-    }
+    let size = (s.big * 0.8).min(top.height() * 0.8);
+    text_in(p, top.left_top(), Align2::LEFT_TOP, tr(state), size, top.width() * 0.52, display, col);
 }
 
 fn weapons(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
@@ -424,35 +488,59 @@ fn vitals(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     for (k, (label, val)) in rings.iter().enumerate() {
         let y = legend.top() + k as f32 * row_h + row_h / 2.0;
         p.circle_filled(pos2(legend.left() + 4.0, y), 4.0, level_col(th, *val));
-        p.text(pos2(legend.left() + 14.0, y), Align2::LEFT_CENTER, tr(label), font(s.small), th.primary);
+        text_in(p, pos2(legend.left() + 14.0, y), Align2::LEFT_CENTER, tr(label), s.small, legend.width() * 0.55 - 14.0, font, th.primary);
         p.text(pos2(legend.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", val * 100.0), display(s.small * 1.2), th.text);
     }
 }
 
-/// Stylised ECG beat, `phase` in 0..1.
-fn ekg(phase: f32) -> f32 {
-    let g = |c: f32, w: f32, a: f32| a * (-((phase - c) / w).powi(2)).exp();
-    g(0.15, 0.03, 0.12) - g(0.29, 0.01, 0.15) + g(0.32, 0.012, 1.0) - g(0.35, 0.012, 0.3) + g(0.55, 0.05, 0.25)
+/// Calm pulse wave, `phase` in 0..1: one soft hump and a shallow dip, deliberately not an ECG.
+fn heartbeat(phase: f32) -> f32 {
+    let g = |c: f32, w: f32| (-((phase - c) / w).powi(2)).exp();
+    0.85 * g(0.35, 0.12) - 0.15 * g(0.62, 0.1)
+}
+
+/// Pulse rate at or above which the wave turns red.
+const HIGH_BPM: f32 = 120.0;
+
+/// Waves per second on screen: slow and constant at rest, faster only once the pulse runs high.
+fn wave_rate(bpm: f32) -> f64 {
+    (0.6 + ((bpm as f64 - 100.0) / 60.0).max(0.0)).min(2.0)
 }
 
 fn pulse(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
     let Some(v) = actor(f).and_then(|a| a.vitals.as_ref()) else { return };
     let bpm = v.heart_rate.max(1.0);
+    let rate = wave_rate(bpm);
+    let col = if bpm >= HIGH_BPM { th.alert } else { th.primary };
     let text_w = s.big * 3.0;
-    let trace = Rect::from_min_max(body.min, pos2(body.right() - text_w, body.bottom()));
-    let secs = 3.0;
-    let mid = trace.center().y + trace.height() * 0.2;
-    let amp = trace.height() * 0.7;
+    let trace = Rect::from_min_max(body.min, pos2(body.right() - text_w - 6.0, body.bottom()));
+    // slow, fixed paper speed: wider tiles show more waves, never denser ones
+    let secs = (trace.width() / 40.0).max(2.0) as f64;
+    let mid = trace.center().y + trace.height() * 0.15;
+    let amp = trace.height() * 0.55;
+    // Phase is integrated over time, so a changing rate bends the wave instead of making it jump.
+    let key = eframe::egui::Id::unique("pulse_phase");
+    let phase = p.ctx().data_mut(|d| {
+        let (last, phase) = d.get_temp::<(f64, f64)>(key).unwrap_or((now, 0.0));
+        // once per frame, even if several panels show the pulse
+        let phase = phase + (now - last).clamp(0.0, 0.5) * rate;
+        d.insert_temp(key, (now, phase));
+        phase
+    });
+    let waves = secs * rate;
     let pts: Vec<Pos2> = (0..=(trace.width() as usize / 2))
         .map(|k| {
             let x = trace.left() + k as f32 * 2.0;
-            let t = now as f32 - (trace.right() - x) / trace.width() * secs;
-            pos2(x, mid - ekg((t * bpm / 60.0).rem_euclid(1.0)) * amp)
+            let back = ((trace.right() - x) / trace.width()) as f64 * waves;
+            pos2(x, mid - heartbeat((phase - back).rem_euclid(1.0) as f32) * amp)
         })
         .collect();
-    p.add(Shape::line(pts, Stroke::new(1.5, th.primary)));
-    let col = if bpm > 150.0 || bpm < 40.0 { th.warn } else { th.text };
-    p.text(pos2(body.right(), body.center().y), Align2::RIGHT_CENTER, format!("{bpm:.0}"), display(s.big * 1.2), col);
+    p.add(Shape::line(pts.clone(), Stroke::new(5.0, col.gamma_multiply(0.15))));
+    p.add(Shape::line(pts, Stroke::new(2.0, col)));
+    // smooth scrolling needs more than the 20 Hz the rest of the UI repaints at
+    p.ctx().request_repaint();
+    let num = if bpm >= HIGH_BPM { th.alert } else { th.text };
+    p.text(pos2(body.right(), body.center().y), Align2::RIGHT_CENTER, format!("{bpm:.0}"), display(s.big * 1.2), num);
     p.text(pos2(body.right(), body.center().y + s.big * 0.8), Align2::RIGHT_TOP, "bpm", font(s.small), th.primary);
 }
 
@@ -498,13 +586,149 @@ fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     }
 }
 
+/// Line chart of the last values with a soft fill below; `max` is the top of the scale.
+fn sparkline(p: &Painter, r: Rect, values: &[f32], max: f32, col: Color32) {
+    if values.len() < 2 || max <= 0.0 {
+        return;
+    }
+    let step = r.width() / (values.len() - 1) as f32;
+    let pts: Vec<Pos2> = values
+        .iter()
+        .enumerate()
+        .map(|(k, v)| pos2(r.left() + k as f32 * step, r.bottom() - (v / max).clamp(0.0, 1.0) * r.height()))
+        .collect();
+    let mut mesh = eframe::egui::Mesh::default();
+    for (k, pt) in pts.iter().enumerate() {
+        mesh.colored_vertex(*pt, col.gamma_multiply(0.25));
+        mesh.colored_vertex(pos2(pt.x, r.bottom()), Color32::TRANSPARENT);
+        if k > 0 {
+            let i = 2 * k as u32;
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i, i + 1);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+    p.add(Shape::line(pts, Stroke::new(1.5, col)));
+}
+
+/// Big value on the left, detail lines under it, sparkline filling the right part.
+#[allow(clippy::too_many_arguments)]
+fn stat(p: &Painter, body: Rect, th: &Theme, s: &Sizes, value: String, col: Color32, details: &[String], history: &[f32], max: f32) {
+    let text_w = (body.width() * 0.45).min(body.width() - 30.0);
+    let big = (s.big * 1.1).min(body.height() * 0.45);
+    text_in(p, body.left_top(), Align2::LEFT_TOP, &value, big, text_w - 6.0, display, col);
+    let small = s.small.min((body.height() - big * 1.15) / details.len().max(1) as f32 - 2.0).max(7.0);
+    for (k, line) in details.iter().enumerate() {
+        let y = body.top() + big * 1.15 + k as f32 * (small + 2.0);
+        text_in(p, pos2(body.left(), y), Align2::LEFT_TOP, line, small, text_w - 6.0, font, th.text.gamma_multiply(0.8));
+    }
+    let chart = Rect::from_min_max(pos2(body.left() + text_w, body.top() + 2.0), body.right_bottom());
+    p.rect_stroke(chart, 2.0, Stroke::new(1.0, track(th)), eframe::egui::StrokeKind::Inside);
+    sparkline(p, chart.shrink(3.0), history, max, col);
+}
+
+fn scale(values: &[f32], floor: f32) -> f32 {
+    values.iter().copied().fold(floor, f32::max) * 1.15
+}
+
+fn fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor) {
+    let Some(d) = debug(f) else { return };
+    let k = mon.fps_factor();
+    let shown = d.fps * k;
+    let col = if d.fps < 15.0 { th.alert } else if d.fps < 30.0 { th.warn } else { th.primary };
+    let mut details = vec![format!("{:.1} ms", d.frame_time_ms)];
+    if mon.smooth {
+        details.push(format!("{:.0} × 2 Smooth Motion", d.fps));
+    }
+    let hist: Vec<f32> = mon.samples.iter().map(|x| x.fps * k).collect();
+    stat(p, body, th, s, format!("{shown:.0}"), col, &details, &hist, scale(&hist, 60.0));
+}
+
+fn server_fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor) {
+    let Some(sv) = debug(f).and_then(|d| d.server.as_ref()) else { return };
+    let col = if sv.fps < 1.5 { th.alert } else if sv.fps < 6.0 { th.warn } else { th.primary };
+    let details = [
+        format!("{:.0}–{:.0} ms", sv.min_frame_time_ms, sv.max_frame_time_ms),
+        format!("{} {}", sv.hitch_count, tr("Hänger")),
+    ];
+    let hist: Vec<f32> = mon.samples.iter().filter_map(|x| x.server_fps).collect();
+    stat(p, body, th, s, format!("{:.1}", sv.fps), col, &details, &hist, scale(&hist, 30.0));
+}
+
+fn kbit(bits: u32) -> String {
+    if bits >= 1_000_000 { format!("{:.1} Mbit/s", bits as f32 / 1e6) } else { format!("{:.0} kbit/s", bits as f32 / 1e3) }
+}
+
+fn network(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor) {
+    let Some(n) = debug(f).and_then(|d| d.network.as_ref()) else { return };
+    let col = if n.ping_ms >= 300.0 || n.packet_loss_percent >= 5.0 { th.warn } else { th.primary };
+    let details = [
+        format!("{} {:.1} %", tr("Verlust"), n.packet_loss_percent),
+        format!("↓ {}  ↑ {}", kbit(n.bits_per_second_in), kbit(n.bits_per_second_out)),
+    ];
+    let hist: Vec<f32> = mon.samples.iter().filter_map(|x| x.ping).collect();
+    stat(p, body, th, s, format!("{:.0} ms", n.ping_ms), col, &details, &hist, scale(&hist, 100.0));
+}
+
+fn frame_times(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
+    let Some(d) = debug(f) else { return };
+    let rows: Vec<(&str, f32)> = [("MAIN", Some(d.main_thread_ms)), ("RENDER", Some(d.render_thread_ms)), ("GPU", d.gpu_ms)]
+        .into_iter()
+        .filter_map(|(l, v)| v.map(|v| (l, v)))
+        .collect();
+    let max = rows.iter().map(|r| r.1).fold(d.frame_time_ms, f32::max).max(1.0) * 1.1;
+    let row_h = body.height() / rows.len().max(1) as f32;
+    let label_w = s.small * 4.2;
+    let val_w = s.small * 4.0;
+    // the slowest of the three sets the frame time, so it gets the accent colour
+    let slowest = rows.iter().map(|r| r.1).fold(0.0, f32::max);
+    for (k, (label, v)) in rows.iter().enumerate() {
+        let y = body.top() + k as f32 * row_h + row_h / 2.0;
+        p.text(pos2(body.left(), y), Align2::LEFT_CENTER, *label, font(s.small), th.primary);
+        p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, format!("{v:.1} ms"), display(s.small), th.text);
+        let h = (row_h * 0.38).clamp(5.0, 14.0);
+        let r = Rect::from_min_max(pos2(body.left() + label_w, y - h / 2.0), pos2(body.right() - val_w, y + h / 2.0));
+        bar(p, r, v / max, if *v == slowest { th.accent } else { th.primary }, th);
+    }
+}
+
+fn server_health(p: &Painter, body: Rect, th: &Theme, s: &Sizes, health: Option<Health>, now: f64) {
+    let Some(h) = health else {
+        p.text(body.left_top(), Align2::LEFT_TOP, "—", display(s.big), th.text);
+        return;
+    };
+    let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
+    let (text, col) = match h.level {
+        Level::Ok => ("OK", th.primary),
+        Level::Strained => ("UNTER LAST", th.warn),
+        Level::Critical => ("CRASH-VERDACHT", th.alert.gamma_multiply(0.55 + 0.45 * blink)),
+    };
+    let dot = pos2(body.left() + s.big * 0.35, body.top() + s.big * 0.55);
+    p.circle_filled(dot, s.big * 0.5, col.gamma_multiply(0.2));
+    p.circle_filled(dot, s.big * 0.25, col);
+    // shrink long states ("CRASH SUSPECTED") to the tile width
+    let room = body.width() - s.big * 0.9;
+    let wide = p.layout_no_wrap(tr(text).to_string(), display(s.big * 0.9), col).size().x;
+    let size = s.big * 0.9 * (room / wide).min(1.0);
+    p.text(pos2(body.left() + s.big * 0.9, body.top() + (s.big * 0.9 - size) / 2.0), Align2::LEFT_TOP, tr(text), display(size), col);
+    for (k, reason) in h.reasons.iter().enumerate() {
+        let y = body.top() + s.big * 1.3 + k as f32 * (s.small + 3.0);
+        if y + s.small > body.bottom() + 2.0 {
+            break;
+        }
+        p.text(pos2(body.left(), y), Align2::LEFT_TOP, format!("· {}", tr(reason)), font(s.small), th.text);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn ekg_peaks_at_r_wave() {
-        assert!(ekg(0.32) > 0.9);
-        assert!(ekg(0.9).abs() < 0.05);
+    fn wave_is_calm_at_rest_and_faster_only_when_high() {
+        assert_eq!(wave_rate(60.0), wave_rate(100.0));
+        assert!(wave_rate(150.0) > wave_rate(100.0));
+        assert!(wave_rate(250.0) <= 2.0);
+        assert!(heartbeat(0.35) > 0.8 && heartbeat(0.95).abs() < 0.01);
     }
 }

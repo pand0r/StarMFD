@@ -22,6 +22,7 @@ pub enum PageId {
     Mining,
     Salvage,
     Scanning,
+    Debug,
 }
 
 impl PageId {
@@ -38,6 +39,7 @@ impl PageId {
             PageId::Mining => "MINING",
             PageId::Salvage => "SALVAGE",
             PageId::Scanning => "SCAN",
+            PageId::Debug => "DEBUG",
         }
     }
 }
@@ -48,11 +50,33 @@ pub enum Kind {
     Text(fn(&Frame) -> Option<String>),
     /// On/off state; with an action it is a toggle.
     Flag(fn(&Frame) -> Option<bool>),
+    /// On/off with an in-between state (landing gear moving, …).
+    Switch(fn(&Frame) -> Option<Switch>),
+    /// A mode name, and whether the game is still switching to it.
+    Mode(fn(&Frame) -> Option<(String, bool)>),
+    /// Start button: flight ready while the reactor is off, power off once it runs.
+    Ignition(fn(&Frame) -> Option<bool>),
     /// Only a button.
     Button,
     /// A drawn instrument (see `widgets`).
     Widget(Widget),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    Off,
+    On,
+    Moving { to_on: bool },
+}
+
+impl From<bool> for Switch {
+    fn from(on: bool) -> Self {
+        if on { Switch::On } else { Switch::Off }
+    }
+}
+
+/// Action of the ignition tile while the ship is powered.
+pub const POWER_OFF: &str = "v_power_set_off";
 
 #[derive(Clone, Copy)]
 pub struct Tile {
@@ -62,6 +86,16 @@ pub struct Tile {
     /// Cells taken in width and height.
     pub w: u8,
     pub h: u8,
+}
+
+impl Tile {
+    /// Label and action for the current frame (only the ignition tile changes them).
+    pub fn current(&self, f: &Frame) -> (&'static str, Option<&'static str>) {
+        match self.kind {
+            Kind::Ignition(read) if read(f) == Some(true) => ("Ausschalten", Some(POWER_OFF)),
+            _ => (self.label, self.action),
+        }
+    }
 }
 
 const fn t(label: &'static str, kind: Kind, action: Option<&'static str>) -> Tile {
@@ -115,12 +149,15 @@ fn avail(a: Option<&Availability>) -> Option<bool> {
 fn ifcs(f: &Frame) -> Option<&sc_telemetry_proto::v1::VehicleFlightSettings> {
     flight(f)?.settings.as_ref()
 }
-fn deployed(s: Option<i32>) -> Option<bool> {
-    let s = VehicleComponentDeploymentState::try_from(s?).ok()?;
-    Some(matches!(
-        s,
-        VehicleComponentDeploymentState::Deployed | VehicleComponentDeploymentState::Deploying
-    ))
+fn deployment(s: Option<i32>) -> Option<Switch> {
+    use VehicleComponentDeploymentState as D;
+    Some(match D::try_from(s?).ok()? {
+        D::Deployed => Switch::On,
+        D::Retracted => Switch::Off,
+        D::Deploying => Switch::Moving { to_on: true },
+        D::Retracting => Switch::Moving { to_on: false },
+        D::Unspecified => return None,
+    })
 }
 fn power(f: &Frame) -> Option<&sc_telemetry_proto::v1::VehiclePowerState> {
     veh(f)?.power.as_ref()
@@ -171,10 +208,10 @@ fn pilot() -> Vec<Tile> {
         widget("Treibstoff", Widget::Fuel, 2, 1),
         widget("Warnungen", Widget::Warnings, 2, 1),
         Tile { action: Some("v_toggle_qdrive_engagement"), ..widget("Quantum", Widget::Quantum, 2, 1) },
-        toggle("Fahrwerk", |f| deployed(flight(f)?.state.as_ref()?.gear), "v_toggle_landing_system"),
-        cycle(
+        t("Fahrwerk", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.gear)), Some("v_toggle_landing_system")),
+        t(
             "Master",
-            |f| {
+            Kind::Mode(|f| {
                 let m = veh(f)?.master_mode.as_ref()?;
                 let name = match m.mode() {
                     VehicleMasterMode::Navigation => "NAV",
@@ -182,16 +219,17 @@ fn pilot() -> Vec<Tile> {
                     VehicleMasterMode::Stealth => "STEALTH",
                     _ => "—",
                 };
-                Some(if m.spooled { name.to_string() } else { format!("{name} …") })
-            },
-            "v_master_mode_cycle",
+                Some((name.to_string(), !m.spooled))
+            }),
+            Some("v_master_mode_cycle"),
         ),
         OPERATOR,
         button("Ping", "v_invoke_ping"),
         LIGHTS,
-        toggle("VTOL", |f| deployed(flight(f)?.state.as_ref()?.vtol), "v_vtol_toggle"),
+        t("VTOL", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.vtol)), Some("v_vtol_toggle")),
+        t("Transformation", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.transformation)), Some("v_transform_cycle")),
         text("G", |f| instr(f)?.g_meter.as_ref().map(|g| format!("{:.1} G\nmax {:.1}", g.current, g.max))),
-        button("Flight Ready", "v_flightready"),
+        t("Flight Ready", Kind::Ignition(|f| power(f).map(|p| p.powerplants)), Some("v_flightready")),
         button("ATC", "v_atc_request"),
         button("Docking", "v_toggle_docking_request"),
         button("Hail", "v_target_hail"),
@@ -386,6 +424,32 @@ fn scanning() -> Vec<Tile> {
     ]
 }
 
+fn debug_info(f: &Frame) -> Option<&sc_telemetry_proto::v1::GameDebugInfo> {
+    f.game.as_ref()?.debug.as_ref()
+}
+
+fn debug_page() -> Vec<Tile> {
+    vec![
+        widget("Server-Zustand", Widget::ServerHealth, 2, 1),
+        widget("FPS", Widget::Fps, 2, 1),
+        widget("Server-FPS", Widget::ServerFps, 2, 1),
+        widget("Netzwerk", Widget::Network, 2, 1),
+        widget("Frame-Zeiten", Widget::FrameTimes, 2, 1),
+        text("VRAM", |f| {
+            let v = debug_info(f)?.vram.as_ref()?;
+            Some(format!("{:.1} / {:.1} GB", v.used_mb as f32 / 1024.0, v.budget_mb as f32 / 1024.0))
+        }),
+        wide("Shard", |f| {
+            let d = debug_info(f)?;
+            let name = d.shard_name.as_deref().or(d.shard_id.as_deref())?;
+            Some(match (&d.shard_name, &d.shard_id) {
+                (Some(_), Some(id)) => format!("{name}\n{id}"),
+                _ => name.to_string(),
+            })
+        }),
+    ]
+}
+
 pub fn tiles(page: PageId) -> Vec<Tile> {
     match page {
         PageId::Status => vec![],
@@ -399,6 +463,7 @@ pub fn tiles(page: PageId) -> Vec<Tile> {
         PageId::Mining => mining(),
         PageId::Salvage => salvage(),
         PageId::Scanning => scanning(),
+        PageId::Debug => debug_page(),
     }
 }
 
@@ -409,6 +474,7 @@ pub fn all_actions() -> Vec<&'static str> {
         .into_iter()
         .flat_map(tiles)
         .filter_map(|t| t.action)
+        .chain([POWER_OFF])
         .collect();
     v.sort_unstable();
     v.dedup();
@@ -418,6 +484,22 @@ pub fn all_actions() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignition_turns_into_power_off_once_the_reactor_runs() {
+        use sc_telemetry_proto::v1::{VehicleFrame, VehiclePowerState};
+        let start = tiles(PageId::Pilot).into_iter().find(|t| t.action == Some("v_flightready")).unwrap();
+        let mut f = Frame {
+            vehicle: Some(VehicleFrame {
+                state: Some(VehicleState { power: Some(VehiclePowerState::default()), ..Default::default() }),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
+        f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power.as_mut().unwrap().powerplants = true;
+        assert_eq!(start.current(&f), ("Ausschalten", Some(POWER_OFF)));
+        assert!(all_actions().contains(&POWER_OFF));
+    }
 
     #[test]
     fn no_page_offers_destructive_actions() {

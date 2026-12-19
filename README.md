@@ -13,6 +13,8 @@ MFD-Anzeige für Star Citizen auf einem zweiten Bildschirm, Tablet-Monitor oder 
 - Das Layout passt sich der Fenstergröße an: 1 bis 3 MFDs nebeneinander (oder fest 1), die Kachelgröße wächst mit.
 - Grafische Instrumente (Schildflächen, Tacho, Kompass, Vitalringe, EKG …) und die offiziellen Icons aus dem Spiel.
 - Sprache wählbar über ⚙: Englisch (Standard) oder Deutsch.
+- Debug-Seite (über ⚙ zuschaltbar): FPS (optional × 2 für Smooth Motion), Frame-Zeiten, VRAM, Ping, Paketverlust, Server-FPS, Shard. Braucht im Spiel „Game Telemetry Debug Info“ bzw. `server.game.telemetry.debug.displayinfo = 1`.
+- Server-Crash-Verdacht: Aus Server-FPS, eingefrorenen Server-Werten, ausbleibenden Daten, Ping und Paketverlust schätzt die App, ob der Server gerade abstürzt, und warnt in der Statusleiste. Das ist eine Heuristik, kein Signal vom Spiel.
 - Die Telemetrie verlässt deinen PC nicht.
 
 ## Einrichten

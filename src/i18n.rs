@@ -34,6 +34,11 @@ fn english(de: &str) -> Option<&'static str> {
         // values
         "AN" => "ON",
         "AUS" => "OFF",
+        "FÄHRT AUS" => "DEPLOYING",
+        "FÄHRT EIN" => "RETRACTING",
+        "Ausschalten" => "Power off",
+        "ZÜNDUNG …" => "STARTING …",
+        "FÄHRT HERUNTER …" => "SHUTTING DOWN …",
         "FLUG" => "FLIGHT",
         "KAMPF" => "COMBAT",
         "RAKETEN" => "MISSILES",
@@ -171,6 +176,35 @@ fn english(de: &str) -> Option<&'static str> {
         "Bodenfahrzeug" => "Ground vehicle",
         "Schütze" => "Gunner",
         "Tot" => "Dead",
+        // debug
+        "Server-Zustand" => "Server state",
+        "Netzwerk" => "Network",
+        "Frame-Zeiten" => "Frame times",
+        "Hänger" => "hitches",
+        "Verlust" => "Loss",
+        "UNTER LAST" => "STRAINED",
+        "CRASH-VERDACHT" => "CRASH SUSPECTED",
+        "SERVER: UNTER LAST" => "SERVER: STRAINED",
+        "SERVER: CRASH-VERDACHT" => "SERVER: CRASH SUSPECTED",
+        "Server meldet keine neuen Werte" => "Server reports no new values",
+        "Server-FPS seit Sekunden nahe 0" => "Server FPS near 0 for seconds",
+        "Kaum Daten vom Server" => "Hardly any data from the server",
+        "Verbindung zum Server verloren" => "Connection to the server lost",
+        "Universums-Uhr steht" => "Universe clock stopped",
+        "Sehr hoher Paketverlust" => "Very high packet loss",
+        "Paketverlust" => "Packet loss",
+        "Hoher Ping" => "High ping",
+        "Server-FPS niedrig" => "Low server FPS",
+        "Sehr lange Server-Frames" => "Very long server frames",
+        "Viele Server-Hänger" => "Many server hitches",
+        "Keine Debug-Infos vom Spiel" => "No debug info from the game",
+        "Im Spiel „Game Telemetry Debug Info“ einschalten oder in der user.cfg:" => {
+            "Turn on “Game Telemetry Debug Info” in the game, or in user.cfg:"
+        }
+        "Debug-Infos" => "Debug info",
+        "anzeigen (FPS, Server, Netzwerk)" => "show (FPS, server, network)",
+        "Smooth Motion aktiv (FPS × 2)" => "Smooth Motion on (FPS × 2)",
+        "Server-Crash" => "Server crash",
         _ => return None,
     })
 }

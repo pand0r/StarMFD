@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod context;
+mod debug;
 mod demo;
 mod i18n;
 mod icons;

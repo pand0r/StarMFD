@@ -10,10 +10,11 @@ use sc_telemetry_client::{ConnectionStatus, Passphrase, PASSPHRASE_HINT};
 use sc_telemetry_proto::v1::{game_event::GameEventType, GameState};
 
 use crate::context::{self, Context, Frame};
+use crate::debug::{Level, Monitor};
 use crate::i18n::{self, tr};
 use crate::icons;
 use crate::demo::{Scenario, Sim};
-use crate::pages::{self, Kind, PageId, Tile};
+use crate::pages::{self, Kind, PageId, Switch, Tile};
 use crate::telemetry::Session;
 use crate::theme::{self, Corner, Fader, Theme};
 use crate::widgets::{self, display};
@@ -53,6 +54,8 @@ pub struct App {
     applied: Option<Theme>,
     message: Option<(String, f64)>,
     downed: bool,
+    show_debug: bool,
+    monitor: Monitor,
 }
 
 const DEFAULT_ADDR: &str = "127.0.0.1:2942";
@@ -89,6 +92,12 @@ impl App {
             applied: None,
             message: None,
             downed: false,
+            show_debug: get("debug").as_deref() == Some("1"),
+            monitor: {
+                let mut m = Monitor::default();
+                m.smooth = get("smooth").as_deref() == Some("1");
+                m
+            },
         }
     }
 
@@ -154,6 +163,8 @@ impl eframe::App for App {
         storage.set_string("one_panel", if self.one_panel { "1" } else { "0" }.into());
         storage.set_string("demo", if self.demo { "1" } else { "0" }.into());
         storage.set_string("lang", if i18n::is_german() { "de" } else { "en" }.into());
+        storage.set_string("debug", if self.show_debug { "1" } else { "0" }.into());
+        storage.set_string("smooth", if self.monitor.smooth { "1" } else { "0" }.into());
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -172,6 +183,9 @@ impl eframe::App for App {
                 }
             }
         }
+        let game = frame.as_ref().and_then(|f| f.game.as_ref());
+        let in_game = game.is_some_and(|g| g.state() == GameState::InGame);
+        self.monitor.update(game.and_then(|g| g.debug.as_ref()), in_game, now);
         if let Some(r) = self.session.take_result() {
             self.message = Some((r, now));
         }
@@ -193,7 +207,10 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap))
             .show(ui, |ui| {
-                let pages = context::pages(frame.as_ref());
+                let mut pages = context::pages(frame.as_ref());
+                if self.show_debug {
+                    pages.push(PageId::Debug);
+                }
                 let area = ui.available_rect_before_wrap();
                 hud_grid(ui.painter(), ui.max_rect(), th.primary);
                 let n = if self.one_panel {
@@ -263,6 +280,29 @@ impl App {
                         ui.separator();
                         ui.label(egui::RichText::new(&v.name).color(th.text));
                     }
+                    // server trouble is shown even with the debug page off; it needs the game's debug info
+                    if let Some(h) = self.monitor.health(now).filter(|h| h.level == Level::Critical || self.show_debug && h.level == Level::Strained) {
+                        ui.separator();
+                        let (text, col) = if h.level == Level::Critical {
+                            let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
+                            ("SERVER: CRASH-VERDACHT", th.alert.gamma_multiply(0.55 + 0.45 * blink))
+                        } else {
+                            ("SERVER: UNTER LAST", th.warn)
+                        };
+                        ui.label(egui::RichText::new(tr(text)).strong().color(col))
+                            .on_hover_text(h.reasons.iter().map(|r| tr(r)).collect::<Vec<_>>().join("\n"));
+                    }
+                    if let Some(d) = self.monitor.latest().filter(|_| self.show_debug) {
+                        ui.separator();
+                        let mut line = format!("FPS {:.0}", d.fps * self.monitor.fps_factor());
+                        if let Some(sv) = &d.server {
+                            line += &format!(" · SRV {:.0}", sv.fps);
+                        }
+                        if let Some(n) = &d.network {
+                            line += &format!(" · {:.0} ms", n.ping_ms);
+                        }
+                        ui.label(egui::RichText::new(line).color(th.text));
+                    }
                     if let Some((msg, at)) = &self.message {
                         if now - at < 4.0 {
                             ui.separator();
@@ -298,22 +338,26 @@ impl App {
         let full = ui.max_rect();
         let tabs = Rect::from_min_size(full.min, vec2(full.width(), tab_h));
         let tab_w = (full.width() - th.gap * (pages.len() - 1) as f32) / pages.len() as f32;
+        let ctx = ui.ctx().clone();
         for (k, p) in pages.iter().enumerate() {
             let r = Rect::from_min_size(pos2(tabs.left() + k as f32 * (tab_w + th.gap), tabs.top()), vec2(tab_w, tab_h));
-            let resp = ui.interact(r, ui.scope_id().with(("tab", k)), Sense::click());
-            let on = *p == page;
-            let fill = if on { th.primary.gamma_multiply(0.35) } else { th.panel };
-            frame_shape(ui, r, th, fill, if on { th.primary } else { th.primary.gamma_multiply(0.4) }, on);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, tr(p.label()), display(14.0), if on { th.accent } else { th.text });
-            if on {
-                let bar = Rect::from_min_max(pos2(r.left() + r.width() * 0.2, r.bottom() - 3.0), pos2(r.right() - r.width() * 0.2, r.bottom() - 1.0));
-                ui.painter().rect_filled(bar.expand(2.0), 2.0, th.accent.gamma_multiply(0.25));
-                ui.painter().rect_filled(bar, 1.0, th.accent);
-            }
+            let tab_id = ui.scope_id().with(("tab", k));
+            let resp = ui.interact(r, tab_id, Sense::click());
+            let a = ctx.animate_bool_with_time(tab_id.with("on"), *p == page, 0.25);
+            let fill = th.panel.lerp_to_gamma(th.primary, 0.3 * a);
+            frame_shape(ui, r, th, fill, th.primary.gamma_multiply(0.4 + 0.6 * a), a);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, tr(p.label()), display(14.0), th.text.lerp_to_gamma(th.accent, a));
             if resp.clicked() {
                 self.panels[i].selected = Some(*p);
             }
         }
+        // underline glides to the active tab
+        let active = pages.iter().position(|p| *p == page).unwrap_or(0) as f32;
+        let x = ctx.animate_value_with_time(ui.scope_id().with("tab_line"), active, 0.25);
+        let left = tabs.left() + x * (tab_w + th.gap) + tab_w * 0.2;
+        let bar = Rect::from_min_max(pos2(left, tabs.bottom() - 3.0), pos2(left + tab_w * 0.6, tabs.bottom() - 1.0));
+        ui.painter().rect_filled(bar.expand(2.0), 2.0, th.accent.gamma_multiply(0.25));
+        ui.painter().rect_filled(bar, 1.0, th.accent);
 
         let body = Rect::from_min_max(pos2(full.left(), tabs.bottom() + th.gap), full.max);
         let dim = stale || frame.is_none();
@@ -373,10 +417,17 @@ impl App {
         let f = frame.unwrap_or(&empty);
         let tiles: Vec<Tile> = pages::tiles(page)
             .into_iter()
-            .filter(|t| has_value(t, f) || t.action.is_some_and(|a| self.session.action(a).is_some()))
+            .filter(|t| has_value(t, f) || t.current(f).1.is_some_and(|a| self.session.action(a).is_some()))
             .collect();
         if tiles.is_empty() {
-            ui.label(egui::RichText::new(tr("Keine Daten")).color(th.text));
+            if page == PageId::Debug {
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(tr("Keine Debug-Infos vom Spiel")).size(20.0).color(th.primary));
+                ui.label(egui::RichText::new(tr("Im Spiel „Game Telemetry Debug Info“ einschalten oder in der user.cfg:")).color(th.text));
+                ui.label(egui::RichText::new("server.game.telemetry.debug.displayinfo = 1").monospace().color(th.accent));
+            } else {
+                ui.label(egui::RichText::new(tr("Keine Daten")).color(th.text));
+            }
             return;
         }
 
@@ -401,78 +452,197 @@ impl App {
 
     #[allow(clippy::too_many_arguments)]
     fn tile(&self, ui: &mut Ui, t: &Tile, rect: Rect, unit: f32, th: &Theme, f: &Frame, dim: bool, now: f64) {
-        let action = t.action.and_then(|a| self.session.action(a));
+        let (cur_label, cur_action) = t.current(f);
+        let action = cur_action.and_then(|a| self.session.action(a));
         let id = ui.scope_id().with(t.label).with(t.action);
         let resp = ui.interact(rect, id, if action.is_some() { Sense::click() } else { Sense::hover() });
         let pressed = resp.is_pointer_button_down_on();
 
         // press → release, so holdable actions send how long the tile was held
-        if let (Some(a), Some(name)) = (&action, t.action) {
+        if let (Some(a), Some(name)) = (&action, cur_action) {
             let key = id.with("pressed_at");
             let started: Option<f64> = ui.data(|d| d.get_temp(key));
             if pressed && started.is_none() {
                 ui.data_mut(|d| d.insert_temp(key, now));
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    ui.data_mut(|d| d.insert_temp(id.with("ripple"), (pos, now)));
+                }
             } else if !pressed && started.is_some() {
                 ui.data_mut(|d| d.remove::<f64>(key));
                 let held_ms = ((now - started.unwrap()) * 1000.0) as u32;
                 let hold = (a.holdable && held_ms >= 250).then_some(held_ms.min(10_000));
                 if hold.is_some() || resp.clicked() {
                     self.session.trigger(self.rt.handle(), name, hold);
+                    if let Kind::Ignition(read) = t.kind {
+                        // start or shutdown sequence, played until the game reports the new state
+                        ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
+                    }
                 }
             }
         }
 
-        let label = if th.uppercase { tr(t.label).to_uppercase() } else { tr(t.label).to_string() };
+        let label = if th.uppercase { tr(cur_label).to_uppercase() } else { tr(cur_label).to_string() };
         let fade = |c: Color32| if dim { c.gamma_multiply(0.45) } else { c };
-        let mut fill = th.panel;
-        let mut edge = th.primary.gamma_multiply(if action.is_some() { 0.8 } else { 0.35 });
-        let mut on = false;
+        let ctx = ui.ctx().clone();
 
-        let value: Option<String> = match t.kind {
-            Kind::Text(read) => Some(read(f).map_or_else(|| "—".into(), |v| tr(&v).to_string())),
+        // switch state (with in-between), "game still switching" flag, value text
+        let (state, busy, value): (Option<Switch>, bool, Option<String>) = match t.kind {
+            Kind::Text(read) => (None, false, Some(read(f).map_or_else(|| "—".into(), |v| tr(&v).to_string()))),
             Kind::Flag(read) => {
-                let v = read(f);
-                on = v == Some(true);
-                if on {
-                    fill = th.primary.gamma_multiply(0.28);
-                    edge = th.primary;
-                }
-                Some(tr(match v { Some(true) => "AN", Some(false) => "AUS", None => "—" }).into())
+                let s = read(f).map(Switch::from);
+                (s, false, Some(switch_text(s)))
             }
-            Kind::Button | Kind::Widget(_) => None,
+            Kind::Switch(read) => {
+                let s = read(f);
+                (s, matches!(s, Some(Switch::Moving { .. })), Some(switch_text(s)))
+            }
+            Kind::Mode(read) => match read(f) {
+                Some((mode, b)) => (None, b, Some(tr(&mode).to_string())),
+                None => (None, false, Some("—".into())),
+            },
+            // the value only marks the power state, so its change plays the flash
+            Kind::Ignition(read) => (None, false, Some(if read(f) == Some(true) { "1" } else { "0" }.into())),
+            Kind::Button | Kind::Widget(_) => (None, false, None),
         };
-        if pressed {
-            fill = th.primary.gamma_multiply(0.55);
-        } else if resp.hovered() && action.is_some() {
+        // ignition / shutdown sequence: (progress 0..1, starting)
+        let ignition: Option<(f32, bool)> = match t.kind {
+            Kind::Ignition(read) => {
+                let key = id.with("ignite");
+                ui.data(|d| d.get_temp::<(f64, bool)>(key)).and_then(|(at, to_on)| {
+                    let elapsed = (now - at) as f32;
+                    if (read(f) == Some(true)) == to_on || elapsed > 10.0 {
+                        ui.data_mut(|d| d.remove::<(f64, bool)>(key));
+                        None
+                    } else {
+                        Some(((elapsed / if to_on { 2.5 } else { 1.2 }).min(1.0), to_on))
+                    }
+                })
+            }
+            _ => None,
+        };
+        let powered = matches!(t.kind, Kind::Ignition(read) if read(f) == Some(true));
+        let busy = busy || ignition.is_some();
+        let busy_col = if matches!(ignition, Some((_, true))) { th.accent } else { th.warn };
+        let switchy = matches!(t.kind, Kind::Flag(_) | Kind::Switch(_));
+        let on = state == Some(Switch::On);
+
+        // eased amounts, so colours and glow fade instead of snapping
+        let t_on = ctx.animate_bool_with_time(id.with("on"), on, 0.3);
+        let t_press = ctx.animate_bool_with_time(id.with("press"), pressed, 0.12);
+        let blink = ((now * std::f64::consts::TAU * 1.2).sin() * 0.5 + 0.5) as f32;
+
+        let mut fill = th.panel.lerp_to_gamma(th.primary, 0.28 * t_on);
+        let mut edge = th.primary.gamma_multiply(if action.is_some() { 0.8 } else { 0.35 }).lerp_to_gamma(th.primary, t_on);
+        let mut glow = t_on.max(t_press);
+        if busy {
+            fill = fill.lerp_to_gamma(busy_col, 0.1);
+            edge = busy_col;
+            glow = 0.3 + 0.7 * blink;
+        } else if powered {
+            edge = th.alert.gamma_multiply(0.7);
+        }
+        if resp.hovered() && action.is_some() {
             fill = fill.lerp_to_gamma(th.primary, 0.12);
         }
-        frame_shape(ui, rect, th, fade(fill), fade(edge), on || pressed);
+        fill = fill.lerp_to_gamma(th.primary, 0.45 * t_press);
+        frame_shape(ui, rect, th, fade(fill), fade(edge), glow);
 
         let p = ui.painter_at(rect);
+        let mut animating = busy;
+
+        // value change: remember the old text for the cross-fade and the outline pulse
+        let shown = value.clone().unwrap_or_default();
+        let key = id.with("value");
+        let (old, changed) = ctx.data_mut(|d| {
+            let (prev, cur, at) = d.get_temp::<(String, String, f64)>(key).unwrap_or((String::new(), shown.clone(), f64::NEG_INFINITY));
+            if cur != shown {
+                d.insert_temp(key, (cur.clone(), shown.clone(), now));
+                (cur, now)
+            } else {
+                d.insert_temp(key, (prev.clone(), cur, at));
+                (prev, at)
+            }
+        });
+        let since = (now - changed) as f32;
+        // only discrete changes animate; measured values (speed, G) change every frame
+        let discrete = switchy || matches!(t.kind, Kind::Mode(_) | Kind::Ignition(_));
+        if since < 0.6 && discrete {
+            // light pulse expanding out of the frame
+            let k = since / 0.6;
+            let ring = outline(rect.expand(8.0 * ease(k)), th.corner);
+            ui.painter().add(Shape::closed_line(ring, Stroke::new(2.0 * (1.0 - k), edge.gamma_multiply(1.0 - k))));
+            animating = true;
+        }
+
+        // touch ripple from where the tile was pressed
+        if let Some((pos, at)) = ui.data(|d| d.get_temp::<(egui::Pos2, f64)>(id.with("ripple"))) {
+            let k = ((now - at) / 0.5) as f32;
+            if k < 1.0 {
+                let radius = rect.size().length() * ease(k);
+                p.circle_filled(pos, radius, th.accent.gamma_multiply(0.3 * (1.0 - k)));
+                animating = true;
+            }
+        }
+
+        // in-between state: a light band sweeping across the tile
+        if busy {
+            let band = rect.width() * 0.35;
+            let x = rect.left() - band + ((now * 0.7).fract() as f32) * (rect.width() + 2.0 * band);
+            let col = busy_col.gamma_multiply(0.22);
+            let mut mesh = egui::Mesh::default();
+            for (k, (bx, c)) in [(x - band, Color32::TRANSPARENT), (x, col), (x + band, Color32::TRANSPARENT)].iter().enumerate() {
+                mesh.colored_vertex(pos2(*bx, rect.top()), *c);
+                mesh.colored_vertex(pos2(*bx, rect.bottom()), *c);
+                if k > 0 {
+                    let i = 2 * k as u32;
+                    mesh.add_triangle(i - 2, i - 1, i);
+                    mesh.add_triangle(i - 1, i, i + 1);
+                }
+            }
+            p.add(Shape::mesh(mesh));
+        }
+        if animating {
+            ctx.request_repaint();
+        }
+
         let h = unit;
         let pad = (h * 0.1).clamp(6.0, 12.0);
         let inner = rect.shrink(pad);
         let small = FontId::proportional((h * 0.15).clamp(11.0, 18.0));
-        let icon = icons::for_tile(t);
-        let icon_col = fade(if on { th.accent } else { th.primary });
+        let icon = icons::for_tile(t, cur_action);
+        let icon_col = fade(if busy {
+            busy_col
+        } else if powered {
+            th.alert
+        } else {
+            th.primary.lerp_to_gamma(th.accent, t_on)
+        });
 
         match t.kind {
             Kind::Widget(w) => {
                 p.text(inner.left_top(), Align2::LEFT_TOP, &label, small.clone(), fade(th.primary));
                 let body = Rect::from_min_max(pos2(inner.left(), inner.top() + small.size + 4.0), inner.max);
-                widgets::draw(w, &p, body, f, &faded(th, dim), unit, now);
+                widgets::draw(w, &p, body, f, &faded(th, dim), unit, now, &self.monitor);
             }
-            Kind::Button => {
+            Kind::Button | Kind::Ignition(_) => {
                 let size = (h * 0.2).clamp(12.0, 24.0);
+                let label = match ignition {
+                    Some((_, to_on)) => tr(if to_on { "ZÜNDUNG …" } else { "FÄHRT HERUNTER …" }).to_string(),
+                    None => label,
+                };
                 match icon {
                     Some(src) if inner.height() > 56.0 => {
-                        let side = (inner.height() * 0.5).min(inner.width() * 0.4);
+                        let side = (inner.height() * 0.5).min(inner.width() * 0.4) * (1.0 - 0.08 * t_press);
                         let text_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - size * 1.3), inner.max);
                         let icon_rect = Rect::from_center_size(
                             pos2(inner.center().x, (inner.top() + text_rect.top()) / 2.0),
                             vec2(side, side),
                         );
-                        egui::Image::new(src).tint(icon_col).paint_at(ui, icon_rect);
+                        if matches!(t.kind, Kind::Ignition(_)) {
+                            self.ignition_ring(&p, icon_rect, th, ignition, powered, since, now);
+                        }
+                        let icon_rect = if matches!(t.kind, Kind::Ignition(_)) { icon_rect.shrink(side * 0.2) } else { icon_rect };
+                        egui::Image::new(src).tint(icon_col.lerp_to_gamma(th.accent, t_press)).paint_at(ui, icon_rect);
                         let g = fit(&p, label, size, text_rect, fade(th.text), false);
                         p.galley(pos2(inner.center().x - g.size().x / 2.0, text_rect.top()), g, th.text);
                     }
@@ -484,14 +654,16 @@ impl App {
             }
             _ => {
                 p.text(inner.left_top(), Align2::LEFT_TOP, &label, small.clone(), fade(th.primary));
-                if matches!(t.kind, Kind::Flag(_)) {
-                    // status LED, glowing when on
+                if switchy || busy {
+                    // status LED: grows a halo when switching on, blinks amber while in between
                     let led = pos2(inner.right() - 5.0, inner.top() + small.size / 2.0);
-                    if on {
-                        p.circle_filled(led, 9.0, th.accent.gamma_multiply(0.2));
-                        p.circle_filled(led, 4.5, fade(th.accent));
+                    if busy {
+                        p.circle_filled(led, 9.0, th.warn.gamma_multiply(0.25 * blink));
+                        p.circle_filled(led, 4.5, fade(th.warn.gamma_multiply(0.4 + 0.6 * blink)));
                     } else {
-                        p.circle_stroke(led, 4.5, Stroke::new(1.0, fade(th.text.gamma_multiply(0.4))));
+                        p.circle_filled(led, 4.0 + 5.0 * t_on, th.accent.gamma_multiply(0.2 * t_on));
+                        p.circle_stroke(led, 4.5, Stroke::new(1.0, fade(th.text.gamma_multiply(0.4 * (1.0 - t_on)))));
+                        p.circle_filled(led, 4.5 * t_on, fade(th.accent));
                     }
                 }
                 let mut value_rect = Rect::from_min_max(pos2(inner.left(), inner.top() + small.size + 2.0), inner.max);
@@ -501,13 +673,50 @@ impl App {
                     egui::Image::new(src).tint(icon_col.gamma_multiply(0.8)).paint_at(ui, icon_rect);
                     value_rect.max.x -= side + 6.0;
                 }
-                let value = value.unwrap_or_default();
-                let lines = value.lines().count().max(1) as f32;
-                let size = ((h * 0.3) / lines.sqrt()).clamp(12.0, 36.0);
-                let g = fit(&p, value, size, value_rect, fade(th.text), lines <= 1.0);
-                let pos = pos2(value_rect.left(), value_rect.center().y - g.size().y / 2.0);
-                p.galley(pos, g, th.text);
+                let text_col = fade(if matches!(state, Some(Switch::Moving { .. })) { th.warn } else { th.text });
+                let draw = |text: String, alpha: f32, dy: f32| {
+                    let lines = text.lines().count().max(1) as f32;
+                    let size = ((h * 0.3) / lines.sqrt()).clamp(12.0, 36.0);
+                    let g = fit(&p, text, size, value_rect, text_col.gamma_multiply(alpha), lines <= 1.0);
+                    p.galley(pos2(value_rect.left(), value_rect.center().y - g.size().y / 2.0 + dy), g, text_col);
+                };
+                // cross-fade: the old value slides up and out, the new one in from below
+                const FADE: f32 = 0.25;
+                if since < FADE && discrete && !old.is_empty() {
+                    let a = ease(since / FADE);
+                    draw(old, 1.0 - a, -10.0 * a);
+                    draw(shown, a, 10.0 * (1.0 - a));
+                    ctx.request_repaint();
+                } else {
+                    draw(shown, 1.0, 0.0);
+                }
             }
+        }
+    }
+
+    /// Ring around the ignition icon: charges up while starting, drains while shutting down,
+    /// stays lit red while the ship runs, and flashes when the game reports the new state.
+    #[allow(clippy::too_many_arguments)]
+    fn ignition_ring(&self, p: &egui::Painter, r: Rect, th: &Theme, seq: Option<(f32, bool)>, powered: bool, since: f32, now: f64) {
+        let c = r.center();
+        let rad = r.width() * 0.55;
+        let width = (r.width() * 0.07).clamp(2.0, 5.0);
+        widgets::arc(p, c, rad, -90.0, 270.0, Stroke::new(width, th.primary.gamma_multiply(0.15)));
+        match seq {
+            Some((k, true)) => {
+                widgets::glow_arc(p, c, rad, -90.0, -90.0 + 360.0 * ease(k), width, th.accent);
+                // spinning spark while the reactor spools up
+                let a = (now * 540.0 % 360.0) as f32;
+                widgets::glow_arc(p, c, rad + width * 1.6, a, a + 40.0, width * 0.6, th.accent.gamma_multiply(0.9));
+            }
+            Some((k, false)) => widgets::glow_arc(p, c, rad, -90.0, -90.0 + 360.0 * (1.0 - ease(k)), width, th.alert),
+            None if powered => widgets::arc(p, c, rad, -90.0, 270.0, Stroke::new(width, th.alert.gamma_multiply(0.6))),
+            None => {}
+        }
+        if since < 0.6 {
+            let k = since / 0.6;
+            let col = if powered { th.accent } else { th.alert };
+            p.circle_filled(c, rad * (0.8 + 2.5 * ease(k)), col.gamma_multiply(0.35 * (1.0 - k)));
         }
     }
 
@@ -546,6 +755,12 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut self.one_panel, false, "Auto (1–3)");
                         ui.radio_value(&mut self.one_panel, true, "1");
+                    });
+                    ui.end_row();
+                    ui.label(tr("Debug-Infos"));
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut self.show_debug, tr("anzeigen (FPS, Server, Netzwerk)"));
+                        ui.checkbox(&mut self.monitor.smooth, tr("Smooth Motion aktiv (FPS × 2)"));
                     });
                     ui.end_row();
                     ui.label(tr("Demo-Modus"));
@@ -589,13 +804,20 @@ impl App {
 /// `big` selects the display font (values), otherwise the body font (labels).
 fn fit(p: &egui::Painter, text: String, size: f32, area: Rect, color: Color32, big: bool) -> std::sync::Arc<egui::Galley> {
     let font = |s: f32| if big { display(s) } else { FontId::proportional(s) };
+    // Keep each line whole if that costs at most 60% of the size: wrapped values ("36." / "8 °C") read badly.
+    let one_line = p.layout_no_wrap(text.clone(), font(size), color);
+    let shrink = (area.width() * 0.95 / one_line.size().x).min(1.0);
+    if shrink >= 0.4 && one_line.size().y * shrink <= area.height() {
+        return if shrink < 1.0 { p.layout_no_wrap(text, font(size * shrink), color) } else { one_line };
+    }
     let mut size = size;
     let widest = text
         .split_whitespace()
         .map(|w| p.layout_no_wrap(w.to_string(), font(size), color).size().x)
         .fold(0.0, f32::max);
-    if widest > area.width() {
-        size *= area.width() / widest;
+    // 0.95: room for rounding, otherwise egui breaks a word that measures exactly the width
+    if widest > area.width() * 0.95 {
+        size *= area.width() * 0.95 / widest;
     }
     for _ in 0..6 {
         let g = p.layout(text.clone(), font(size), color, area.width());
@@ -607,10 +829,29 @@ fn fit(p: &egui::Painter, text: String, size: f32, area: Rect, color: Color32, b
     p.layout(text, font(size), color, area.width())
 }
 
+fn switch_text(s: Option<Switch>) -> String {
+    tr(match s {
+        Some(Switch::On) => "AN",
+        Some(Switch::Off) => "AUS",
+        Some(Switch::Moving { to_on: true }) => "FÄHRT AUS",
+        Some(Switch::Moving { to_on: false }) => "FÄHRT EIN",
+        None => "—",
+    })
+    .into()
+}
+
+/// Ease-out cubic, 0..1.
+fn ease(k: f32) -> f32 {
+    1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
+}
+
 fn has_value(t: &Tile, f: &Frame) -> bool {
     match t.kind {
         Kind::Text(r) => r(f).is_some(),
         Kind::Flag(r) => r(f).is_some(),
+        Kind::Switch(r) => r(f).is_some(),
+        Kind::Mode(r) => r(f).is_some(),
+        Kind::Ignition(r) => r(f).is_some(),
         Kind::Widget(w) => widgets::has_data(w, f),
         Kind::Button => false,
     }
@@ -650,8 +891,9 @@ fn outline(r: Rect, corner: Corner) -> Vec<egui::Pos2> {
 }
 
 /// Tile background: soft vertical gradient, outline, and a glow around active tiles.
-fn frame_shape(ui: &Ui, r: Rect, th: &Theme, fill: Color32, edge: Color32, glow: bool) {
-    let pts = outline(r.shrink(th.stroke / 2.0 + if glow { 1.5 } else { 0.0 }), th.corner);
+/// `glow` 0..1 fades in a halo around the outline (active, pressed or switching tiles).
+fn frame_shape(ui: &Ui, r: Rect, th: &Theme, fill: Color32, edge: Color32, glow: f32) {
+    let pts = outline(r.shrink(th.stroke / 2.0 + 1.5 * glow), th.corner);
     let top = fill.lerp_to_gamma(th.primary, 0.08);
     let bottom = fill.lerp_to_gamma(Color32::BLACK, 0.3);
     let col = |y: f32| top.lerp_to_gamma(bottom, ((y - r.top()) / r.height()).clamp(0.0, 1.0));
@@ -666,8 +908,8 @@ fn frame_shape(ui: &Ui, r: Rect, th: &Theme, fill: Color32, edge: Color32, glow:
     }
     let painter = ui.painter();
     painter.add(Shape::mesh(mesh));
-    if glow {
-        painter.add(Shape::closed_line(pts.clone(), Stroke::new(th.stroke + 4.0, edge.gamma_multiply(0.25))));
+    if glow > 0.01 {
+        painter.add(Shape::closed_line(pts.clone(), Stroke::new(th.stroke + 4.0, edge.gamma_multiply(0.25 * glow))));
     }
     painter.add(Shape::closed_line(pts, Stroke::new(th.stroke, edge)));
 }

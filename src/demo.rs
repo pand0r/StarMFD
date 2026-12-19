@@ -13,10 +13,11 @@ pub enum Scenario {
     Mining,
     Salvage,
     Dead,
+    ServerCrash,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 8] = [
+    pub const ALL: [Scenario; 9] = [
         Scenario::OnFoot,
         Scenario::Eva,
         Scenario::Pilot,
@@ -25,6 +26,7 @@ impl Scenario {
         Scenario::Mining,
         Scenario::Salvage,
         Scenario::Dead,
+        Scenario::ServerCrash,
     ];
 
     pub fn label(self) -> &'static str {
@@ -37,6 +39,7 @@ impl Scenario {
             Scenario::Mining => "Mining",
             Scenario::Salvage => "Salvage",
             Scenario::Dead => "Tot",
+            Scenario::ServerCrash => "Server-Crash",
         }
     }
 }
@@ -46,10 +49,16 @@ pub struct Sim {
     /// Manufacturer name sent in the vehicle frame.
     pub manufacturer: String,
     last_scenario: Option<Scenario>,
+    scenario_at: u64,
     seq: u64,
     gear: bool,
+    /// Frame number of the last gear / master-mode switch, to play the in-between state.
+    gear_at: u64,
+    nav_at: u64,
     lights: bool,
     power: [bool; 4],
+    /// Pending ship start / shutdown: (frame of the press, target state).
+    power_switch: Option<(u64, bool)>,
     nav: bool,
     coupled: bool,
     esp: bool,
@@ -65,10 +74,14 @@ impl Sim {
             scenario: Scenario::OnFoot,
             manufacturer: "Aegis Dynamics".into(),
             last_scenario: None,
+            scenario_at: 0,
             seq: 0,
             gear: true,
+            gear_at: 0,
+            nav_at: 0,
             lights: false,
             power: [true; 4],
+            power_switch: None,
             nav: false,
             coupled: true,
             esp: true,
@@ -81,13 +94,21 @@ impl Sim {
 
     pub fn apply(&mut self, action: &str) {
         match action {
-            "v_toggle_landing_system" => self.gear = !self.gear,
+            "v_toggle_landing_system" => {
+                self.gear = !self.gear;
+                self.gear_at = self.seq;
+            }
             "v_lights" => self.lights = !self.lights,
             "v_power_toggle" => self.power[0] = !self.power[0],
+            "v_flightready" => self.power_switch = Some((self.seq, true)),
+            "v_power_set_off" => self.power_switch = Some((self.seq, false)),
             "v_power_toggle_thrusters" => self.power[1] = !self.power[1],
             "v_power_toggle_weapons" => self.power[2] = !self.power[2],
             "v_power_toggle_shields" => self.power[3] = !self.power[3],
-            "v_master_mode_cycle" => self.nav = !self.nav,
+            "v_master_mode_cycle" => {
+                self.nav = !self.nav;
+                self.nav_at = self.seq;
+            }
             "v_ifcs_vector_decoupling_toggle" => self.coupled = !self.coupled,
             "v_ifcs_toggle_esp" => self.esp = !self.esp,
             "v_ifcs_toggle_gforce_safety" => self.gsafe = !self.gsafe,
@@ -104,8 +125,57 @@ impl Sim {
         }
     }
 
+    /// Debug statistics; in the server-crash scenario the server degrades over ~12 s, then goes silent.
+    fn debug_info(&self, t: f32) -> GameDebugInfo {
+        let wave = |period: f32| (t * std::f32::consts::TAU / period).sin() * 0.5 + 0.5;
+        let fps = 58.0 + 8.0 * wave(11.0);
+        let crash = (self.scenario == Scenario::ServerCrash).then(|| (self.seq - self.scenario_at) as f32 * 0.05);
+        let server = match crash {
+            // frozen: the server stopped reporting, so the last values repeat unchanged
+            Some(c) if c > 12.0 => ServerPerformance { fps: 0.4, min_frame_time_ms: 1800.0, max_frame_time_ms: 2600.0, hitch_count: 61 },
+            Some(c) => ServerPerformance {
+                fps: (30.0 * (-c / 3.0).exp()).max(0.4),
+                min_frame_time_ms: 30.0 + c * 150.0,
+                max_frame_time_ms: 50.0 + c * 210.0,
+                hitch_count: 2 + (c * 5.0) as u32,
+            },
+            None => ServerPerformance {
+                fps: 28.0 + 3.0 * wave(17.0),
+                min_frame_time_ms: 28.0 + 4.0 * wave(7.0),
+                max_frame_time_ms: 45.0 + 15.0 * wave(13.0),
+                hitch_count: 2 + (self.seq / 1200) as u32,
+            },
+        };
+        let c = crash.unwrap_or(0.0);
+        GameDebugInfo {
+            fps,
+            frame_time_ms: 1000.0 / fps,
+            main_thread_ms: 11.0 + 2.0 * wave(5.0),
+            render_thread_ms: 8.0 + 1.5 * wave(7.0),
+            gpu_ms: Some(13.5 + 2.5 * wave(9.0)),
+            vram: Some(VideoMemory { used_mb: 7400, budget_mb: 12000 }),
+            network: Some(NetworkStats {
+                ping_ms: (38.0 + 8.0 * wave(23.0) + c * 40.0).min(900.0),
+                packet_loss_percent: ((c - 6.0) * 5.0).clamp(0.0, 40.0),
+                bits_per_second_in: if c > 8.0 { 300 } else { (180_000.0 + 20_000.0 * wave(5.0)) as u32 },
+                bits_per_second_out: 45_000,
+            }),
+            server: Some(server),
+            universe_time_unix_ms: 1_900_000_000_000 + self.seq as i64 * 50,
+            shard_id: Some("pub_euw1b_11218823_190".into()),
+            shard_name: Some("EU Shard 190".into()),
+        }
+    }
+
     pub fn frame(&mut self) -> TelemetryStreamResponse {
         self.seq += 1;
+        // the reactor needs 2.5 s to come up and 1 s to go down
+        if let Some((at, on)) = self.power_switch {
+            if self.seq - at >= if on { 50 } else { 20 } {
+                self.power = [on; 4];
+                self.power_switch = None;
+            }
+        }
         let t = self.seq as f32 * 0.05;
         let wave = |period: f32| (t * std::f32::consts::TAU / period).sin() * 0.5 + 0.5;
         let s = self.scenario;
@@ -119,9 +189,10 @@ impl Sim {
             };
             events.push(GameEvent { r#type: kind as i32 });
             self.last_scenario = Some(s);
+            self.scenario_at = self.seq;
         }
 
-        let seated = matches!(s, Scenario::Pilot | Scenario::Ground | Scenario::Gunner | Scenario::Mining | Scenario::Salvage);
+        let seated = matches!(s, Scenario::Pilot | Scenario::Ground | Scenario::Gunner | Scenario::Mining | Scenario::Salvage | Scenario::ServerCrash);
         let (role, mode) = match s {
             Scenario::Gunner => (ActorCrewRole::Gunner, Some(ActorOperatorMode::Turret)),
             Scenario::Mining => (ActorCrewRole::Pilot, Some(ActorOperatorMode::Mining)),
@@ -144,7 +215,7 @@ impl Sim {
                 hunger: gauge(64.0, 100.0),
                 thirst: gauge(41.0, 100.0),
                 body_temperature: gauge(36.8, 42.0),
-                heart_rate: 72.0 + 18.0 * wave(8.0),
+                heart_rate: if s == Scenario::Eva { 130.0 } else { 72.0 } + 6.0 * wave(90.0),
                 gravity: if s == Scenario::Eva { 0.0 } else { 0.98 },
                 pressure: 1.0,
                 intoxication_level: 0,
@@ -215,7 +286,17 @@ impl Sim {
                     misl: ann(0.0),
                 }),
                 flight: Some(VehicleFlight {
-                    state: Some(VehicleFlightState { is_landed: self.gear, gear: deploy(self.gear), vtol: None, transformation: None }),
+                    state: Some(VehicleFlightState {
+                        is_landed: self.gear,
+                        // 3 s of moving gear (60 frames at 20 Hz) after each toggle
+                        gear: if self.gear_at > 0 && self.seq - self.gear_at < 60 {
+                            Some(if self.gear { VehicleComponentDeploymentState::Deploying } else { VehicleComponentDeploymentState::Retracting } as i32)
+                        } else {
+                            deploy(self.gear)
+                        },
+                        vtol: None,
+                        transformation: None,
+                    }),
                     settings: (!ground).then(|| VehicleFlightSettings {
                         ifcs_coupled: av(self.coupled),
                         ifcs_esp: av(self.esp),
@@ -260,7 +341,7 @@ impl Sim {
                 health: Some(0.91),
                 master_mode: (!ground).then(|| VehicleMasterModeState {
                     mode: if self.nav { VehicleMasterMode::Navigation } else { VehicleMasterMode::Scm } as i32,
-                    spooled: true,
+                    spooled: self.nav_at == 0 || self.seq - self.nav_at >= 40,
                 }),
                 quantum_travel: (!ground).then(|| VehicleQuantumTravel {
                     state: self.qt as i32,
@@ -296,7 +377,7 @@ impl Sim {
             actor: Some(actor),
             force_feedback: None,
             turret: (s == Scenario::Gunner).then_some(TurretFrame { light_amplification: false }),
-            game: Some(GameFrame { state: GameState::InGame as i32, menu_open: false, game_mode: "SC_Default".into(), debug: None }),
+            game: Some(GameFrame { state: GameState::InGame as i32, menu_open: false, game_mode: "SC_Default".into(), debug: Some(self.debug_info(t)) }),
         }
     }
 }
@@ -305,6 +386,40 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::context::{context, Context};
+
+    #[test]
+    fn reactor_comes_up_after_flight_ready() {
+        let power = |f: &TelemetryStreamResponse| f.vehicle.as_ref().unwrap().state.as_ref().unwrap().power.unwrap().powerplants;
+        let mut sim = Sim::new();
+        sim.scenario = Scenario::Pilot;
+        sim.apply("v_power_set_off");
+        for _ in 0..25 {
+            sim.frame();
+        }
+        assert!(!power(&sim.frame()));
+        sim.apply("v_flightready");
+        assert!(!power(&sim.frame()));
+        for _ in 0..50 {
+            sim.frame();
+        }
+        assert!(power(&sim.frame()));
+    }
+
+    #[test]
+    fn gear_passes_through_retracting() {
+        let gear = |f: &TelemetryStreamResponse| {
+            f.vehicle.as_ref().unwrap().state.as_ref().unwrap().flight.as_ref().unwrap().state.as_ref().unwrap().gear
+        };
+        let mut sim = Sim::new();
+        sim.scenario = Scenario::Pilot;
+        sim.frame();
+        sim.apply("v_toggle_landing_system");
+        assert_eq!(gear(&sim.frame()), Some(VehicleComponentDeploymentState::Retracting as i32));
+        for _ in 0..60 {
+            sim.frame();
+        }
+        assert_eq!(gear(&sim.frame()), Some(VehicleComponentDeploymentState::Retracted as i32));
+    }
 
     #[test]
     fn scenarios_map_to_their_context() {

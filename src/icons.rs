@@ -11,8 +11,9 @@ macro_rules! icon {
     };
 }
 
-pub fn for_tile(t: &Tile) -> Option<ImageSource<'static>> {
-    let key = t.action.unwrap_or(t.label);
+/// Icon for a tile's current action, or for its label when it has none.
+pub fn for_tile(t: &Tile, action: Option<&str>) -> Option<ImageSource<'static>> {
+    let key = action.unwrap_or(t.label);
     Some(match key {
         "v_toggle_landing_system" => icon!("v_toggle_landing_system"),
         "v_master_mode_cycle" => icon!("v_master_mode_cycle"),
@@ -25,7 +26,7 @@ pub fn for_tile(t: &Tile) -> Option<ImageSource<'static>> {
         "v_toggle_docking_request" => icon!("v_toggle_docking_request"),
         "v_target_hail" => icon!("v_target_hail"),
         "v_toggle_all_doors" => icon!("v_toggle_all_doors"),
-        "v_power_toggle" => icon!("v_power_toggle"),
+        "v_power_toggle" | "v_power_set_off" => icon!("v_power_toggle"),
         "v_power_toggle_thrusters" => icon!("v_power_toggle_thrusters"),
         "v_power_toggle_weapons" => icon!("v_power_toggle_weapons"),
         "v_power_toggle_shields" => icon!("v_power_toggle_shields"),
@@ -101,9 +102,9 @@ mod tests {
         let all: Vec<Tile> = [PageId::Pilot, PageId::Social, PageId::SelfPage].into_iter().flat_map(tiles).collect();
         for key in ["v_toggle_landing_system", "v_invoke_ping", "emote_wave"] {
             let t = all.iter().find(|t| t.action == Some(key)).expect(key);
-            assert!(for_tile(t).is_some(), "{key}");
+            assert!(for_tile(t, t.action).is_some(), "{key}");
         }
         let body = all.iter().find(|t| t.label == "Körper").unwrap();
-        assert!(for_tile(body).is_some());
+        assert!(for_tile(body, None).is_some());
     }
 }
