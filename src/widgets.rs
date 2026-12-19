@@ -9,7 +9,7 @@ use crate::proto::v1::{
 use crate::context::Frame;
 use crate::debug::{Health, Level, Monitor};
 use crate::i18n::tr;
-use crate::pages::{actor, distance, instr, ratio, veh};
+use crate::pages::{actor, distance, in_space, instr, ratio, veh};
 use crate::theme::{GaugeStyle, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +101,7 @@ fn fitted(p: &Painter, text: &str, size: f32, width: f32, font_of: fn(f32) -> Fo
 
 /// Text shrunk to fit `width`.
 #[allow(clippy::too_many_arguments)]
-fn text_in(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId, col: Color32) {
+pub(crate) fn text_in(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId, col: Color32) {
     let size = fitted(p, text, size, width, font_of);
     p.text(pos, align, text, font_of(size), col);
 }
@@ -211,17 +211,48 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     // the dial takes at most 55% of the width, the rest goes to the readouts and the V/S bar
     let d = body.height().min(body.width() * 0.55);
     let dial = Rect::from_center_size(pos2(body.left() + d / 2.0, body.center().y), vec2(d, d));
-    let c = dial.center();
+    // in space ALT, RADAR and V/S mean nothing (no ALT, RADAR f32::MAX, V/S 0; seen in 5.0.4):
+    // the readouts are pushed out and the dial glides to the middle
+    let h = ease(p.ctx().animate_bool_with_time(eframe::egui::Id::unique("flight_space"), in_space(f), 0.8));
+    let c = pos2(dial.center().x + (body.center().x - dial.center().x) * h, dial.center().y);
     let rad = d / 2.0 - 2.0;
     let width = (rad * 0.11).clamp(3.0, 12.0);
     let r = rad - width / 2.0;
-    let ratio = (i.speed / max).clamp(0.0, 1.0);
+    // in quantum travel the game's speed freezes: show the derived one, dial full in the accent colour
+    let qt = veh(f)
+        .and_then(|v| v.quantum_travel.as_ref())
+        .filter(|q| q.state() == QuantumTravelState::Traveling)
+        .and_then(|q| quantum_speed(p.ctx(), q));
+    // k: 0 normal, 1 quantum. `swing` peaks halfway through the change, in both directions
+    let ctx = p.ctx();
+    let k = ctx.animate_bool_with_time(eframe::egui::Id::unique("flight_qt"), qt.is_some(), 0.9);
+    let (e, swing) = (ease(k), swell(k));
+    // keep the last quantum speed, so leaving quantum still has a number to fade out
+    let last = eframe::egui::Id::unique("flight_qt_last");
+    let qv = qt.or_else(|| ctx.data(|d| d.get_temp::<f64>(last))).unwrap_or(0.0);
+    if let Some(v) = qt {
+        ctx.data_mut(|d| d.insert_temp(last, v));
+    }
+    let ratio = (i.speed / max).clamp(0.0, 1.0) * (1.0 - e) + e;
+    let col = th.primary.lerp_to_gamma(th.accent, e);
     arc(p, c, r, 135.0, 405.0, Stroke::new(width, track(th)));
     if ratio > 0.0 {
-        glow_arc(p, c, r, 135.0, 135.0 + 270.0 * ratio, width, th.primary);
+        glow_arc(p, c, r, 135.0, 135.0 + 270.0 * ratio, width, col);
+    }
+    if swing > 0.01 {
+        // warp: streaks rush outward from the hub and a shock ring sweeps over the dial
+        for n in 0..18 {
+            let a = (n as f32 * 20.0 + 7.0 * (n % 3) as f32).to_radians();
+            let r0 = rad * (0.15 + 0.7 * e);
+            let r1 = r0 + rad * (0.1 + 0.25 * swing) * (1.0 + 0.4 * (n % 2) as f32);
+            p.line_segment([c + Vec2::angled(a) * r0, c + Vec2::angled(a) * r1.min(rad)], Stroke::new(1.5, th.accent.gamma_multiply(swing * 0.8)));
+        }
+        p.circle_stroke(c, rad * (0.2 + 0.8 * e), Stroke::new(width * 0.6, th.accent.gamma_multiply(swing * 0.35)));
+        p.circle_filled(c, rad * 0.7, th.accent.gamma_multiply(swing * 0.06));
     }
     for k in 0..=10 {
-        let a = (135.0 + 27.0 * k as f32).to_radians();
+        // the ticks turn once through the change
+        let a = (135.0 + 27.0 * k as f32 + 360.0 * e).to_radians();
         let (r0, r1) = (r - width * 1.7, r - width * if k % 5 == 0 { 0.6 } else { 1.1 });
         p.line_segment([c + Vec2::angled(a) * r0, c + Vec2::angled(a) * r1], Stroke::new(1.0, th.primary.gamma_multiply(0.6)));
     }
@@ -233,9 +264,29 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
             arc(p, c, rb, 135.0, 135.0 + 270.0 * b.reserves.clamp(0.0, 1.0), Stroke::new(width * 0.45, col));
         }
     }
-    let speed_size = (s.big * 1.2).min(rad * 0.5);
-    text_in(p, c, Align2::CENTER_CENTER, &format!("{:.0}", i.speed), speed_size, rad * 1.1, display, th.text);
-    p.text(c + vec2(0.0, speed_size * 0.8), Align2::CENTER_CENTER, "m/s", font((s.small).min(rad * 0.22)), th.primary);
+    // fixed size for both readings, fitted to their widest form: a size that follows the digits wobbles
+    let speed_size = ["8888", "888.8"].iter().fold((s.big * 1.2).min(rad * 0.5), |size, t| fitted(p, t, size, rad * 1.1, display));
+    let unit_font = font((s.small).min(rad * 0.22));
+    // "24.8 Mm" -> "24.8" over "Mm/s"
+    let text = distance(qv);
+    let (n, u) = text.split_once(' ').unwrap_or((&text, "m"));
+    // the old reading drops away while the new one slides in from above (fixed sizes: no new glyph atlases)
+    let slide = speed_size * 0.7;
+    for (value, unit, alpha, dy) in [
+        (format!("{:.0}", i.speed), "m/s".to_owned(), 1.0 - e, e * slide),
+        (n.to_owned(), format!("{u}/s"), e, (e - 1.0) * slide),
+    ] {
+        if alpha > 0.01 {
+            let at = c + vec2(0.0, dy);
+            p.text(at, Align2::CENTER_CENTER, &value, display(speed_size), th.text.gamma_multiply(alpha));
+            p.text(at + vec2(0.0, speed_size * 0.8), Align2::CENTER_CENTER, unit, unit_font.clone(), th.primary.gamma_multiply(alpha));
+        }
+    }
+    if e > 0.01 {
+        let size = Vec2::splat((rad * 0.3).round());
+        let at = Rect::from_center_size(c - vec2(0.0, speed_size * 0.6 + size.y * 0.6 + (1.0 - e) * size.y), size);
+        icon(p, crate::icons::quantum(), size, at, th.accent.gamma_multiply(e));
+    }
 
     // V/S bar in its own strip at the right edge
     let vsi_w = (body.width() * 0.03).clamp(5.0, 10.0);
@@ -243,12 +294,19 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         return;
     }
     let vsi = Rect::from_min_max(pos2(body.right() - vsi_w, body.top()), body.right_bottom());
-    p.rect_filled(vsi, 1.0, track(th));
-    let mid = vsi.center().y;
-    let v = (i.vertical_speed_indicator / 50.0).clamp(-1.0, 1.0);
-    let fill = Rect::from_x_y_ranges(vsi.x_range(), if v >= 0.0 { mid - v * vsi.height() / 2.0..=mid } else { mid..=mid - v * vsi.height() / 2.0 });
-    p.rect_filled(fill, 1.0, th.primary);
-    p.line_segment([pos2(vsi.left() - 3.0, mid), pos2(vsi.right() + 3.0, mid)], Stroke::new(1.0, th.text));
+    if h < 0.999 {
+        // the bar folds into its zero line, then the line fades
+        let fold = ease((h / 0.7).min(1.0));
+        let bar = vsi.shrink2(vec2(0.0, vsi.height() / 2.0 * fold));
+        let alpha = 1.0 - ((h - 0.5) / 0.5).clamp(0.0, 1.0);
+        p.rect_filled(bar, 1.0, track(th).gamma_multiply(alpha));
+        let mid = bar.center().y;
+        let v = (i.vertical_speed_indicator / 50.0).clamp(-1.0, 1.0) * (1.0 - fold);
+        let fill = Rect::from_x_y_ranges(bar.x_range(), if v >= 0.0 { mid - v * vsi.height() / 2.0..=mid } else { mid..=mid - v * vsi.height() / 2.0 });
+        p.rect_filled(fill, 1.0, th.primary.gamma_multiply(alpha));
+        let wide = 3.0 + 6.0 * swell(h);
+        p.line_segment([pos2(vsi.left() - wide, mid), pos2(vsi.right() + wide, mid)], Stroke::new(1.0, th.text.gamma_multiply(alpha)));
+    }
 
     // readouts between dial and bar, sized to the room they get
     let col = Rect::from_min_max(pos2(dial.right() + 8.0, body.top()), pos2(vsi.left() - 6.0, body.bottom()));
@@ -256,22 +314,49 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         return;
     }
     let rows = [
-        ("ALT", i.altitude.map_or("—".into(), |a| distance(a as f64))),
-        ("RADAR", distance(i.radar_altitude as f64)),
-        ("V/S", format!("{:+.0} m/s", i.vertical_speed_indicator)),
+        ("ALT", i.altitude.map(|a| distance(a as f64))),
+        // in space the game sends f32::MAX (no terrain below, seen in 5.0.4)
+        ("RADAR", (i.radar_altitude < 1e9).then(|| distance(i.radar_altitude as f64))),
+        ("V/S", Some(format!("{:+.0} m/s", i.vertical_speed_indicator))),
     ];
     let row_h = col.height() / rows.len() as f32;
     let label = (row_h * 0.26).clamp(7.0, s.small);
     let value = (row_h * 0.5).min(s.big * 0.75);
     for (k, (name, text)) in rows.iter().enumerate() {
+        // staggered top to bottom: each row slides off to the right and fades, a scan bar wipes it
+        let out = ease((h * 1.6 - k as f32 * 0.3).clamp(0.0, 1.0));
+        if out > 0.999 {
+            continue;
+        }
         let y = col.top() + k as f32 * row_h + (row_h - label - value - 2.0).max(0.0) / 2.0;
-        p.text(pos2(col.left(), y), Align2::LEFT_TOP, *name, font(label), th.primary);
-        text_in(p, pos2(col.left(), y + label + 2.0), Align2::LEFT_TOP, text, value, col.width(), display, th.text);
+        let x = col.left() + out * col.width() * 0.4;
+        // no reading: greyed out like an inactive instrument
+        let dim = if text.is_some() { 1.0 } else { 0.35 } * (1.0 - out);
+        p.text(pos2(x, y), Align2::LEFT_TOP, *name, font(label), th.primary.gamma_multiply(dim));
+        let text = text.as_deref().unwrap_or("—");
+        text_in(p, pos2(x, y + label + 2.0), Align2::LEFT_TOP, text, value, col.width(), display, th.text.gamma_multiply(dim));
+        if out > 0.0 {
+            let sx = col.left() + col.width() * out;
+            p.line_segment([pos2(sx, y), pos2(sx, y + label + 2.0 + value)], Stroke::new(2.0, th.accent.gamma_multiply(swell(out) * 0.9)));
+        }
     }
 }
 
 fn heading(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let Some(i) = instr(f) else { return };
+    // in space the heading freezes: the tape sinks away and the location rises in its place
+    let h = ease(p.ctx().animate_bool_with_time(eframe::egui::Id::unique("heading_space"), in_space(f), 0.8));
+    // one after the other, never both at once: the tape leaves in the first half, the location arrives in the second
+    let (out, inn) = ((h / 0.5).min(1.0), ((h - 0.4) / 0.6).clamp(0.0, 1.0));
+    if inn > 0.0 {
+        location(p, body, f, th, s, inn);
+    }
+    if out >= 1.0 {
+        return;
+    }
+    let fade = 1.0 - out;
+    let th = &Theme { primary: th.primary.gamma_multiply(fade), text: th.text.gamma_multiply(fade), accent: th.accent.gamma_multiply(fade), ..*th };
+    let body = body.translate(vec2(0.0, out * body.height() * 0.5));
     let hdg = i.heading.rem_euclid(360.0);
     let span = 120.0;
     let px = body.width() / span;
@@ -305,6 +390,33 @@ fn heading(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let m = tick * 0.5;
     p.add(Shape::convex_polygon(vec![pos2(c, base - m), pos2(c + m * 0.7, base), pos2(c - m * 0.7, base)], th.accent, Stroke::NONE));
     p.text(pos2(c, body.top()), Align2::CENTER_TOP, format!("{hdg:03.0}°"), display(number), th.accent);
+}
+
+/// Where the player is (the last two levels of the hierarchy), who has jurisdiction, armistice.
+/// `k` 0..1 brings it in: lines rise from below one after the other, a scan line opens over them.
+fn location(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, k: f32) {
+    let Some(loc) = actor(f).and_then(|a| a.state.as_ref()?.location.as_ref()) else { return };
+    let names: Vec<&str> = loc.hierarchy.iter().rev().take(2).rev().map(|l| l.display_name.as_str()).collect();
+    let mut sub = loc.jurisdiction.as_ref().map(|j| j.display_name.clone()).unwrap_or_default();
+    if loc.armistice_zone {
+        sub = if sub.is_empty() { tr("ARMISTICE").to_string() } else { format!("{sub} · {}", tr("ARMISTICE")) };
+    }
+    let big = s.big.min(body.height() * 0.42);
+    let small = s.small.min(body.height() * 0.25);
+    let gap = (body.height() - big - small).max(0.0) / 3.0;
+    for (n, (text, size, of, col)) in
+        [(names.join(" › "), big, display as fn(f32) -> FontId, th.accent), (sub, small, font as fn(f32) -> FontId, th.text)]
+            .into_iter()
+            .enumerate()
+    {
+        let t = ((k * 1.4 - n as f32 * 0.25) / 1.0).clamp(0.0, 1.0);
+        let y = body.top() + gap + n as f32 * (big + gap) + (1.0 - ease(t)) * body.height() * 0.4;
+        text_in(p, pos2(body.left(), y), Align2::LEFT_TOP, &text, size, body.width(), of, col.gamma_multiply(t));
+    }
+    // scan line: opens from the middle, glows while the change runs
+    let w = body.width() * k;
+    let y = body.bottom() - 1.0;
+    p.line_segment([pos2(body.center().x - w / 2.0, y), pos2(body.center().x + w / 2.0, y)], Stroke::new(1.0 + 1.5 * swell(k), th.accent.gamma_multiply(0.4 + 0.6 * swell(k))));
 }
 
 fn fuel(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
@@ -403,16 +515,50 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     if let Some(m) = q.remaining_distance_m {
         right.push(distance(m));
     }
+    if let Some(v) = quantum_speed(p.ctx(), q) {
+        right.push(format!("{}/s", distance(v)));
+    }
     if let Some(e) = q.eta_seconds {
         right.push(format!("ETA {:.0} s", e));
     }
     let line_h = top.height() / right.len().max(1) as f32;
-    let line = (line_h * 0.85).min(s.small);
+    // one size for all lines, fitted to the widest each number can get: changing digits must not resize the text
+    let width = top.width() * 0.44;
+    let line = right.iter().fold((line_h * 0.85).min(s.small), |size, text| fitted(p, &widest(text), size, width, font));
     for (k, text) in right.iter().enumerate() {
-        text_in(p, pos2(top.right(), top.top() + k as f32 * line_h), Align2::RIGHT_TOP, text, line, top.width() * 0.44, font, th.text);
+        p.text(pos2(top.right(), top.top() + k as f32 * line_h), Align2::RIGHT_TOP, text, font(line), th.text);
     }
     let size = (s.big * 0.8).min(top.height() * 0.8);
     text_in(p, top.left_top(), Align2::LEFT_TOP, tr(state), size, top.width() * 0.52, display, col);
+}
+
+/// `text` with every digit as the widest one and the longest unit, to fit text whose numbers change.
+fn widest(text: &str) -> String {
+    let t: String = text.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect();
+    t.replace(" m/s", " Gm/s").replace(" m", " Gm").replace("km", "Gm").replace("Mm", "Gm")
+}
+
+/// Speed during quantum travel in m/s. The game's `speed` freezes while travelling (5.0.4),
+/// so this is the drop in remaining distance over the drop in ETA between two frames.
+fn quantum_speed(ctx: &eframe::egui::Context, q: &crate::proto::v1::VehicleQuantumTravel) -> Option<f64> {
+    let (Some(d), Some(eta)) = (q.remaining_distance_m, q.eta_seconds) else { return None };
+    let key = eframe::egui::Id::unique("quantum_speed");
+    ctx.data_mut(|data| {
+        let Some((last_d, last_eta, speed)) = data.get_temp::<(f64, f32, Option<f64>)>(key) else {
+            data.insert_temp(key, (d, eta, None::<f64>));
+            return None;
+        };
+        if (last_d, last_eta) == (d, eta) {
+            return speed; // same frame (or another panel drew it already)
+        }
+        let dt = (last_eta - eta) as f64;
+        // ETA going up means a new jump: wait for the next frame
+        let raw = (dt > 0.0 && d < last_d).then(|| (last_d - d) / dt);
+        // smoothed, so the number doesn't flicker frame to frame (about 0.2 s at 20 Hz)
+        let speed = raw.map(|v| speed.map_or(v, |s| s + (v - s) * 0.25));
+        data.insert_temp(key, (d, eta, speed));
+        speed
+    })
 }
 
 /// The game (5.0.4) sends the entity name ("KLWE_LaserRepeater_S3_1003628084142")
@@ -564,6 +710,16 @@ fn pulse(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
     let num = if bpm >= HIGH_BPM { th.alert } else { th.text };
     p.text(pos2(body.right(), body.center().y), Align2::RIGHT_CENTER, format!("{bpm:.0}"), display(s.big * 1.2), num);
     p.text(pos2(body.right(), body.center().y + s.big * 0.8), Align2::RIGHT_TOP, "bpm", font(s.small), th.primary);
+}
+
+/// 0 at both ends, 1 halfway: for effects that live only during a change.
+fn swell(k: f32) -> f32 {
+    (k.clamp(0.0, 1.0) * std::f32::consts::PI).sin()
+}
+
+/// Ease-out cubic, 0..1.
+pub(crate) fn ease(k: f32) -> f32 {
+    1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
 }
 
 /// Paints a tinted SVG into `at`, rasterised at `size`. Keep `size` fixed while `at` animates:
@@ -817,6 +973,14 @@ fn server_health(p: &Painter, body: Rect, th: &Theme, s: &Sizes, health: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn widest_covers_every_unit() {
+        assert_eq!(widest("24.6 Mm/s"), "88.8 Gm/s");
+        assert_eq!(widest("950 m"), "888 Gm");
+        assert_eq!(widest("12.5 km"), "88.8 Gm");
+        assert_eq!(widest("ETA 46 s"), "ETA 88 s");
+    }
 
     #[test]
     fn weapon_names_are_readable() {

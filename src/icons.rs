@@ -32,6 +32,11 @@ pub fn ship() -> ImageSource<'static> {
     icon!("ship")
 }
 
+/// Quantum drive, marks the speedometer during quantum travel.
+pub fn quantum() -> ImageSource<'static> {
+    icon!("v_toggle_qdrive_engagement")
+}
+
 /// Icon for a tile's current action, or for its label when it has none.
 pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource<'static>> {
     let key = action.unwrap_or(t.label);

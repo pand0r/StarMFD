@@ -108,9 +108,31 @@ impl Tile {
     pub fn current(&self, f: &Frame) -> (&'static str, Option<&'static str>) {
         match self.kind {
             Kind::Ignition(read) if read(f) == Some(true) => ("Power off", Some(POWER_OFF)),
+            // the heading tape shows the location in space, where heading means nothing
+            Kind::Widget(Widget::Heading) if in_space(f) => ("Location", self.action),
             _ => (self.label, self.action),
         }
     }
+
+    /// Second eyebrow right above the value: the vehicle tile names its maker.
+    pub fn eyebrow(&self, f: &Frame) -> Option<String> {
+        Some(veh(f).filter(|_| self.label == "Vehicle")?.manufacturer.clone()).filter(|m| !m.is_empty())
+    }
+}
+
+/// Makers whose ship names start with a short form other than the maker's first word.
+/// shortcut: names as shown in the game's UI, unverified against telemetry; add one when a ship shows its maker twice.
+const SHORT_NAMES: &[&str] = &["RSI", "MISC", "C.O.", "CNOU", "Xi'an"];
+
+/// Ship name without the maker's short name in front ("Drake Marauder" → "Marauder"); it already stands in the eyebrow.
+fn model_name<'a>(name: &'a str, maker: &str) -> &'a str {
+    maker
+        .split_whitespace()
+        .next()
+        .into_iter()
+        .chain(SHORT_NAMES.iter().copied())
+        .find_map(|short| name.strip_prefix(short)?.strip_prefix(' ').filter(|rest| !rest.is_empty()))
+        .unwrap_or(name)
 }
 
 const ON_OFF: [&str; 2] = ["OFF", "ON"];
@@ -154,6 +176,11 @@ fn flight(f: &Frame) -> Option<&VehicleFlight> {
 pub fn instr(f: &Frame) -> Option<&VehicleFlightInstruments> {
     flight(f)?.instruments.as_ref()
 }
+
+/// Far from any planet: no altitude, RADAR at f32::MAX, V/S 0 and a frozen heading (seen in 5.0.4).
+pub fn in_space(f: &Frame) -> bool {
+    instr(f).is_some_and(|i| i.altitude.is_none() && i.radar_altitude >= 1e9)
+}
 fn weapons(f: &Frame) -> Option<&WeaponsFrame> {
     f.weapons.as_ref()
 }
@@ -181,13 +208,13 @@ fn deployment(s: Option<i32>) -> Option<Switch> {
 fn power(f: &Frame) -> Option<&crate::proto::v1::VehiclePowerState> {
     veh(f)?.power.as_ref()
 }
-/// Whether the ship actually runs: `powerplants` is only the toggle, which is already on in a cold ship;
-/// only a lit PWR warning lamp (nominal or a fault) shows it runs. A cold ship reported it as on.
-// shortcut: a ship that never reports its lamps always offers Flight Ready; untested against the game.
-// A cold ship already reports reactor on and the PWR lamp nominal (game 5.0.4); only flight ready powers the engines.
+/// Whether the ship runs. A cold ship already reports reactor, coolers and life support on (game 5.0.4);
+/// only flight ready powers the rest. Engines alone are not enough: with them switched off the ship still
+/// runs and Flight Ready does nothing, so Power off must stay.
+// shortcut: assumes a cold ship has sensors, shields and weapons off; untested for ships without them.
 fn running(f: &Frame) -> Option<bool> {
     let p = power(f)?;
-    Some(p.powerplants && p.engines)
+    Some(p.powerplants && (p.engines || p.sensors || p.shield_generators || p.weapons))
 }
 pub fn distance(m: f64) -> String {
     if m >= 1.0e9 {
@@ -309,7 +336,7 @@ fn ship() -> Vec<Tile> {
     vec![
         wide("Vehicle", |f| {
             let v = veh(f)?;
-            Some(format!("{}\n{}", v.name, v.manufacturer))
+            Some(model_name(&v.name, &v.manufacturer).to_string())
         }),
         // The game reports only on/off per system group, no power distribution.
         widget("Power", Widget::Power, 3, 1),
@@ -539,6 +566,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn model_name_drops_the_makers_short_name() {
+        assert_eq!(model_name("Drake Marauder", "Drake Interplanetary"), "Marauder");
+        assert_eq!(model_name("Gladius", "Aegis Dynamics"), "Gladius");
+        assert_eq!(model_name("Drakefire", "Drake Interplanetary"), "Drakefire");
+        assert_eq!(model_name("Drake", "Drake Interplanetary"), "Drake");
+        assert_eq!(model_name("Cutlass", ""), "Cutlass");
+        assert_eq!(model_name("RSI Constellation Andromeda", "Roberts Space Industries"), "Constellation Andromeda");
+        assert_eq!(model_name("MISC Hull A", "Musashi Industrial & Starflight Concern"), "Hull A");
+        assert_eq!(model_name("C.O. Mustang Alpha", "Consolidated Outland"), "Mustang Alpha");
+        assert_eq!(model_name("Xi'an Nox", "Aopoa"), "Nox");
+    }
+
+    #[test]
     fn ignition_turns_into_power_off_once_the_reactor_runs() {
         use crate::proto::v1::{VehicleFrame, VehiclePowerState};
         let start = tiles(PageId::Pilot).into_iter().find(|t| t.action == Some("v_flightready")).unwrap();
@@ -554,6 +594,10 @@ mod tests {
         (power.powerplants, power.coolers, power.life_support) = (true, true, true);
         assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
         f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power.as_mut().unwrap().engines = true;
+        assert_eq!(start.current(&f), ("Power off", Some(POWER_OFF)));
+        // engines switched off in a running ship: still Power off
+        let power = f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power.as_mut().unwrap();
+        (power.engines, power.sensors) = (false, true);
         assert_eq!(start.current(&f), ("Power off", Some(POWER_OFF)));
         assert!(all_actions().contains(&POWER_OFF));
     }

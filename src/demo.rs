@@ -361,8 +361,9 @@ impl Sim {
                     spool_ratio: 1.0,
                     calibration_ratio: 1.0,
                     destination: Some(name("ArcCorp")),
-                    eta_seconds: Some(42.0),
-                    remaining_distance_m: Some(3.2e10 * wave(60.0) as f64),
+                    // a 60 s jump over 32 Gm, repeating, so the widgets can derive a speed
+                    eta_seconds: Some(60.0 * (1.0 - (t / 60.0).fract())),
+                    remaining_distance_m: Some(3.2e10 * (1.0 - (t / 60.0).fract()) as f64),
                 }),
             }),
         });

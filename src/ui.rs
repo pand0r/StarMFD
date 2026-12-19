@@ -76,8 +76,8 @@ pub struct App {
     seq: (Option<u64>, f64),
     show_debug: bool,
     monitor: Monitor,
-    /// Current context and when it began, for the panels' reboot animation.
-    switch: (Context, f64),
+    /// Current context, front page and when they began, for the panels' reboot animation.
+    switch: (Context, PageId, f64),
 }
 
 /// Desktop only: game connection, demo simulator, self-update and the web server for the iPad.
@@ -205,7 +205,7 @@ impl App {
                 m.smooth = get("smooth").as_deref() == Some("1");
                 m
             },
-            switch: (Context::Offline, f64::NEG_INFINITY),
+            switch: (Context::Offline, PageId::Status, f64::NEG_INFINITY),
         }
     }
 
@@ -317,8 +317,10 @@ impl eframe::App for App {
 
         let (th, _) = self.fader.update(Self::theme_for(frame.as_ref()), now);
         let current = context::context(frame.as_ref());
-        if current != self.switch.0 {
-            self.switch = (current, now);
+        // the front page changes on an operator mode switch too (flight ↔ scan)
+        let front = context::pages(frame.as_ref())[0];
+        if (current, front) != (self.switch.0, self.switch.1) {
+            self.switch = (current, front, now);
         }
         self.apply_visuals(&ctx, &th);
         #[cfg(not(target_arch = "wasm32"))]
@@ -383,9 +385,13 @@ impl eframe::App for App {
                         self.panel(ui, i, &pages, &th, frame.as_ref(), stale, now);
                     });
                     // panels reboot one after another
-                    let k = ((now - self.switch.1) as f32 - i as f32 * REBOOT_STAGGER) / REBOOT_TIME;
+                    let k = ((now - self.switch.2) as f32 - i as f32 * REBOOT_STAGGER) / REBOOT_TIME;
                     if k < 1.0 {
-                        reboot(ui.painter(), rect, &th, tr(self.switch.0.label()), k.max(0.0));
+                        let label = match self.switch.1 {
+                            PageId::Mining | PageId::Salvage | PageId::Scanning => self.switch.1.label(),
+                            _ => self.switch.0.label(),
+                        };
+                        reboot(ui.painter(), rect, &th, tr(label), k.max(0.0));
                         ctx.request_repaint();
                     }
                 }
@@ -867,7 +873,8 @@ impl App {
                 }
             }
             _ => {
-                p.text(inner.left_top(), Align2::LEFT_TOP, &label, small.clone(), fade(th.primary));
+                // long makers ("Musashi Industrial & Starflight Concern") shrink instead of being cut off
+                widgets::text_in(&p, inner.left_top(), Align2::LEFT_TOP, &label, small.size, inner.width(), FontId::proportional, fade(th.primary));
                 if switchy || busy {
                     // status LED: grows a halo when switching on, blinks amber while in between
                     let led = pos2(inner.right() - 5.0, inner.top() + small.size / 2.0);
@@ -905,11 +912,20 @@ impl App {
                     value_rect.max.x -= side + 6.0;
                 }
                 let text_col = fade(if matches!(state, Some(Switch::Moving { .. })) { th.warn } else { th.text });
+                // second eyebrow right above the value (the vehicle's maker)
+                let sub = t.eyebrow(f).map(|s| if th.uppercase { s.to_uppercase() } else { s });
+                let sub_h = if sub.is_some() { small.size + 2.0 } else { 0.0 };
                 let draw = |text: String, alpha: f32, dy: f32| {
                     let lines = text.lines().count().max(1) as f32;
                     let size = ((h * 0.3) / lines.sqrt()).clamp(12.0, 36.0);
-                    let g = fit(&p, text, size, value_rect, text_col.gamma_multiply(alpha), lines <= 1.0);
-                    p.galley(pos2(value_rect.left(), value_rect.center().y - g.size().y / 2.0 + dy), g, text_col);
+                    let area = Rect::from_min_max(pos2(value_rect.left(), value_rect.top() + sub_h), value_rect.max);
+                    let g = fit(&p, text, size, area, text_col.gamma_multiply(alpha), lines <= 1.0);
+                    let top = (value_rect.center().y - (g.size().y + sub_h) / 2.0 + sub_h).max(area.top()) + dy;
+                    if let Some(s) = &sub {
+                        let col = fade(th.primary).gamma_multiply(0.75 * alpha);
+                        widgets::text_in(&p, pos2(area.left(), top - sub_h), Align2::LEFT_TOP, s, small.size, area.width(), FontId::proportional, col);
+                    }
+                    p.galley(pos2(area.left(), top), g, text_col);
                 };
                 // cross-fade: the old value slides up and out, the new one in from below
                 const FADE: f32 = 0.25;
@@ -1334,10 +1350,7 @@ fn flip(p: &egui::Painter, off: egui::ImageSource<'_>, on: egui::ImageSource<'_>
     }
 }
 
-/// Ease-out cubic, 0..1.
-fn ease(k: f32) -> f32 {
-    1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
-}
+use crate::widgets::ease;
 
 fn has_value(t: &Tile, f: &Frame) -> bool {
     match t.kind {
