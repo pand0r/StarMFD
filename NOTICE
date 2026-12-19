@@ -1,0 +1,8 @@
+StarMFD
+
+This product includes software developed by Cloud Imperium Games
+(Star Citizen SDK: sc-telemetry-client, sc-telemetry-proto, sc-telemetry-mock),
+used unmodified as git dependencies at tag sc-5.0.4.
+The Star Citizen Developer Terms and Licence in
+LICENSES/LicenseRef-StarCitizen-Developer-Terms.txt covers those crates.
+No Cloud Imperium Games artwork, logos or fonts are included.
