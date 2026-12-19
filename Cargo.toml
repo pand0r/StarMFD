@@ -2,12 +2,15 @@
 name = "starmfd"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/pand0r/StarMFD"
 
 [dependencies]
 eframe = { version = "0.38.1", features = ["persistence"] }
 egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
 sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
 sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
+self_update = { version = "1.4", default-features = false, features = ["ureq", "rustls", "github", "archive-zip", "compression-zip-deflate", "checksums"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "time", "sync", "macros"] }
 
 [dev-dependencies]

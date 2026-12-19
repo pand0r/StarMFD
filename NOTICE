@@ -1,5 +1,8 @@
 StarMFD
 
+StarMFD's own source code is licensed under the MIT License (LICENSE).
+The third-party parts below keep their own terms.
+
 This product includes software developed by Cloud Imperium Games
 (Star Citizen SDK: sc-telemetry-client, sc-telemetry-proto, sc-telemetry-mock),
 used unmodified as git dependencies at tag sc-5.0.4.

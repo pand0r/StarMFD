@@ -9,6 +9,7 @@ mod pages;
 mod telemetry;
 mod theme;
 mod ui;
+mod update;
 mod widgets;
 
 fn main() -> eframe::Result {

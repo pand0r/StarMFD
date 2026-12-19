@@ -1,59 +1,106 @@
-# StarMFD
+<p align="center">
+  <img src="docs/banner.svg" alt="StarMFD – multi-function displays for Star Citizen" width="100%">
+</p>
 
-MFD-Anzeige für Star Citizen auf einem zweiten Bildschirm, Tablet-Monitor oder Touch-Display. Bedienung mit Maus oder Touch, im Fenster oder im Vollbild.
+<p align="center">
+  <a href="https://github.com/pand0r/StarMFD/releases/latest"><img src="https://img.shields.io/github/v/release/pand0r/StarMFD?style=for-the-badge&labelColor=050A14&color=5AA9FF&label=release" alt="Latest release"></a>
+  <a href="https://github.com/pand0r/StarMFD/releases"><img src="https://img.shields.io/github/downloads/pand0r/StarMFD/total?style=for-the-badge&labelColor=050A14&color=3FE0B0" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-windows-FFC233?style=for-the-badge&labelColor=050A14" alt="Windows">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-B98CFF?style=for-the-badge&labelColor=050A14" alt="MIT"></a>
+</p>
 
-> This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.
+<p align="center">
+  <b>Turn a second screen, tablet monitor or touch display into the cockpit panels of your ship.</b><br>
+  StarMFD reads the game's official local telemetry, knows what you are doing and shows the right MFD pages –<br>
+  tap a tile and it flips the switch in the game.
+</p>
 
-## Was es tut
+<p align="center"><sub>This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.</sub></p>
 
-- Liest die offizielle lokale Telemetrie des Spiels (`127.0.0.1:2942`) über das Star Citizen SDK.
-- Erkennt, was du gerade tust (zu Fuß, EVA, Pilot, Fahrer, Schütze, Crew, Mining/Salvage/Scan), und zeigt passende Seiten: SELF, SOZIAL, PILOT, FAHRT, SCHIFF, WAFFEN, IFCS, MINING, SALVAGE, SCAN.
-- Schaltet Dinge im Spiel (Fahrwerk, Power, Lichter, Quantum, IFCS, Emotes …), aber nur, wenn du eine Kachel antippst, und nur Aktionen, die das Spiel freigibt. Selbstzerstörung und Schleudersitz werden nie angeboten.
-- Das Aussehen folgt dem Hersteller des Fahrzeugs, in dem du sitzt. Zu Fuß ist es neutral im Stil des HUD. Farben und Formen sind eigene Annäherungen, keine Spielgrafiken.
-- Das Layout passt sich der Fenstergröße an: 1 bis 3 MFDs nebeneinander (oder fest 1), die Kachelgröße wächst mit.
-- Grafische Instrumente (Schildflächen, Tacho, Kompass, Vitalringe, EKG …) und die offiziellen Icons aus dem Spiel.
-- Sprache wählbar über ⚙: Englisch (Standard) oder Deutsch.
-- Debug-Seite (über ⚙ zuschaltbar): FPS (optional × 2 für Smooth Motion), Frame-Zeiten, VRAM, Ping, Paketverlust, Server-FPS, Shard. Braucht im Spiel „Game Telemetry Debug Info“ bzw. `server.game.telemetry.debug.displayinfo = 1`.
-- Server-Crash-Verdacht: Aus Server-FPS, eingefrorenen Server-Werten, ausbleibenden Daten, Ping und Paketverlust schätzt die App, ob der Server gerade abstürzt, und warnt in der Statusleiste. Das ist eine Heuristik, kein Signal vom Spiel.
-- Die Telemetrie verlässt deinen PC nicht.
+<p align="center">
+  <img src="docs/screenshots/pilot.png" alt="Three MFDs side by side while piloting an Aegis ship" width="100%">
+</p>
 
-## Einrichten
+## ◢ Features
 
-1. In der `user.cfg` im Spielordner:
-   ```
+|  |  |
+|---|---|
+| **🧭 Knows where you are** | On foot, EVA, pilot, driver, gunner, crew, mining, salvage or scanning – StarMFD detects the situation and brings up the matching pages: SELF, SOCIAL, PILOT, DRIVE, SHIP, WEAPONS, IFCS, MINING, SALVAGE, SCAN. |
+| **👆 Touch to act** | Landing gear, power, lights, quantum, IFCS, doors, emotes … one tap sends the action to the game. Only actions the game allows are shown, and only when *you* press them. Self-destruct and eject are never offered. |
+| **🎨 Looks like your ship** | The colours and shapes follow the manufacturer of the vehicle you are sitting in – Aegis, Drake, Anvil, Origin, MISC, Argo and many more. On foot you get a neutral HUD look. |
+| **📟 Real instruments** | Shield faces, speed and altitude, compass, fuel bars, warning lamps, quantum spool, vitals rings and a calm heart-rate line – drawn live, not just numbers. |
+| **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Run several windows with their own profile on several monitors. |
+| **🛰️ Server watch** | Optional debug page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
+| **⬆️ Updates itself** | Checks GitHub for a new release at start. One click downloads it, replaces the app and restarts. |
+| **🔒 Stays on your PC** | Telemetry is read from `127.0.0.1` and never leaves your computer. |
+
+## ◢ Gallery
+
+| | |
+|:---:|:---:|
+| <img src="docs/screenshots/onfoot.png" alt="On foot: vitals, pulse, location and emotes"><br><sub>**On foot** – vitals, pulse, location, emotes</sub> | <img src="docs/screenshots/mining.png" alt="Mining in an Argo ship"><br><sub>**Mining** – the operator mode moves its page to the front</sub> |
+| <img src="docs/screenshots/gunner.png" alt="Gunner seat in a Crusader ship"><br><sub>**Gunner** – weapons, gimbal and fire modes</sub> | <img src="docs/screenshots/server.png" alt="Drake ship with server crash warning"><br><sub>**Server watch** – crash suspicion in the status bar</sub> |
+
+<p align="center">
+  <img src="docs/screenshots/touch.png" alt="Single MFD on a narrow portrait touch display" width="360"><br>
+  <sub><b>Portrait touch display</b> – one MFD, large tiles</sub>
+</p>
+
+## ◢ Quick start
+
+1. **Download** the latest `starmfd-…-windows-msvc.zip` from [Releases](https://github.com/pand0r/StarMFD/releases/latest), unzip it anywhere and run `starmfd.exe`.
+   <sub>The app is not code-signed, so Windows SmartScreen may ask once: *More info → Run anyway*.</sub>
+2. **Enable telemetry** in the game, either in the options or in `user.cfg` in your game folder:
+   ```ini
    server.game.telemetry.enabled = 1
    server.game.telemetry.trigger.actions.enabled = 1
+   # optional, for the debug page:
+   server.game.telemetry.debug.displayinfo = 1
    ```
-2. Spiel starten, Passphrase unter *Options > Comms, FOIP, VR & Head Tracking* kopieren.
-3. StarMFD starten, über ⚙ die Passphrase eintragen und *Verbinden* drücken.
+3. **Connect:** start the game, copy the passphrase from *Options › Comms, FOIP, VR & Head Tracking*, paste it in StarMFD under ⚙ and press *Connect*.
 
-Ohne Spiel ausprobieren: `starmfd --demo` (oder ⚙ > Demo-Modus, dort Situation und Hersteller wählen).
+No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo mode* and pick a situation and a manufacturer.
 
-## Bedienung
+## ◢ Usage
 
 | | |
 |---|---|
-| Vollbild | F11 oder Button *VOLLBILD*, Start mit `--fullscreen` |
-| MFDs im Fenster | ⚙ > *Auto (1–3)* oder *1* |
-| Mehrere Fenster/Monitore | `starmfd --profile links`, `starmfd --profile rechts` … jedes Profil speichert eigene Einstellungen und Fensterposition |
-| Halten | Haltbare Aktionen (Ping, Scan) senden die Haltedauer mit |
+| Fullscreen | `F11`, the *FULLSCREEN* button, or start with `--fullscreen` |
+| MFDs per window | ⚙ › *Auto (1–3)* or *1* |
+| Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position |
+| Hold actions | Holdable actions (ping, scan) send how long you held the tile |
+| Language | ⚙ › English or Deutsch |
+| Debug page | ⚙ › *Debug info* (optionally × 2 FPS for Smooth Motion / frame generation) |
 
-Einstellungen liegen im eframe-Profilordner (`%APPDATA%\StarMFD…`). Die Passphrase steht dort im Klartext, so wie das Spiel sie auch in seinem Profil ablegt.
+## ◢ Updates
 
-## Bauen
+StarMFD asks GitHub for the latest release once at start. When a newer version exists, an **UPDATE vX.Y.Z** button appears in the status bar. Click it, wait a moment, then press **RESTART**. The check can be switched off under ⚙ › *Updates*. Downloads are verified against the checksum GitHub publishes for the release file.
 
-Voraussetzungen: Rust ≥ 1.88 und `protoc` (Protobuf-Compiler) im `PATH`, z. B. `winget install Google.Protobuf`.
+## ◢ Privacy
 
-```
+- Game telemetry is read from the game on your own PC (`127.0.0.1:2942`) and never sent anywhere.
+- The only outside connection is the update check to `api.github.com` (and the download from GitHub when you click update). It sends nothing about you or the game. You can turn it off.
+- Settings, including the passphrase, are stored in plain text in `%APPDATA%\StarMFD…`, just as the game stores it in its own profile.
+
+## ◢ Build from source
+
+You need Rust ≥ 1.88 and `protoc` (the Protobuf compiler) in your `PATH`, e.g. `winget install Google.Protobuf`.
+
+```sh
 cargo run --release -- --demo
 cargo test
 ```
 
-## Lizenz
+**Releasing:** bump `version` in `Cargo.toml`, commit, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The [release workflow](.github/workflows/release.yml) builds `starmfd.exe` on Windows and publishes it as a GitHub release, where every installed copy will find it.
 
-Nutzt die Crates des [Star Citizen SDK](https://github.com/cig-oss/starcitizen-sdk) unter den *Star Citizen Developer Terms and Licence* (siehe `LICENSES/` und `NOTICE`): kostenlos, nicht-kommerziell, nur für Star-Citizen-Projekte.
+## ◢ License & credits
 
-- `assets/icons/`: offizielle Star-Citizen-Icons aus dem StarDeck-Plugin, unter der CIG-Asset-Lizenz (`assets/icons/LICENSE.md`). Sie dürfen nur in kostenloser Software für Star Citizen verwendet und nicht einzeln weitergegeben werden. Für unsere Kopien sind sie umbenannt und weiß eingefärbt.
-- `assets/fonts/`: Orbitron und Saira Condensed unter der SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).
+- StarMFD's own code: [MIT](LICENSE).
+- Uses the crates of the [Star Citizen SDK](https://github.com/cig-oss/starcitizen-sdk) under the *Star Citizen Developer Terms and Licence* (see [`LICENSES/`](LICENSES) and [`NOTICE`](NOTICE)): free, non-commercial, for Star Citizen projects only.
+- `assets/icons/`: official Star Citizen icons from the StarDeck plugin under the CIG asset licence ([`assets/icons/LICENSE.md`](assets/icons/LICENSE.md)). They may only be used in free software for Star Citizen and must not be redistributed on their own. Our copies are renamed and recoloured white.
+- `assets/fonts/`: Orbitron and Saira Condensed under the SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt)).
+- Theme colours and shapes are our own approximations, not game graphics. No CIG or manufacturer logos are included.
 
-Support und Datenschutz-Kontakt: *bitte vor einer Veröffentlichung eintragen* (von der Lizenz für Tools gefordert, die sich mit dem Spiel verbinden).
+## ◢ Support
+
+Questions, bugs, ideas or privacy concerns: please open an [issue](https://github.com/pand0r/StarMFD/issues).

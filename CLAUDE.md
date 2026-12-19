@@ -26,6 +26,7 @@ Desktop-App (Rust, eframe/egui 0.38) für Maus und Touch, die Star-Citizen-MFDs 
 | `demo.rs` | `Sim`: Szenarien, reagiert auf Aktionen (inkl. Zwischenzustände, Reaktor-Start). |
 | `i18n.rs` | `tr()`: Texte stehen auf Deutsch im Code, Englisch kommt aus einer Tabelle. |
 | `icons.rs` | Aktion bzw. Label → eingebettetes SVG (`include_image!`). |
+| `update.rs` | Selbst-Update über GitHub-Releases (`self_update`): Check beim Start im Hintergrund, Installation per Klick in der Statusleiste, Neustart. Nicht in Debug-Builds. |
 
 ## Telemetrie: Fakten aus dem SDK (Tag `sc-5.0.4`)
 
@@ -63,7 +64,8 @@ Desktop-App (Rust, eframe/egui 0.38) für Maus und Touch, die Star-Citizen-MFDs 
 - Nur kostenlos und nicht-kommerziell, nur für Star Citizen. Eigener Name, keine CIG-Logos und keine Herstellerlogos.
 - In der README steht die Zeile „unofficial and independent“. Lizenztexte liegen in `LICENSES/`, Hinweise in `NOTICE`.
 - Tools, die sich mit dem Spiel verbinden, dürfen nur dokumentierte, vom Spieler ausgelöste Befehle senden; Telemetrie bleibt lokal.
-- **Offen:** Support- und Datenschutz-Kontakt in der README eintragen, bevor die App veröffentlicht wird.
+- Support- und Datenschutz-Kontakt: GitHub Issues (steht in der README). Keine private E-Mail eintragen.
+- Eigener Code steht unter MIT (`LICENSE`); die CIG-Bedingungen gelten zusätzlich für SDK und Icons.
 - Icons und Schriften: siehe `assets/CLAUDE.md`.
 
 ## egui/eframe 0.38: Eigenheiten
@@ -71,6 +73,14 @@ Desktop-App (Rust, eframe/egui 0.38) für Maus und Touch, die Star-Citizen-MFDs 
 - `App::ui(&mut self, ui, frame)` statt `update`; Panels mit `egui::Panel::bottom(..).show(ui, ..)`; `Id::unique` statt des deprecated `Id::new`; `ui.scope_id()` statt `ui.id()`.
 - Fullscreen nur bei Änderung senden (`ViewportCommand::Fullscreen`); jeden Frame gesendet stört es Fenster und Eingaben.
 - Eigene Schriftfamilie `"display"` (Orbitron) mit Fallback auf die Body-Kette, damit Zeichen wie °, ›, — und ● weiter rendern. Icons über `egui_extras::install_image_loaders` (Feature `svg`), weiße SVGs per `tint` eingefärbt.
+
+## Repo, Releases, Updates
+
+- Repo: `https://github.com/pand0r/StarMFD` (öffentlich), Branch `main`.
+- Release: Version in `Cargo.toml` erhöhen, committen, `git tag vX.Y.Z`, Tag pushen. `.github/workflows/release.yml` prüft Tag == Cargo-Version, testet, baut und veröffentlicht `starmfd-vX.Y.Z-x86_64-pc-windows-msvc.zip` (exe im Zip-Root).
+- `self_update` wählt das Asset über das Target-Triple im Namen und vergleicht Semver (führendes `v` erlaubt). Asset-Namen und Zip-Aufbau deshalb nicht ändern, sonst finden installierte Kopien kein Update mehr.
+- Die exe ist nicht signiert (SmartScreen-Hinweis beim ersten Start).
+- README-Screenshots: `docs/screenshots/`, Banner `docs/banner.svg` (Orbitron eingebettet). Neue Screenshots wie unten beschrieben per `PrintWindow`.
 
 ## Arbeitsweise und Stolpersteine (Windows)
 
@@ -87,4 +97,3 @@ Desktop-App (Rust, eframe/egui 0.38) für Maus und Touch, die Star-Citizen-MFDs 
 - Betrieb mit dem echten Spiel (Kontextwechsel, Aktionen, Zwischenzustände, Debug-Werte) ist ungetestet.
 - Die Crash-Heuristik ist nicht kalibriert.
 - Theme-Überschreibungen pro Schiff (`class_name`) und ein Seiten-Editor sind bewusst nicht gebaut.
-- Kein Git-Remote.

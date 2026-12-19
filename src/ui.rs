@@ -16,6 +16,7 @@ use crate::icons;
 use crate::demo::{Scenario, Sim};
 use crate::pages::{self, Kind, PageId, Switch, Tile};
 use crate::telemetry::Session;
+use crate::update::{self, Updater};
 use crate::theme::{self, Corner, Fader, Theme};
 use crate::widgets::{self, display};
 
@@ -56,6 +57,8 @@ pub struct App {
     downed: bool,
     show_debug: bool,
     monitor: Monitor,
+    check_updates: bool,
+    updater: Updater,
 }
 
 const DEFAULT_ADDR: &str = "127.0.0.1:2942";
@@ -76,6 +79,11 @@ impl App {
         let passphrase = get("passphrase").unwrap_or_default();
         let demo = opts.demo || get("demo").as_deref() == Some("1");
         let session = Self::connect(&rt, &sim, demo, &addr, &passphrase).0;
+        let check_updates = get("updates").as_deref() != Some("0");
+        let updater = Updater::new();
+        if check_updates {
+            updater.check();
+        }
         Self {
             rt,
             session,
@@ -98,6 +106,8 @@ impl App {
                 m.smooth = get("smooth").as_deref() == Some("1");
                 m
             },
+            check_updates,
+            updater,
         }
     }
 
@@ -165,6 +175,7 @@ impl eframe::App for App {
         storage.set_string("lang", if i18n::is_german() { "de" } else { "en" }.into());
         storage.set_string("debug", if self.show_debug { "1" } else { "0" }.into());
         storage.set_string("smooth", if self.monitor.smooth { "1" } else { "0" }.into());
+        storage.set_string("updates", if self.check_updates { "1" } else { "0" }.into());
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -317,6 +328,28 @@ impl App {
                         let fs = tr(if self.fullscreen { "FENSTER" } else { "VOLLBILD" });
                         if ui.add(egui::Button::new(big(fs)).min_size(vec2(44.0, 34.0))).clicked() {
                             self.fullscreen = !self.fullscreen;
+                        }
+                        let label = match self.updater.state() {
+                            update::State::Available(v) => Some((format!("UPDATE v{v}"), String::new())),
+                            update::State::Installing => Some((tr("UPDATE …").to_string(), String::new())),
+                            update::State::Ready => Some((tr("NEU STARTEN").to_string(), String::new())),
+                            update::State::Failed(e) => Some((tr("UPDATE FEHLGESCHLAGEN").to_string(), e)),
+                            update::State::Idle => None,
+                        };
+                        if let Some((text, err)) = label {
+                            let b = egui::Button::new(egui::RichText::new(text).strong().color(th.bg)).fill(th.accent).min_size(vec2(44.0, 34.0));
+                            let resp = ui.add(b);
+                            let resp = if err.is_empty() { resp } else { resp.on_hover_text(err) };
+                            if resp.clicked() {
+                                match self.updater.state() {
+                                    update::State::Available(_) | update::State::Failed(_) => self.updater.install(),
+                                    update::State::Ready => match update::restart() {
+                                        Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                                        Err(e) => self.message = Some((e.to_string(), now)),
+                                    },
+                                    _ => {}
+                                }
+                            }
                         }
                     });
                 });
@@ -767,6 +800,14 @@ impl App {
                     if ui.checkbox(&mut self.demo, tr("ohne Spiel")).changed() {
                         reconnect = true;
                     }
+                    ui.end_row();
+                    ui.label("Updates");
+                    ui.horizontal(|ui| {
+                        if ui.checkbox(&mut self.check_updates, tr("beim Start suchen")).changed() && self.check_updates {
+                            self.updater.check();
+                        }
+                        ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).weak());
+                    });
                     ui.end_row();
                     if self.demo {
                         let mut sim = self.sim.lock().unwrap();

@@ -205,6 +205,9 @@ fn english(de: &str) -> Option<&'static str> {
         "anzeigen (FPS, Server, Netzwerk)" => "show (FPS, server, network)",
         "Smooth Motion aktiv (FPS × 2)" => "Smooth Motion on (FPS × 2)",
         "Server-Crash" => "Server crash",
+        "NEU STARTEN" => "RESTART",
+        "UPDATE FEHLGESCHLAGEN" => "UPDATE FAILED",
+        "beim Start suchen" => "check at startup",
         _ => return None,
     })
 }
