@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="1254" height="1254">
+<title>StarMFD</title>
+<rect width="1254" height="1254" rx="245" fill="#050A14"/>
+<g fill="none" stroke="#0087ff">
+<path stroke-width="61" d="M528 1114 A497 497 0 0 1 144 510 M151 482 A497 497 0 0 1 887 203 M1055 374 A497 497 0 0 1 726 1114"/>
+<path stroke-width="31" d="M627 120V256 M125 627H273 M1128 627H981 M273 273L372 372 M954 300L882 372"/>
+</g>
+<path fill="#ffc233" d="M1025 105L1052 216 1157 243 1052 270 1025 375 998 270 893 243 998 216Z"/>
+<path fill="#b3dfff" d="M627 294L935 950 627 822 319 950Z"/>
+<path fill="#50afff" d="M573 620H681L935 950 627 822 319 950Z"/>
+<path fill="#005df4" d="M627 720L935 950 627 822 319 950Z"/>
+<path fill="#fff" d="M627 294L681 620 627 811 573 620Z"/>
+</svg>
