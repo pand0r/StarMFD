@@ -81,12 +81,12 @@ pub fn for_tile(t: &Tile, action: Option<&str>) -> Option<ImageSource<'static>> 
         }
         "emote_sit" => icon!("emote_user"),
         // read-only tiles, keyed by their label
-        "Körper" => icon!("temperature"),
-        "Strahlung" => icon!("radiation"),
-        "Ort" => icon!("location"),
+        "Body" => icon!("temperature"),
+        "Radiation" => icon!("radiation"),
+        "Location" => icon!("location"),
         "CrimeStat" => icon!("crimestat"),
-        "Atembar" => icon!("oxygen"),
-        "Schwerkraft" => icon!("gravity"),
+        "Breathable" => icon!("oxygen"),
+        "Gravity" => icon!("gravity"),
         _ => return None,
     })
 }
@@ -104,7 +104,7 @@ mod tests {
             let t = all.iter().find(|t| t.action == Some(key)).expect(key);
             assert!(for_tile(t, t.action).is_some(), "{key}");
         }
-        let body = all.iter().find(|t| t.label == "Körper").unwrap();
+        let body = all.iter().find(|t| t.label == "Body").unwrap();
         assert!(for_tile(body, None).is_some());
     }
 }

@@ -204,7 +204,7 @@ fn shields(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     }
     if let Some(h) = v.health {
         let at = pos2(body.left(), body.bottom());
-        p.text(at, Align2::LEFT_BOTTOM, format!("{} {:.0}%", tr("HÜLLE"), h * 100.0), font(s.small), level_col(th, h));
+        p.text(at, Align2::LEFT_BOTTOM, format!("{} {:.0}%", tr("HULL"), h * 100.0), font(s.small), level_col(th, h));
     }
 }
 
@@ -298,7 +298,7 @@ fn heading(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         if d % 30 == 0 {
             let name = match d.rem_euclid(360) {
                 0 => "N".to_string(),
-                90 => "O".to_string(),
+                90 => "E".to_string(),
                 180 => "S".to_string(),
                 270 => "W".to_string(),
                 n => format!("{:02}", n / 10),
@@ -376,10 +376,10 @@ fn warnings(p: &Painter, body: Rect, f: &Frame, th: &Theme, now: f64) {
 fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let Some(q) = veh(f).and_then(|v| v.quantum_travel.as_ref()) else { return };
     let (state, col) = match q.state() {
-        QuantumTravelState::Off => ("AUS", th.text.gamma_multiply(0.5)),
-        QuantumTravelState::Idle => ("BEREIT", th.primary),
-        QuantumTravelState::Aligning => ("AUSRICHTEN", th.warn),
-        QuantumTravelState::Traveling => ("SPRUNG", th.accent),
+        QuantumTravelState::Off => ("OFF", th.text.gamma_multiply(0.5)),
+        QuantumTravelState::Idle => ("READY", th.primary),
+        QuantumTravelState::Aligning => ("ALIGNING", th.warn),
+        QuantumTravelState::Traveling => ("TRAVELLING", th.accent),
         QuantumTravelState::Cooldown => ("COOLDOWN", th.warn),
         _ => ("—", th.text),
     };
@@ -389,7 +389,7 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let bar_h = (body.height() * 0.07).clamp(3.0, 7.0);
     let row = label.max(bar_h) + 3.0;
     let bars_top = body.bottom() - 2.0 * row;
-    for (k, (name, v)) in [("SPOOL", q.spool_ratio), ("KAL", q.calibration_ratio)].iter().enumerate() {
+    for (k, (name, v)) in [("SPOOL", q.spool_ratio), ("CAL", q.calibration_ratio)].iter().enumerate() {
         let y = bars_top + k as f32 * row + row / 2.0;
         p.text(pos2(body.left(), y), Align2::LEFT_CENTER, tr(name), font(label), th.primary);
         let r = Rect::from_min_max(pos2(body.left() + label * 4.0, y - bar_h / 2.0), pos2(body.right(), y + bar_h / 2.0));
@@ -462,10 +462,10 @@ fn weapons(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
 fn vitals(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let Some(v) = actor(f).and_then(|a| a.vitals.as_ref()) else { return };
     let rings: Vec<(&str, f32)> = [
-        ("GESUNDHEIT", v.health.as_ref()),
+        ("HEALTH", v.health.as_ref()),
         ("O2", v.oxygen.as_ref()),
         ("HUNGER", v.hunger.as_ref()),
-        ("DURST", v.thirst.as_ref()),
+        ("THIRST", v.thirst.as_ref()),
     ]
     .into_iter()
     .filter_map(|(l, g)| g.map(|g| (l, ratio(g))))
@@ -547,14 +547,14 @@ fn pulse(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
 fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let Some(pw) = veh(f).and_then(|v| v.power.as_ref()) else { return };
     let items = [
-        ("REAKTOR", pw.powerplants),
-        ("ANTRIEB", pw.engines),
-        ("WAFFEN", pw.weapons),
-        ("KÜHLER", pw.coolers),
-        ("LEBEN", pw.life_support),
+        ("REACTOR", pw.powerplants),
+        ("ENGINES", pw.engines),
+        ("WEAPONS", pw.weapons),
+        ("COOLERS", pw.coolers),
+        ("LIFE", pw.life_support),
         ("GRAV", pw.gravity_generators),
         ("SENSOR", pw.sensors),
-        ("SCHILD-G", pw.shield_generators),
+        ("SHIELD-G", pw.shield_generators),
         ("EMITTER", pw.shield_emitters),
     ];
     let cols = if body.width() / items.len() as f32 >= s.small * 4.5 { items.len() } else { 5 };
@@ -649,7 +649,7 @@ fn server_fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &M
     let col = if sv.fps < 1.5 { th.alert } else if sv.fps < 6.0 { th.warn } else { th.primary };
     let details = [
         format!("{:.0}–{:.0} ms", sv.min_frame_time_ms, sv.max_frame_time_ms),
-        format!("{} {}", sv.hitch_count, tr("Hänger")),
+        format!("{} {}", sv.hitch_count, tr("hitches")),
     ];
     let hist: Vec<f32> = mon.samples.iter().filter_map(|x| x.server_fps).collect();
     stat(p, body, th, s, format!("{:.1}", sv.fps), col, &details, &hist, scale(&hist, 30.0));
@@ -663,7 +663,7 @@ fn network(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Moni
     let Some(n) = debug(f).and_then(|d| d.network.as_ref()) else { return };
     let col = if n.ping_ms >= 300.0 || n.packet_loss_percent >= 5.0 { th.warn } else { th.primary };
     let details = [
-        format!("{} {:.1} %", tr("Verlust"), n.packet_loss_percent),
+        format!("{} {:.1} %", tr("Loss"), n.packet_loss_percent),
         format!("↓ {}  ↑ {}", kbit(n.bits_per_second_in), kbit(n.bits_per_second_out)),
     ];
     let hist: Vec<f32> = mon.samples.iter().filter_map(|x| x.ping).collect();
@@ -700,8 +700,8 @@ fn server_health(p: &Painter, body: Rect, th: &Theme, s: &Sizes, health: Option<
     let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
     let (text, col) = match h.level {
         Level::Ok => ("OK", th.primary),
-        Level::Strained => ("UNTER LAST", th.warn),
-        Level::Critical => ("CRASH-VERDACHT", th.alert.gamma_multiply(0.55 + 0.45 * blink)),
+        Level::Strained => ("STRAINED", th.warn),
+        Level::Critical => ("CRASH SUSPECTED", th.alert.gamma_multiply(0.55 + 0.45 * blink)),
     };
     let dot = pos2(body.left() + s.big * 0.35, body.top() + s.big * 0.55);
     p.circle_filled(dot, s.big * 0.5, col.gamma_multiply(0.2));

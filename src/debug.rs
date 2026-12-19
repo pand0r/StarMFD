@@ -22,7 +22,7 @@ pub enum Level {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Health {
     pub level: Level,
-    /// Why, as German UI texts (translated with `tr`).
+    /// Why, as UI texts (translated with `tr`).
     pub reasons: Vec<&'static str>,
 }
 
@@ -138,41 +138,41 @@ impl Monitor {
         let longer = |since: Option<f64>, secs: f64| since.is_some_and(|s| t - s >= secs);
 
         if self.server.is_some_and(|(_, at)| t - at >= FROZEN_FOR) {
-            critical.push("Server meldet keine neuen Werte");
+            critical.push("Server reports no new values");
         }
         if longer(self.dead_since, DEAD_FOR) {
-            critical.push("Server-FPS seit Sekunden nahe 0");
+            critical.push("Server FPS near 0 for seconds");
         }
         if longer(self.rx_low_since, RX_LOW_FOR) {
-            critical.push("Kaum Daten vom Server");
+            critical.push("Hardly any data from the server");
         }
         if longer(self.network_lost_since, 3.0) {
-            critical.push("Verbindung zum Server verloren");
+            critical.push("Connection to the server lost");
         }
         if self.universe.is_some_and(|(_, at)| t - at >= FROZEN_FOR) {
-            critical.push("Universums-Uhr steht");
+            critical.push("Universe clock stopped");
         }
         if let Some(n) = &d.network {
             if n.packet_loss_percent >= LOSS_DEAD {
-                critical.push("Sehr hoher Paketverlust");
+                critical.push("Very high packet loss");
             } else if n.packet_loss_percent >= LOSS_HIGH {
-                strained.push("Paketverlust");
+                strained.push("Packet loss");
             }
             if n.ping_ms >= PING_HIGH {
-                strained.push("Hoher Ping");
+                strained.push("High ping");
             }
         }
         if let Some(s) = &d.server {
             if s.fps < SERVER_FPS_LOW && !longer(self.dead_since, DEAD_FOR) {
-                strained.push("Server-FPS niedrig");
+                strained.push("Low server FPS");
             }
             if s.max_frame_time_ms >= LONG_FRAME_MS {
-                strained.push("Sehr lange Server-Frames");
+                strained.push("Very long server frames");
             }
         }
         if let (Some((_, first)), Some((_, last))) = (self.hitches.front(), self.hitches.back()) {
             if last.saturating_sub(*first) >= HITCHES_PER_30S {
-                strained.push("Viele Server-Hänger");
+                strained.push("Many server hitches");
             }
         }
         Some(if !critical.is_empty() {
@@ -220,7 +220,7 @@ mod tests {
         }
         let h = m.health(12.0).unwrap();
         assert_eq!(h.level, Level::Critical);
-        assert!(h.reasons.contains(&"Server-FPS seit Sekunden nahe 0"));
+        assert!(h.reasons.contains(&"Server FPS near 0 for seconds"));
     }
 
     #[test]
@@ -229,7 +229,7 @@ mod tests {
         for k in 0..=25 {
             m.update(Some(&info(30.0, k * 1000, 200_000)), true, k as f64);
         }
-        assert!(m.health(25.0).unwrap().reasons.contains(&"Server meldet keine neuen Werte"));
+        assert!(m.health(25.0).unwrap().reasons.contains(&"Server reports no new values"));
 
         let mut m = Monitor::default();
         for k in 0..=6 {

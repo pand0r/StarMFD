@@ -25,12 +25,12 @@ impl Context {
     pub fn label(self) -> &'static str {
         match self {
             Context::Offline => "OFFLINE",
-            Context::Menu => "MENÜ",
-            Context::OnFoot => "ZU FUSS",
+            Context::Menu => "MENU",
+            Context::OnFoot => "ON FOOT",
             Context::Eva => "EVA",
             Context::Pilot => "PILOT",
-            Context::Driver => "FAHRER",
-            Context::Gunner => "SCHÜTZE",
+            Context::Driver => "DRIVER",
+            Context::Gunner => "GUNNER",
             Context::Crew => "CREW",
         }
     }

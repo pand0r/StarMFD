@@ -31,15 +31,15 @@ impl Scenario {
 
     pub fn label(self) -> &'static str {
         match self {
-            Scenario::OnFoot => "Zu Fuß",
+            Scenario::OnFoot => "On foot",
             Scenario::Eva => "EVA",
-            Scenario::Pilot => "Pilot (Schiff)",
-            Scenario::Ground => "Bodenfahrzeug",
-            Scenario::Gunner => "Schütze",
+            Scenario::Pilot => "Pilot (ship)",
+            Scenario::Ground => "Ground vehicle",
+            Scenario::Gunner => "Gunner",
             Scenario::Mining => "Mining",
             Scenario::Salvage => "Salvage",
-            Scenario::Dead => "Tot",
-            Scenario::ServerCrash => "Server-Crash",
+            Scenario::Dead => "Dead",
+            Scenario::ServerCrash => "Server crash",
         }
     }
 }

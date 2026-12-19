@@ -30,11 +30,11 @@ impl PageId {
         match self {
             PageId::Status => "STATUS",
             PageId::SelfPage => "SELF",
-            PageId::Social => "SOZIAL",
+            PageId::Social => "SOCIAL",
             PageId::Pilot => "PILOT",
-            PageId::Drive => "FAHRT",
-            PageId::Ship => "SCHIFF",
-            PageId::Weapons => "WAFFEN",
+            PageId::Drive => "DRIVE",
+            PageId::Ship => "SHIP",
+            PageId::Weapons => "WEAPONS",
             PageId::Ifcs => "IFCS",
             PageId::Mining => "MINING",
             PageId::Salvage => "SALVAGE",
@@ -92,7 +92,7 @@ impl Tile {
     /// Label and action for the current frame (only the ignition tile changes them).
     pub fn current(&self, f: &Frame) -> (&'static str, Option<&'static str>) {
         match self.kind {
-            Kind::Ignition(read) if read(f) == Some(true) => ("Ausschalten", Some(POWER_OFF)),
+            Kind::Ignition(read) if read(f) == Some(true) => ("Power off", Some(POWER_OFF)),
             _ => (self.label, self.action),
         }
     }
@@ -179,14 +179,14 @@ pub fn operator_mode_label(f: &Frame) -> Option<String> {
     s.operator_mode?;
     Some(
         match s.operator_mode() {
-            ActorOperatorMode::Flight => "FLUG",
-            ActorOperatorMode::Combat => "KAMPF",
+            ActorOperatorMode::Flight => "FLIGHT",
+            ActorOperatorMode::Combat => "COMBAT",
             ActorOperatorMode::Turret => "TURRET",
-            ActorOperatorMode::Missile => "RAKETEN",
+            ActorOperatorMode::Missile => "MISSILES",
             ActorOperatorMode::Scanning => "SCAN",
             ActorOperatorMode::Mining => "MINING",
             ActorOperatorMode::QuantumNavigation => "QUANTUM",
-            ActorOperatorMode::Refuel => "TANKEN",
+            ActorOperatorMode::Refuel => "REFUEL",
             ActorOperatorMode::Salvage => "SALVAGE",
             _ => "—",
         }
@@ -196,19 +196,19 @@ pub fn operator_mode_label(f: &Frame) -> Option<String> {
 
 // ---- tiles shared by several pages ----
 
-const OPERATOR: Tile = cycle("Modus", operator_mode_label, "v_operator_mode_cycle_forward");
-const LIGHTS: Tile = toggle("Licht", |f| veh(f).map(|v| v.lights_enabled), "v_lights");
+const OPERATOR: Tile = cycle("Mode", operator_mode_label, "v_operator_mode_cycle_forward");
+const LIGHTS: Tile = toggle("Lights", |f| veh(f).map(|v| v.lights_enabled), "v_lights");
 const POWER: Tile = toggle("Power", |f| power(f).map(|p| p.powerplants), "v_power_toggle");
 
 fn pilot() -> Vec<Tile> {
     vec![
-        widget("Schilde", Widget::Shields, 2, 2),
-        widget("Flug", Widget::Flight, 2, 2),
-        widget("Kurs", Widget::Heading, 2, 1),
-        widget("Treibstoff", Widget::Fuel, 2, 1),
-        widget("Warnungen", Widget::Warnings, 2, 1),
+        widget("Shields", Widget::Shields, 2, 2),
+        widget("Flight", Widget::Flight, 2, 2),
+        widget("Heading", Widget::Heading, 2, 1),
+        widget("Fuel", Widget::Fuel, 2, 1),
+        widget("Warnings", Widget::Warnings, 2, 1),
         Tile { action: Some("v_toggle_qdrive_engagement"), ..widget("Quantum", Widget::Quantum, 2, 1) },
-        t("Fahrwerk", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.gear)), Some("v_toggle_landing_system")),
+        t("Landing gear", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.gear)), Some("v_toggle_landing_system")),
         t(
             "Master",
             Kind::Mode(|f| {
@@ -238,43 +238,43 @@ fn pilot() -> Vec<Tile> {
 
 fn drive() -> Vec<Tile> {
     vec![
-        widget("Fahrt", Widget::Flight, 2, 2),
-        widget("Hülle", Widget::Shields, 2, 2),
-        widget("Kurs", Widget::Heading, 2, 1),
-        widget("Treibstoff", Widget::Fuel, 2, 1),
+        widget("Drive", Widget::Flight, 2, 2),
+        widget("Hull", Widget::Shields, 2, 2),
+        widget("Heading", Widget::Heading, 2, 1),
+        widget("Fuel", Widget::Fuel, 2, 1),
         LIGHTS,
         POWER,
         OPERATOR,
-        button("Türen", "v_toggle_all_doors"),
+        button("Doors", "v_toggle_all_doors"),
     ]
 }
 
 fn ship() -> Vec<Tile> {
     vec![
-        wide("Fahrzeug", |f| {
+        wide("Vehicle", |f| {
             let v = veh(f)?;
             Some(format!("{}\n{}", v.name, v.manufacturer))
         }),
         // The game reports only on/off per system group, no power distribution.
-        widget("Energie", Widget::Power, 3, 1),
+        widget("Power", Widget::Power, 3, 1),
         POWER,
-        toggle("Triebwerke", |f| power(f).map(|p| p.engines), "v_power_toggle_thrusters"),
-        toggle("Waffen", |f| power(f).map(|p| p.weapons), "v_power_toggle_weapons"),
-        toggle("Schilde", |f| power(f).map(|p| p.shield_generators), "v_power_toggle_shields"),
+        toggle("Thrusters", |f| power(f).map(|p| p.engines), "v_power_toggle_thrusters"),
+        toggle("Weapons", |f| power(f).map(|p| p.weapons), "v_power_toggle_weapons"),
+        toggle("Shields", |f| power(f).map(|p| p.shield_generators), "v_power_toggle_shields"),
         LIGHTS,
         toggle(
-            "Türen offen",
+            "Doors open",
             |f| Some(veh(f)?.doors.as_ref()?.open_state() == DoorOpenState::Opened),
             "v_toggle_all_doors",
         ),
         toggle(
-            "Türen zu",
+            "Doors locked",
             |f| Some(veh(f)?.doors.as_ref()?.lock_state() == DoorLockState::Locked),
             "v_toggle_all_doorlocks",
         ),
-        button("Ports sperren", "v_toggle_all_portlocks"),
+        button("Lock ports", "v_toggle_all_portlocks"),
         toggle(
-            "Restlicht",
+            "Night vision",
             |f| f.turret.as_ref().map(|t| t.light_amplification).or_else(|| ifcs(f).map(|s| s.flight_light_amplification)),
             "v_light_amplification_toggle",
         ),
@@ -284,29 +284,29 @@ fn ship() -> Vec<Tile> {
 
 fn weapons_page() -> Vec<Tile> {
     vec![
-        widget("Waffen", Widget::Weapons, 2, 2),
-        toggle("Gimbal fix", |f| weapons(f)?.settings.as_ref().map(|s| s.gimbals_locked), "v_weapon_gimbals_state_toggle"),
-        toggle("Gestaffelt", |f| weapons(f)?.settings.as_ref().map(|s| s.staggered_fire), "v_weapon_staggered_fire_toggle"),
-        toggle("Präz.-Linien", |f| weapons(f)?.settings.as_ref().map(|s| s.precision_lines), "v_weapon_pip_prec_line_toggle"),
+        widget("Weapons", Widget::Weapons, 2, 2),
+        toggle("Gimbal lock", |f| weapons(f)?.settings.as_ref().map(|s| s.gimbals_locked), "v_weapon_gimbals_state_toggle"),
+        toggle("Staggered", |f| weapons(f)?.settings.as_ref().map(|s| s.staggered_fire), "v_weapon_staggered_fire_toggle"),
+        toggle("Precision lines", |f| weapons(f)?.settings.as_ref().map(|s| s.precision_lines), "v_weapon_pip_prec_line_toggle"),
         toggle("Lag-PIP", |f| weapons(f)?.settings.as_ref().map(|s| s.use_lag_pips), "v_weapon_pip_toggle_lead_lag"),
-        toggle("PIP blenden", |f| weapons(f)?.settings.as_ref().map(|s| s.use_fading_pips), "v_weapon_pip_fade_toggle"),
-        toggle("UI groß", |f| weapons(f)?.settings.as_ref().map(|s| s.magnified_ui), "v_weapon_ui_scale_toggle"),
-        button("Waffenmodus", "v_set_guns_mode"),
+        toggle("Fade PIP", |f| weapons(f)?.settings.as_ref().map(|s| s.use_fading_pips), "v_weapon_pip_fade_toggle"),
+        toggle("Large UI", |f| weapons(f)?.settings.as_ref().map(|s| s.magnified_ui), "v_weapon_ui_scale_toggle"),
+        button("Guns mode", "v_set_guns_mode"),
         OPERATOR,
     ]
 }
 
 fn ifcs_page() -> Vec<Tile> {
     vec![
-        toggle("Gekoppelt", |f| avail(ifcs(f)?.ifcs_coupled.as_ref()), "v_ifcs_vector_decoupling_toggle"),
+        toggle("Coupled", |f| avail(ifcs(f)?.ifcs_coupled.as_ref()), "v_ifcs_vector_decoupling_toggle"),
         toggle("ESP", |f| avail(ifcs(f)?.ifcs_esp.as_ref()), "v_ifcs_toggle_esp"),
         toggle("G-Safe", |f| avail(ifcs(f)?.ifcs_g_safe.as_ref()), "v_ifcs_toggle_gforce_safety"),
         toggle("Limiter", |f| avail(ifcs(f)?.ifcs_speed_limiter.as_ref()), "v_ifcs_speed_limiter_toggle"),
         toggle("Prox-Assist", |f| avail(ifcs(f)?.ifcs_proximity_assist.as_ref()), "v_ifcs_proximity_assist_toggle"),
-        toggle("Stabilität", |f| avail(ifcs(f)?.ifcs_stability.as_ref()), "v_ifcs_stability_toggle"),
+        toggle("Stability", |f| avail(ifcs(f)?.ifcs_stability.as_ref()), "v_ifcs_stability_toggle"),
         toggle("Core", |f| avail(ifcs(f)?.ifcs_core.as_ref()), "v_ifcs_core_toggle"),
-        toggle("Grav.-Komp.", |f| avail(ifcs(f)?.ifcs_gravity_compensation.as_ref()), "v_ifcs_gravity_compensation_toggle"),
-        toggle("Wind-Komp.", |f| avail(ifcs(f)?.ifcs_wind_compensation.as_ref()), "v_ifcs_wind_compensation_toggle"),
+        toggle("Grav. comp.", |f| avail(ifcs(f)?.ifcs_gravity_compensation.as_ref()), "v_ifcs_gravity_compensation_toggle"),
+        toggle("Wind comp.", |f| avail(ifcs(f)?.ifcs_wind_compensation.as_ref()), "v_ifcs_wind_compensation_toggle"),
         toggle("Command", |f| avail(ifcs(f)?.ifcs_command_behaviour.as_ref()), "v_ifcs_command_toggle"),
         flag("Cruise", |f| avail(ifcs(f)?.ifcs_cruise_mode.as_ref())),
         toggle("Adv. HUD", |f| ifcs(f).map(|s| s.advanced_hud_enabled_scm), "v_flight_advanced_hud_toggle"),
@@ -318,16 +318,16 @@ fn ifcs_page() -> Vec<Tile> {
 
 fn self_page() -> Vec<Tile> {
     vec![
-        widget("Vitalwerte", Widget::Vitals, 2, 2),
-        widget("Puls", Widget::Pulse, 2, 1),
-        text("Körper", |f| {
+        widget("Vitals", Widget::Vitals, 2, 2),
+        widget("Pulse", Widget::Pulse, 2, 1),
+        text("Body", |f| {
             actor(f)?.vitals.as_ref()?.body_temperature.as_ref().map(|g| format!("{:.1} °C", g.current))
         }),
-        text("Außen", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.0} °C", e.external_temperature))),
-        text("Strahlung", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.2}", e.ambient_radiation_rate))),
-        flag("Atembar", |f| actor(f)?.environment.as_ref().map(|e| e.breathable_atmosphere)),
-        text("Schwerkraft", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} G", v.gravity))),
-        wide("Ort", |f| {
+        text("Outside", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.0} °C", e.external_temperature))),
+        text("Radiation", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.2}", e.ambient_radiation_rate))),
+        flag("Breathable", |f| actor(f)?.environment.as_ref().map(|e| e.breathable_atmosphere)),
+        text("Gravity", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} G", v.gravity))),
+        wide("Location", |f| {
             let loc = actor(f)?.state.as_ref()?.location.as_ref()?;
             let names: Vec<&str> = loc.hierarchy.iter().map(|l| l.display_name.as_str()).collect();
             let mut s = names.iter().rev().take(2).rev().copied().collect::<Vec<_>>().join(" › ");
@@ -348,31 +348,31 @@ fn self_page() -> Vec<Tile> {
         }),
         button("mobiGlas", "mobiglas"),
         button("Starmap", "v_starmap"),
-        button("Lampe", "toggle_flashlight"),
-        button("Helm", "toggleEquipHelmet"),
-        button("Visier", "visor_wipe"),
+        button("Flashlight", "toggle_flashlight"),
+        button("Helmet", "toggleEquipHelmet"),
+        button("Visor", "visor_wipe"),
     ]
 }
 
 fn social() -> Vec<Tile> {
     [
-        ("Winken", "emote_wave"),
-        ("Grüßen", "emote_greet"),
-        ("Salut", "emote_salute"),
-        ("Zustimmen", "emote_agree"),
-        ("Ablehnen", "emote_disagree"),
-        ("Klatschen", "emote_clap"),
-        ("Jubeln", "emote_cheer"),
-        ("Lachen", "emote_laugh"),
-        ("Zeigen", "emote_point"),
-        ("Komm", "emote_come"),
-        ("Warten", "emote_wait"),
-        ("Verbeugen", "emote_bow"),
-        ("Tanzen", "emote_dance"),
-        ("Sitzen", "emote_sit"),
-        ("Rührt euch", "emote_atease"),
-        ("Achtung", "emote_attention"),
-        ("Pfeifen", "emote_whistle"),
+        ("Wave", "emote_wave"),
+        ("Greet", "emote_greet"),
+        ("Salute", "emote_salute"),
+        ("Agree", "emote_agree"),
+        ("Disagree", "emote_disagree"),
+        ("Clap", "emote_clap"),
+        ("Cheer", "emote_cheer"),
+        ("Laugh", "emote_laugh"),
+        ("Point", "emote_point"),
+        ("Come", "emote_come"),
+        ("Wait", "emote_wait"),
+        ("Bow", "emote_bow"),
+        ("Dance", "emote_dance"),
+        ("Sit", "emote_sit"),
+        ("At ease", "emote_atease"),
+        ("Attention", "emote_attention"),
+        ("Whistle", "emote_whistle"),
         ("Flex", "emote_flex"),
     ]
     .into_iter()
@@ -382,43 +382,43 @@ fn social() -> Vec<Tile> {
 
 fn mining() -> Vec<Tile> {
     vec![
-        button("Mining-Modus", "v_set_mining_mode"),
-        button("Laser-Typ", "v_toggle_mining_laser_type"),
-        button("Modul 1", "v_mining_use_consumable1"),
-        button("Modul 2", "v_mining_use_consumable2"),
-        button("Modul 3", "v_mining_use_consumable3"),
-        button("Perm. Modul", "v_mining_use_permanent_modifier"),
-        button("Instabile Ladung abwerfen", "v_jettison_volatile_cargo"),
+        button("Mining mode", "v_set_mining_mode"),
+        button("Laser type", "v_toggle_mining_laser_type"),
+        button("Module 1", "v_mining_use_consumable1"),
+        button("Module 2", "v_mining_use_consumable2"),
+        button("Module 3", "v_mining_use_consumable3"),
+        button("Perm. module", "v_mining_use_permanent_modifier"),
+        button("Jettison volatile cargo", "v_jettison_volatile_cargo"),
         OPERATOR,
     ]
 }
 
 fn salvage() -> Vec<Tile> {
     vec![
-        button("Salvage-Modus", "v_set_salvage_mode"),
-        button("Gimbal-Modus", "v_salvage_toggle_gimbal_mode"),
+        button("Salvage mode", "v_set_salvage_mode"),
+        button("Gimbal mode", "v_salvage_toggle_gimbal_mode"),
         button("Gimbal reset", "v_salvage_reset_gimbal"),
-        button("Abstand +", "v_salvage_increase_beam_spacing"),
-        button("Abstand -", "v_salvage_decrease_beam_spacing"),
-        button("Achse", "v_salvage_toggle_beam_spacing_axis"),
-        button("Alle Köpfe", "v_salvage_focus_all_heads"),
-        button("Links", "v_salvage_focus_left"),
-        button("Rechts", "v_salvage_focus_right"),
+        button("Spacing +", "v_salvage_increase_beam_spacing"),
+        button("Spacing -", "v_salvage_decrease_beam_spacing"),
+        button("Axis", "v_salvage_toggle_beam_spacing_axis"),
+        button("All heads", "v_salvage_focus_all_heads"),
+        button("Left", "v_salvage_focus_left"),
+        button("Right", "v_salvage_focus_right"),
         button("Fracture", "v_salvage_focus_fracture"),
         button("Disintegrate", "v_salvage_focus_disintegrate"),
         button("Modifier", "v_salvage_cycle_modifiers_focused"),
-        button("Traktor +", "tractor_beam_vehicle_increase_distance"),
-        button("Traktor -", "tractor_beam_vehicle_decrease_distance"),
+        button("Tractor +", "tractor_beam_vehicle_increase_distance"),
+        button("Tractor -", "tractor_beam_vehicle_decrease_distance"),
         OPERATOR,
     ]
 }
 
 fn scanning() -> Vec<Tile> {
     vec![
-        button("Scan-Modus", "v_set_scan_mode"),
-        button("Scannen", "v_scanning_trigger_scan"),
-        button("Fokus +", "v_inc_scan_focus_level"),
-        button("Fokus -", "v_dec_scan_focus_level"),
+        button("Scan mode", "v_set_scan_mode"),
+        button("Scan", "v_scanning_trigger_scan"),
+        button("Focus +", "v_inc_scan_focus_level"),
+        button("Focus -", "v_dec_scan_focus_level"),
         button("Ping", "v_invoke_ping"),
         OPERATOR,
     ]
@@ -430,11 +430,11 @@ fn debug_info(f: &Frame) -> Option<&sc_telemetry_proto::v1::GameDebugInfo> {
 
 fn debug_page() -> Vec<Tile> {
     vec![
-        widget("Server-Zustand", Widget::ServerHealth, 2, 1),
+        widget("Server state", Widget::ServerHealth, 2, 1),
         widget("FPS", Widget::Fps, 2, 1),
         widget("Server-FPS", Widget::ServerFps, 2, 1),
-        widget("Netzwerk", Widget::Network, 2, 1),
-        widget("Frame-Zeiten", Widget::FrameTimes, 2, 1),
+        widget("Network", Widget::Network, 2, 1),
+        widget("Frame times", Widget::FrameTimes, 2, 1),
         text("VRAM", |f| {
             let v = debug_info(f)?.vram.as_ref()?;
             Some(format!("{:.1} / {:.1} GB", v.used_mb as f32 / 1024.0, v.budget_mb as f32 / 1024.0))
@@ -497,7 +497,7 @@ mod tests {
         };
         assert_eq!(start.current(&f), ("Flight Ready", Some("v_flightready")));
         f.vehicle.as_mut().unwrap().state.as_mut().unwrap().power.as_mut().unwrap().powerplants = true;
-        assert_eq!(start.current(&f), ("Ausschalten", Some(POWER_OFF)));
+        assert_eq!(start.current(&f), ("Power off", Some(POWER_OFF)));
         assert!(all_actions().contains(&POWER_OFF));
     }
 

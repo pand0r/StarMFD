@@ -254,7 +254,7 @@ impl eframe::App for App {
                 if dead && frame.is_some() {
                     let p = ui.painter();
                     p.rect_filled(area, 0.0, th.alert.gamma_multiply(0.25));
-                    let text = if self.downed && !self.session.died() { "BEWUSSTLOS" } else { "TOT" };
+                    let text = if self.downed && !self.session.died() { "DOWNED" } else { "DEAD" };
                     p.text(area.center(), Align2::CENTER_CENTER, tr(text), display(64.0), th.alert);
                 }
             });
@@ -274,11 +274,11 @@ impl App {
                     let (dot, text) = match &status {
                         _ if self.session.is_demo() => (th.accent, "DEMO"),
                         ConnectionStatus::Connected if stale => (th.warn, "STALE"),
-                        ConnectionStatus::Connected => (th.primary, "VERBUNDEN"),
-                        ConnectionStatus::Connecting => (th.warn, "VERBINDE …"),
-                        ConnectionStatus::Unauthenticated => (th.alert, "PASSPHRASE FALSCH"),
+                        ConnectionStatus::Connected => (th.primary, "CONNECTED"),
+                        ConnectionStatus::Connecting => (th.warn, "CONNECTING …"),
+                        ConnectionStatus::Unauthenticated => (th.alert, "WRONG PASSPHRASE"),
                         ConnectionStatus::Stale => (th.warn, "STALE"),
-                        ConnectionStatus::Disconnected { .. } => (th.alert, "GETRENNT"),
+                        ConnectionStatus::Disconnected { .. } => (th.alert, "DISCONNECTED"),
                     };
                     let text = tr(text);
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
@@ -296,9 +296,9 @@ impl App {
                         ui.separator();
                         let (text, col) = if h.level == Level::Critical {
                             let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
-                            ("SERVER: CRASH-VERDACHT", th.alert.gamma_multiply(0.55 + 0.45 * blink))
+                            ("SERVER: CRASH SUSPECTED", th.alert.gamma_multiply(0.55 + 0.45 * blink))
                         } else {
-                            ("SERVER: UNTER LAST", th.warn)
+                            ("SERVER: STRAINED", th.warn)
                         };
                         ui.label(egui::RichText::new(tr(text)).strong().color(col))
                             .on_hover_text(h.reasons.iter().map(|r| tr(r)).collect::<Vec<_>>().join("\n"));
@@ -411,32 +411,32 @@ impl App {
         let t = |s: &str| egui::RichText::new(s).size(16.0).color(th.text);
         match self.session.status() {
             ConnectionStatus::Unauthenticated => {
-                ui.label(h(tr("Passphrase abgelehnt")));
+                ui.label(h(tr("Passphrase rejected")));
                 ui.label(t(PASSPHRASE_HINT));
             }
             ConnectionStatus::Connected => {
                 let state = frame.and_then(|f| f.game.as_ref()).map(|g| g.state());
                 ui.label(h(tr(match state {
-                    Some(GameState::Loading) => "Spiel lädt …",
-                    Some(GameState::InGame) => "Im Spiel – warte auf Spielerfigur",
-                    _ => "Im Hauptmenü",
+                    Some(GameState::Loading) => "Game is loading …",
+                    Some(GameState::InGame) => "In game – waiting for your character",
+                    _ => "In main menu",
                 })));
             }
             ConnectionStatus::Disconnected { last_error } => {
-                ui.label(h(tr("Keine Verbindung zum Spiel")));
+                ui.label(h(tr("No connection to the game")));
                 if let Some(e) = last_error {
                     ui.label(t(&e));
                 }
             }
             _ => {
-                ui.label(h(tr("Verbinde …")));
+                ui.label(h(tr("Connecting …")));
             }
         }
         if let Some(e) = &self.pass_error {
             ui.label(egui::RichText::new(format!("Passphrase: {e}")).color(th.alert));
         }
         ui.add_space(16.0);
-        ui.label(t(tr("Einrichtung im Spielordner, Datei user.cfg:")));
+        ui.label(t(tr("Setup in the game folder, file user.cfg:")));
         ui.label(egui::RichText::new(
             "server.game.telemetry.enabled = 1\nserver.game.telemetry.trigger.actions.enabled = 1",
         ).monospace().size(15.0).color(th.accent));
@@ -455,11 +455,11 @@ impl App {
         if tiles.is_empty() {
             if page == PageId::Debug {
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(tr("Keine Debug-Infos vom Spiel")).size(20.0).color(th.primary));
-                ui.label(egui::RichText::new(tr("Im Spiel „Game Telemetry Debug Info“ einschalten oder in der user.cfg:")).color(th.text));
+                ui.label(egui::RichText::new(tr("No debug info from the game")).size(20.0).color(th.primary));
+                ui.label(egui::RichText::new(tr("Turn on “Game Telemetry Debug Info” in the game, or in user.cfg:")).color(th.text));
                 ui.label(egui::RichText::new("server.game.telemetry.debug.displayinfo = 1").monospace().color(th.accent));
             } else {
-                ui.label(egui::RichText::new(tr("Keine Daten")).color(th.text));
+                ui.label(egui::RichText::new(tr("No data")).color(th.text));
             }
             return;
         }
@@ -660,7 +660,7 @@ impl App {
             Kind::Button | Kind::Ignition(_) => {
                 let size = (h * 0.2).clamp(12.0, 24.0);
                 let label = match ignition {
-                    Some((_, to_on)) => tr(if to_on { "ZÜNDUNG …" } else { "FÄHRT HERUNTER …" }).to_string(),
+                    Some((_, to_on)) => tr(if to_on { "STARTING …" } else { "SHUTTING DOWN …" }).to_string(),
                     None => label,
                 };
                 match icon {
@@ -872,10 +872,10 @@ fn fit(p: &egui::Painter, text: String, size: f32, area: Rect, color: Color32, b
 
 fn switch_text(s: Option<Switch>) -> String {
     tr(match s {
-        Some(Switch::On) => "AN",
-        Some(Switch::Off) => "AUS",
-        Some(Switch::Moving { to_on: true }) => "FÄHRT AUS",
-        Some(Switch::Moving { to_on: false }) => "FÄHRT EIN",
+        Some(Switch::On) => "ON",
+        Some(Switch::Off) => "OFF",
+        Some(Switch::Moving { to_on: true }) => "DEPLOYING",
+        Some(Switch::Moving { to_on: false }) => "RETRACTING",
         None => "—",
     })
     .into()
