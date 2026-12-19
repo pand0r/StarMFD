@@ -64,8 +64,11 @@ pub fn context(frame: Option<&Frame>) -> Context {
                     }
                     _ => Context::Pilot,
                 }
-            } else {
+            } else if state.crew_role() == ActorCrewRole::Crew {
                 Context::Crew
+            } else {
+                // Sitting down: the role arrives a few frames after SEATED; don't flash CREW.
+                Context::OnFoot
             }
         }
         _ => Context::OnFoot,
@@ -162,6 +165,8 @@ pub mod tests {
             (frame(L::Seated, R::Pilot, Some(VehicleType::Ground)), vec![Drive, Ship]),
             (frame(L::Seated, R::Gunner, Some(VehicleType::Spaceship)), vec![Weapons, Ship]),
             (frame(L::Seated, R::Crew, Some(VehicleType::Spaceship)), vec![Ship]),
+            // Role not reported yet while sitting down: stay on foot.
+            (frame(L::Seated, R::Unspecified, Some(VehicleType::Spaceship)), vec![SelfPage, Social]),
         ];
         for (f, want) in cases {
             assert_eq!(pages(Some(&f)), want, "{:?}", context(Some(&f)));
