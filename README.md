@@ -51,7 +51,7 @@
 
 ## ◢ Quick start
 
-1. **Download** the latest `starmfd-…-windows-msvc.zip` from [Releases](https://github.com/pand0r/StarMFD/releases/latest), unzip it anywhere and run `starmfd.exe`. New to this? The [website](https://pand0r.github.io/StarMFD/) walks you through every step.
+1. **Download** from [Releases](https://github.com/pand0r/StarMFD/releases/latest): either the installer `starmfd-…-setup.exe` (per user, no admin rights, start menu entry) or the portable `starmfd-…-windows-msvc.zip`, which you unzip anywhere and start with `starmfd.exe`. Both update themselves the same way. New to this? The [website](https://pand0r.github.io/StarMFD/) walks you through every step.
    <sub>The app is not code-signed, so Windows SmartScreen may ask once: *More info → Run anyway*.</sub>
 2. **Enable telemetry** in the game, either in the options or in `user.cfg` in your game folder:
    ```ini
