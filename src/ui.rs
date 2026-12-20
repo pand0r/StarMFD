@@ -697,6 +697,7 @@ impl App {
         let tiles: Vec<Tile> = pages::tiles(page)
             .into_iter()
             .filter(|t| has_value(t, f) || !t.needs_value && t.current(f).1.is_some_and(|a| self.session.action(a).is_some()))
+            .filter(|t| pages::fits(t, f))
             .collect();
         if tiles.is_empty() {
             if page == PageId::Debug {

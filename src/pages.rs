@@ -268,6 +268,29 @@ pub fn operator_mode_label(f: &Frame) -> Option<String> {
     )
 }
 
+/// Ships with a mining or a salvage mode, by one word of their name or class name. Taken once
+/// from the Star Citizen Wiki API (api.star-citizen.wiki, 2026-12-20): every vehicle whose role is
+/// mining or salvage or that carries its own mining or salvage arm.
+/// shortcut: the game reports no such capability, so a new ship needs an entry here; until then
+/// its mode is still reachable through the mode cycle tile.
+const MINERS: &[&str] = &["prospector", "mole", "golem", "roc", "geo", "hyun"];
+const SALVAGERS: &[&str] = &["vulture", "reclaimer", "fortune", "salvation", "moth", "hyun"];
+/// Variants of a listed ship that lost the tool: Golem OX (cargo), ATLS GEO IKTI (combat).
+const NEITHER: &[&str] = &["ox", "ikti"];
+
+/// Whether a tile belongs on this vehicle: the mining and salvage mode buttons only where the ship can.
+pub fn fits(t: &Tile, f: &Frame) -> bool {
+    let ships = match t.action {
+        Some("v_set_mining_mode") => MINERS,
+        Some("v_set_salvage_mode") => SALVAGERS,
+        _ => return true,
+    };
+    let Some(v) = veh(f) else { return false };
+    let names = format!("{} {}", v.name, v.class_name).to_lowercase();
+    let words: Vec<&str> = names.split(|c: char| !c.is_alphanumeric()).collect();
+    words.iter().any(|w| ships.contains(w)) && !words.iter().any(|w| NEITHER.contains(w))
+}
+
 // ---- tiles shared by several pages ----
 
 const OPERATOR: Tile = cycle("Mode", operator_mode_label, "v_operator_mode_cycle_forward");
@@ -353,7 +376,7 @@ fn ship() -> Vec<Tile> {
         ),
         OPERATOR,
         // Straight into a mode, here rather than on the mode's own page: that page only comes to the
-        // front once the mode is on. The game does not report which modes a ship has.
+        // front once the mode is on. Mining and salvage only on ships that can (`fits`).
         button("Scan mode", "v_set_scan_mode"),
         button("Mining mode", "v_set_mining_mode"),
         button("Salvage mode", "v_set_salvage_mode"),
@@ -575,6 +598,24 @@ pub fn label_of(action: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mining_and_salvage_mode_buttons_only_on_ships_that_can() {
+        use crate::proto::v1::{VehicleFrame, VehicleState};
+        let on = |name: &str, class: &str| Frame {
+            vehicle: Some(VehicleFrame { state: Some(VehicleState { name: name.into(), class_name: class.into(), ..Default::default() }), ..Default::default() }),
+            ..Default::default()
+        };
+        let shown = |f: &Frame| -> Vec<&str> { tiles(PageId::Ship).iter().filter(|t| fits(t, f)).filter_map(|t| t.action).filter(|a| a.starts_with("v_set_")).collect() };
+        assert_eq!(shown(&on("MISC Prospector", "")), ["v_set_scan_mode", "v_set_mining_mode"]);
+        assert_eq!(shown(&on("", "DRAK_Vulture")), ["v_set_scan_mode", "v_set_salvage_mode"]);
+        assert_eq!(shown(&on("Drake Golem OX", "DRAK_Golem_OX")), ["v_set_scan_mode"]);
+        assert_eq!(shown(&on("Gatac Hyun", "GAMA_Hyun")), ["v_set_scan_mode", "v_set_mining_mode", "v_set_salvage_mode"]);
+        assert_eq!(shown(&on("Greycat ROC-DS", "")), ["v_set_scan_mode", "v_set_mining_mode"]);
+        assert_eq!(shown(&on("", "ARGO_ATLS_GEO_IKTI")), ["v_set_scan_mode"]);
+        assert_eq!(shown(&on("Aegis Gladius", "AEGS_Gladius")), ["v_set_scan_mode"]);
+        assert_eq!(shown(&Frame::default()), ["v_set_scan_mode"]);
+    }
+
 
     #[test]
     fn model_name_drops_the_makers_short_name() {
