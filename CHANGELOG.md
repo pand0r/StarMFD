@@ -11,8 +11,8 @@ for a waiting update.
 - Power panel with real buttons for reactor, engines, weapons and shields
 - Flick sideways to turn the page; a panel remembers its page
 - Hold-to-send works again and fills the tile while you hold
-- Own icons for emotes and salvage; mode buttons on the SHIP page
-- Files an update left behind are removed at the next start
+- Own icons for emotes and salvage
+- Scan, mining and salvage mode on the SHIP page; mining and salvage only on ships that can
 
 ### Deutsch
 - Installer für Windows neben dem portablen ZIP
@@ -20,8 +20,8 @@ for a waiting update.
 - Energie-Panel mit echten Tasten für Reaktor, Triebwerke, Waffen und Schilde
 - Seitlich wischen blättert um; ein Panel merkt sich seine Seite
 - Halten zum Senden geht wieder und füllt die Kachel beim Halten
-- Eigene Icons für Emotes und Salvage; Modus-Tasten auf der SCHIFF-Seite
-- Dateireste eines Updates verschwinden beim nächsten Start
+- Eigene Icons für Emotes und Salvage
+- Scan-, Mining- und Salvage-Modus auf der SCHIFF-Seite; Mining und Salvage nur bei Schiffen, die es können
 
 ## 0.2.1
 - Power stays on when only the engines are off
