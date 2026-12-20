@@ -89,9 +89,10 @@ impl Session {
                 match event {
                     WsEvent::Opened => {}
                     WsEvent::Message(WsMessage::Binary(bytes)) => {
-                        if let Ok(u) = Update::decode(bytes.as_slice()) {
+                        if let Ok(mut u) = Update::decode(bytes.as_slice()) {
                             st.last_msg = Instant::now();
                             st.results.extend(u.result.clone());
+                            u.keep_actions(st.update.take());
                             st.update = Some(u);
                         }
                     }

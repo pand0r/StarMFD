@@ -164,6 +164,9 @@ async fn client(mut socket: WebSocket, s: Shared) {
     let mut links = s.link.clone();
     let mut link = links.borrow_and_update().clone();
     let mut frames = link.rx.frames.clone();
+    // the action list goes out first and then only when it changed, not with every frame
+    let mut actions = link.rx.actions.clone();
+    actions.mark_changed();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let (results_tx, mut results) = tmpsc::unbounded_channel();
     loop {
@@ -177,6 +180,8 @@ async fn client(mut socket: WebSocket, s: Shared) {
                 }
                 link = links.borrow_and_update().clone();
                 frames = link.rx.frames.clone();
+                actions = link.rx.actions.clone();
+                actions.mark_changed();
             }
             _ = tick.tick() => {}
             Some(r) = results.recv() => result = Some(r),
@@ -198,13 +203,15 @@ async fn client(mut socket: WebSocket, s: Shared) {
             }
         }
         frames.borrow_and_update();
-        if socket.send(Message::Binary(snapshot(&link, result).encode_to_vec().into())).await.is_err() {
+        let with_actions = actions.has_changed().unwrap_or(false);
+        actions.borrow_and_update();
+        if socket.send(Message::Binary(snapshot(&link, result, with_actions).encode_to_vec().into())).await.is_err() {
             return;
         }
     }
 }
 
-fn snapshot(link: &Link, result: Option<String>) -> Update {
+fn snapshot(link: &Link, result: Option<String>, with_actions: bool) -> Update {
     let (status, error) = match &*link.rx.status.borrow() {
         ConnectionStatus::Disconnected { last_error } => (wire::DISCONNECTED, last_error.clone().unwrap_or_default()),
         ConnectionStatus::Connecting => (wire::CONNECTING, String::new()),
@@ -218,7 +225,8 @@ fn snapshot(link: &Link, result: Option<String>) -> Update {
     });
     Update {
         frame: link.rx.frames.borrow().clone(),
-        actions: link.rx.actions.borrow().as_deref().map(<[_]>::to_vec).unwrap_or_default(),
+        actions: link.rx.actions.borrow().as_deref().filter(|_| with_actions).map(<[_]>::to_vec).unwrap_or_default(),
+        has_actions: with_actions,
         status,
         error,
         died: link.rx.life.borrow().last == Some(LifeEvent::Died),
@@ -319,6 +327,15 @@ mod tests {
             while tcp.read(&mut buf).await.unwrap_or(0) > 0 {}
         });
         assert!(closed.await.is_ok(), "socket still open after the server stopped");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_action_list_is_sent_only_on_request() {
+        let (_addr, _link, session) = serve().await;
+        let with = snapshot(&session.link(), None, true);
+        assert!(with.has_actions && !with.actions.is_empty());
+        let without = snapshot(&session.link(), None, false);
+        assert!(!without.has_actions && without.actions.is_empty());
     }
 
     #[test]

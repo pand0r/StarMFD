@@ -37,6 +37,8 @@ const PANEL_MIN_W: f32 = 480.0;
 const TILE_MIN_W: f32 = 140.0;
 const TILE_MIN_H: f32 = 72.0;
 const TILE_MAX_H: f32 = 170.0;
+/// Below this cell height the warnings tile is two cells high (see `grid`).
+const WARNINGS_TALL_BELOW: f32 = 90.0;
 const BAR_H: f32 = 44.0;
 /// Context-switch animation per panel, and the delay between panels (s).
 const REBOOT_TIME: f32 = 0.9;
@@ -52,10 +54,11 @@ pub struct Options {
     pub headless: bool,
 }
 
+/// One MFD panel: the page chosen by hand, per situation (context and front page). So a choice is
+/// back after a walk on foot, and an operator mode (mining …) still pulls its own page to the front.
 #[derive(Default)]
 struct PanelState {
-    pages: Vec<PageId>,
-    selected: Option<PageId>,
+    chosen: std::collections::HashMap<(Context, PageId), PageId>,
 }
 
 pub struct App {
@@ -70,6 +73,10 @@ pub struct App {
     fader: Fader,
     applied: Option<Theme>,
     message: Option<(String, f64)>,
+    /// Detail text of a status-bar warning, opened by a tap: (text, left edge, when).
+    notice: Option<(String, f32, f64)>,
+    /// When a flick last turned a page; the release that ends it must not press a tile.
+    flick_at: f64,
     /// Newest frame sequence number and when it changed, for STALE.
     seq: (Option<u64>, f64),
     show_debug: bool,
@@ -188,7 +195,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             host,
             session,
-            one_panel: get("one_panel").as_deref() == Some("1"),
+            one_panel: get("one_panel").as_deref() == Some("1") || crate::demo::shot("ONE").is_some(),
             #[cfg(not(target_arch = "wasm32"))]
             fullscreen: opts.fullscreen,
             show_settings: false,
@@ -196,8 +203,10 @@ impl App {
             fader: Fader::new(),
             applied: None,
             message: None,
+            notice: None,
+            flick_at: f64::NEG_INFINITY,
             seq: (None, 0.0),
-            show_debug: get("debug").as_deref() == Some("1"),
+            show_debug: get("debug").as_deref() == Some("1") || crate::demo::shot("DEBUG").is_some(),
             monitor: {
                 let mut m = Monitor::default();
                 m.smooth = get("smooth").as_deref() == Some("1");
@@ -305,8 +314,14 @@ impl eframe::App for App {
             // shortcut: parses the "action: STATUS" result line; switch to a typed result if that format changes.
             if let Some((name, status)) = r.split_once(": ") {
                 ctx.data_mut(|d| d.insert_temp(ack_id(name), (now, Some(status.to_string()))));
+                // Only a refusal is news: a switch with a state shows no answer on its tile.
+                let (text, ok) = ack_label(status);
+                if !ok {
+                    let what = pages::label_of(name).map_or(name, tr);
+                    let why = if text == "ERROR" { status } else { tr(text) };
+                    self.message = Some((format!("{what}: {why}"), now));
+                }
             }
-            self.message = Some((r, now));
         }
 
         let (th, _) = self.fader.update(Self::theme_for(frame.as_ref()), now);
@@ -321,9 +336,11 @@ impl eframe::App for App {
         let headless = self.host.headless;
         #[cfg(target_arch = "wasm32")]
         let headless = false;
-        // shortcut: fixed 20 Hz repaint matches the telemetry rate; event-driven repaint would save idle CPU.
+        // shortcut: timer instead of a wake-up per frame: 20 Hz (the telemetry rate) while frames
+        // arrive, 4 Hz without, so an idle window costs little. Animations ask for their own repaints.
         // The server window only shows status: 2 Hz leaves the GPU to the game.
-        ctx.request_repaint_after(std::time::Duration::from_millis(if headless { 500 } else { 50 }));
+        let flowing = now - self.seq.1 < 1.0;
+        ctx.request_repaint_after(std::time::Duration::from_millis(if headless { 500 } else if flowing { 50 } else { 250 }));
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -336,6 +353,7 @@ impl eframe::App for App {
         }
 
         self.status_bar(ui, &th, frame.as_ref(), stale, now);
+        self.show_notice(&ctx, &th, now);
 
         #[cfg(not(target_arch = "wasm32"))]
         if headless {
@@ -393,10 +411,14 @@ impl eframe::App for App {
 
                 let dead = self.session.died() || self.session.downed();
                 if dead && frame.is_some() {
-                    let p = ui.painter();
-                    p.rect_filled(area, 0.0, th.alert.gamma_multiply(0.25));
-                    let text = if self.session.downed() && !self.session.died() { "DOWNED" } else { "DEAD" };
-                    p.text(area.center(), Align2::CENTER_CENTER, tr(text), display(64.0), th.alert);
+                    if self.session.downed() && !self.session.died() {
+                        // DOWNED can still end, so it pulses; DEAD stands still
+                        let pulse = ((now * std::f64::consts::TAU * 0.8).sin() * 0.5 + 0.5) as f32;
+                        casualty(ui.painter(), area, &th, tr("DOWNED"), pulse);
+                        ctx.request_repaint();
+                    } else {
+                        casualty(ui.painter(), area, &th, tr("DEAD"), 1.0);
+                    }
                 }
             });
 
@@ -441,8 +463,18 @@ impl App {
                         } else {
                             ("SERVER: STRAINED", th.warn)
                         };
-                        ui.label(egui::RichText::new(tr(text)).strong().color(col))
-                            .on_hover_text(h.reasons.iter().map(|r| tr(r)).collect::<Vec<_>>().join("\n"));
+                        let reasons = h.reasons.iter().map(|r| tr(r)).collect::<Vec<_>>().join("\n");
+                        let resp = ui.add(egui::Label::new(egui::RichText::new(tr(text)).strong().color(col)).sense(Sense::click()));
+                        if resp.clicked() {
+                            self.notice = Some((reasons, resp.rect.left(), now));
+                        }
+                    }
+                    if self.actions_off(frame) {
+                        ui.separator();
+                        let resp = ui.add(egui::Label::new(egui::RichText::new(tr("ACTIONS OFF")).strong().color(th.warn)).sense(Sense::click()));
+                        if resp.clicked() {
+                            self.notice = Some((format!("{}\n{ACTIONS_CFG}", tr(ACTIONS_HINT)), resp.rect.left(), now));
+                        }
                     }
                     if let Some(d) = self.monitor.latest().filter(|_| self.show_debug) {
                         ui.separator();
@@ -458,12 +490,11 @@ impl App {
                     if let Some((msg, at)) = &self.message {
                         if now - at < 4.0 {
                             ui.separator();
-                            ui.label(egui::RichText::new(msg).color(th.accent));
+                            ui.label(egui::RichText::new(msg).color(th.warn));
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let big = |s: &str| egui::RichText::new(s).size(18.0);
-                        if ui.add(egui::Button::new(big("⚙")).min_size(vec2(44.0, 34.0))).clicked() {
+                        if bar_button(ui, th, "⚙", FontId::proportional(18.0), false).clicked() {
                             self.show_settings = !self.show_settings;
                         }
                         #[cfg(not(target_arch = "wasm32"))]
@@ -476,9 +507,8 @@ impl App {
     /// Fullscreen and self-update; the web client has neither.
     #[cfg(not(target_arch = "wasm32"))]
     fn desktop_buttons(&mut self, ui: &mut Ui, th: &Theme, now: f64) {
-        let big = |s: &str| egui::RichText::new(s).size(18.0);
         let fs = tr(if self.fullscreen { "WINDOW" } else { "FULLSCREEN" });
-        if !self.host.headless && ui.add(egui::Button::new(big(fs)).min_size(vec2(44.0, 34.0))).clicked() {
+        if !self.host.headless && bar_button(ui, th, fs, display(12.0), false).clicked() {
             self.fullscreen = !self.fullscreen;
         }
         let updater = &self.host.updater;
@@ -490,10 +520,13 @@ impl App {
             update::State::Idle => None,
         };
         if let Some((text, err)) = label {
-            let b = egui::Button::new(egui::RichText::new(text).strong().color(th.bg)).fill(th.accent).min_size(vec2(44.0, 34.0));
-            let resp = ui.add(b);
-            let resp = if err.is_empty() { resp } else { resp.on_hover_text(err) };
+            let resp = bar_button(ui, th, &text, display(12.0), true);
             if resp.clicked() {
+                // the reason for a failed update: a tap shows it, the next one tries again
+                if !err.is_empty() && self.notice.is_none() {
+                    self.notice = Some((err, resp.rect.left(), now));
+                    return;
+                }
                 match updater.state() {
                     update::State::Available(_) | update::State::Failed(_) => updater.install(),
                     update::State::Ready => match update::restart() {
@@ -506,19 +539,51 @@ impl App {
         }
     }
 
+    /// In the game with a character, but the game offers none of the MFD's actions: every button
+    /// tile is hidden then, which looks like a broken page without a word about it.
+    fn actions_off(&self, frame: Option<&Frame>) -> bool {
+        !self.session.is_demo()
+            && matches!(self.session.status(), ConnectionStatus::Connected)
+            && !matches!(context::context(frame), Context::Offline | Context::Menu)
+            && !pages::all_actions().into_iter().any(|a| self.session.action(a).is_some())
+    }
+
+    /// Detail text of a status-bar warning in a box above the bar. Opened by a tap, because hover
+    /// tooltips never show on touch; the next tap anywhere closes it.
+    fn show_notice(&mut self, ctx: &egui::Context, th: &Theme, now: f64) {
+        let Some((text, x, at)) = &self.notice else { return };
+        let screen = ctx.content_rect();
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("notice")));
+        let g = p.layout(text.clone(), FontId::proportional(15.0), th.text, (screen.width() - 40.0).min(420.0));
+        let size = g.size() + vec2(24.0, 20.0);
+        let left = x.min(screen.right() - size.x - 8.0).max(screen.left() + 8.0);
+        let r = Rect::from_min_size(pos2(left, screen.bottom() - BAR_H - size.y - 8.0), size);
+        p.add(Shape::convex_polygon(outline(r, th.corner), th.panel, Stroke::new(1.0, th.warn)));
+        p.galley(r.min + vec2(12.0, 10.0), g, th.text);
+        if now > *at && ctx.input(|i| i.pointer.any_click()) || now - at > 12.0 {
+            self.notice = None;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn panel(&mut self, ui: &mut Ui, i: usize, pages: &[PageId], th: &Theme, frame: Option<&Frame>, stale: bool, now: f64) {
-        let state = &mut self.panels[i];
-        if state.pages != pages {
-            // Context changed: drop the manual choice, every panel shows its own default page.
-            state.pages = pages.to_vec();
-            state.selected = None;
-        }
-        let page = state.selected.unwrap_or(pages[i.min(pages.len() - 1)]);
+        let key = (self.switch.0, self.switch.1);
+        let chosen = self.panels[i].chosen.get(&key).copied().filter(|p| pages.contains(p));
+        // screenshots: the third panel shows the debug page (`demo::shot`)
+        let front = if i == 2 && crate::demo::shot("DEBUG").is_some() { PageId::Debug } else { pages[i.min(pages.len() - 1)] };
+        let mut page = chosen.unwrap_or(front);
 
         // tab row
         let tab_h = 40.0;
         let full = ui.max_rect();
+        let body = Rect::from_min_max(pos2(full.left(), full.top() + tab_h + th.gap), full.max);
+        // a quick sideways flick over the page turns to its neighbour
+        if let Some(step) = flick(ui, body, now).filter(|_| !self.show_settings) {
+            let at = pages.iter().position(|p| *p == page).unwrap_or(0) as isize;
+            page = pages[(at + step).clamp(0, pages.len() as isize - 1) as usize];
+            self.panels[i].chosen.insert(key, page);
+            self.flick_at = now;
+        }
         let tabs = Rect::from_min_size(full.min, vec2(full.width(), tab_h));
         let tab_w = (full.width() - th.gap * (pages.len() - 1) as f32) / pages.len() as f32;
         let ctx = ui.ctx().clone();
@@ -529,9 +594,10 @@ impl App {
             let a = ctx.animate_bool_with_time(tab_id.with("on"), *p == page, 0.25);
             let fill = th.panel.lerp_to_gamma(th.primary, 0.3 * a);
             frame_shape(ui, r, th, fill, th.primary.gamma_multiply(0.4 + 0.6 * a), a);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, tr(p.label()), display(14.0), th.text.lerp_to_gamma(th.accent, a));
+            // five tabs in a narrow panel (debug page on): the names shrink instead of touching the frame
+            widgets::text_in(ui.painter(), r.center(), Align2::CENTER_CENTER, tr(p.label()), 14.0, tab_w - 16.0, display, th.text.lerp_to_gamma(th.accent, a));
             if resp.clicked() {
-                self.panels[i].selected = Some(*p);
+                self.panels[i].chosen.insert(key, *p);
             }
         }
         // underline glides to the active tab
@@ -542,20 +608,28 @@ impl App {
         ui.painter().rect_filled(bar.expand(2.0), 2.0, th.accent.gamma_multiply(0.25));
         ui.painter().rect_filled(bar, 1.0, th.accent);
 
-        let body = Rect::from_min_max(pos2(full.left(), tabs.bottom() + th.gap), full.max);
         let dim = stale || frame.is_none();
+        let mut start_demo = false;
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
             if page == PageId::Status {
-                self.status_page(ui, th, frame);
+                start_demo = self.status_page(ui, th, frame);
             } else {
-                egui::ScrollArea::vertical().id_salt(("scroll", i)).show(ui, |ui| {
+                let out = egui::ScrollArea::vertical().id_salt(("scroll", i)).show(ui, |ui| {
                     self.grid(ui, page, th, frame, dim, now, body.height());
                 });
+                let below = out.content_size.y - out.inner_rect.height() - out.state.clamped_offset().y;
+                scroll_hint(ui.painter(), body, th, out.state.clamped_offset().y > 1.0, below > 1.0);
             }
         });
+        if start_demo {
+            self.set_demo(true);
+        }
     }
 
-    fn status_page(&self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>) {
+    /// Connection state and setup help. True when the player pressed "start demo".
+    fn status_page(&self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>) -> bool {
+        const CFG: &str = "server.game.telemetry.enabled = 1\nserver.game.telemetry.trigger.actions.enabled = 1";
+        let connected = matches!(self.session.status(), ConnectionStatus::Connected);
         ui.add_space(12.0);
         let h = |s: &str| egui::RichText::new(s).size(22.0).color(th.primary).strong();
         let t = |s: &str| egui::RichText::new(s).size(16.0).color(th.text);
@@ -587,17 +661,31 @@ impl App {
             ui.label(egui::RichText::new(format!("Passphrase: {e}")).color(th.alert));
         }
         ui.add_space(16.0);
-        ui.label(t(tr("Setup in the game folder, file user.cfg:")));
-        ui.label(egui::RichText::new(
-            "server.game.telemetry.enabled = 1\nserver.game.telemetry.trigger.actions.enabled = 1",
-        ).monospace().size(15.0).color(th.accent));
-        // the web client has no passphrase field: it never travels over the network
-        ui.label(t(tr(if cfg!(target_arch = "wasm32") {
-            "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it in StarMFD on the PC under ⚙."
-        } else {
-            "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it under ⚙."
-        })));
-        ui.label(t(tr("Try it without the game: ⚙ > Demo mode.")));
+        // the setup is done once the game answers
+        if !connected {
+            ui.label(t(tr("Setup in the game folder, file user.cfg:")));
+            ui.label(egui::RichText::new(CFG).monospace().size(15.0).color(th.accent));
+            // no clipboard in the web client: without HTTPS the browser refuses, and user.cfg is on the PC anyway
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let (id, now) = (egui::Id::unique("cfg_copied"), ui.input(|i| i.time));
+                let copied = ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|at| now - at < 2.0);
+                if bar_button(ui, th, tr(if copied { "COPIED" } else { "COPY" }), display(12.0), false).clicked() {
+                    ui.ctx().copy_text(CFG.into());
+                    ui.data_mut(|d| d.insert_temp(id, now));
+                }
+            }
+            ui.add_space(8.0);
+            // the web client has no passphrase field: it never travels over the network
+            ui.label(t(tr(if cfg!(target_arch = "wasm32") {
+                "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it in StarMFD on the PC under ⚙."
+            } else {
+                "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it under ⚙."
+            })));
+            ui.add_space(16.0);
+        }
+        ui.label(t(tr("Try it without the game:")));
+        bar_button(ui, th, tr("START DEMO"), display(12.0), true).clicked()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -614,6 +702,10 @@ impl App {
                 ui.label(egui::RichText::new(tr("No debug info from the game")).size(20.0).color(th.primary));
                 ui.label(egui::RichText::new(tr("Turn on “Game Telemetry Debug Info” in the game, or in user.cfg:")).color(th.text));
                 ui.label(egui::RichText::new("server.game.telemetry.debug.displayinfo = 1").monospace().color(th.accent));
+            } else if self.actions_off(frame) {
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new(tr(ACTIONS_HINT)).color(th.text));
+                ui.label(egui::RichText::new(ACTIONS_CFG).monospace().color(th.accent));
             } else {
                 ui.label(egui::RichText::new(tr("No data")).color(th.text));
             }
@@ -622,10 +714,23 @@ impl App {
 
         let w = ui.available_width();
         let cols = ((w + th.gap) / (TILE_MIN_W + th.gap)).floor().max(1.0) as usize;
-        let cells = pack(&tiles, cols);
-        let rows = cells.iter().zip(&tiles).map(|((_, r), t)| r + t.h as usize).max().unwrap_or(1);
+        let layout = |tiles: &[Tile]| {
+            let cells = pack(tiles, cols);
+            let rows = cells.iter().zip(tiles).map(|((_, r), t)| r + t.h as usize).max().unwrap_or(1);
+            let cell_h = ((avail_h - th.gap * (rows - 1) as f32) / rows as f32).clamp(TILE_MIN_H, TILE_MAX_H);
+            (cells, rows, cell_h)
+        };
+        let mut tiles = tiles;
+        let (mut cells, mut rows, mut cell_h) = layout(&tiles);
+        // Two rows of warning lamps in one low cell leave no room for readable names: on a cramped
+        // page the warnings tile takes a second row (the page scrolls there anyway).
+        if cell_h < WARNINGS_TALL_BELOW {
+            for t in tiles.iter_mut().filter(|t| matches!(t.kind, Kind::Widget(widgets::Widget::Warnings))) {
+                t.h = 2;
+            }
+            (cells, rows, cell_h) = layout(&tiles);
+        }
         let cell_w = (w - th.gap * (cols - 1) as f32) / cols as f32;
-        let cell_h = ((avail_h - th.gap * (rows - 1) as f32) / rows as f32).clamp(TILE_MIN_H, TILE_MAX_H);
         let total = vec2(w, rows as f32 * cell_h + (rows - 1) as f32 * th.gap);
         let (area, _) = ui.allocate_exact_size(total, Sense::hover());
 
@@ -660,7 +765,8 @@ impl App {
                 ui.data_mut(|d| d.remove::<f64>(key));
                 // Only a release now counts. A press left over from when the tile vanished mid-press
                 // (page switch, iPad offline) would otherwise fire on its own when the tile returns.
-                if ui.input(|i| i.pointer.any_released()) {
+                // ... and not the one that ends a flick to the next page.
+                if ui.input(|i| i.pointer.any_released()) && self.flick_at != now {
                     let held_ms = ((now - started) * 1000.0) as u32;
                     let confirm = pages::HOLD_TO_SEND.contains(&name);
                     match press(a.holdable, confirm, held_ms, resp.clicked()) {
@@ -734,6 +840,11 @@ impl App {
             Some((at, Some(st))) if now - at < 2.0 => Some(ack_label(st)),
             _ => None,
         };
+        // hold-to-send: how far the hold has come, 0..1
+        let holding: Option<f32> = cur_action
+            .filter(|a| pressed && pages::HOLD_TO_SEND.contains(a))
+            .and_then(|_| ui.data(|d| d.get_temp::<f64>(id.with("pressed_at"))))
+            .map(|at| ((now - at) as f32 * 1000.0 / CONFIRM_MS as f32).min(1.0));
         let busy = busy || ignition.is_some() || pending;
         let busy_col = if matches!(ignition, Some((_, true))) { th.accent } else { th.warn };
         let switchy = matches!(t.kind, Kind::Flag(_) | Kind::Switch(_));
@@ -762,6 +873,16 @@ impl App {
 
         let p = ui.painter_at(rect);
         let mut animating = busy;
+
+        // hold-to-send fills the whole tile, so it shows around the finger; full means "let go"
+        if let Some(k) = holding {
+            let col = if k < 1.0 { th.warn } else { th.accent };
+            let part = left_of(&outline(rect.shrink(th.stroke), th.corner), rect.left() + rect.width() * k);
+            if part.len() > 2 {
+                p.add(Shape::convex_polygon(part, col.gamma_multiply(0.35), Stroke::NONE));
+            }
+            animating = true;
+        }
 
         // value change: remember the old text for the cross-fade and the outline pulse
         let shown = value.clone().unwrap_or_default();
@@ -839,10 +960,12 @@ impl App {
             }
             _ if stateless || matches!(t.kind, Kind::Button | Kind::Ignition(_)) => {
                 let size = (h * 0.2).clamp(12.0, 24.0);
-                let (label, text_col) = match (ignition, ack_text) {
-                    (Some((_, to_on)), _) => (tr(if to_on { "STARTING …" } else { "SHUTTING DOWN …" }).to_string(), th.text),
-                    (None, Some((text, ok))) => (tr(text).to_string(), if ok { th.accent } else { th.warn }),
-                    (None, None) => (label, th.text),
+                let (label, text_col) = match (ignition, holding, ack_text) {
+                    (Some((_, to_on)), ..) => (tr(if to_on { "STARTING …" } else { "SHUTTING DOWN …" }).to_string(), th.text),
+                    (None, Some(k), _) if k < 1.0 => (tr("HOLD …").to_string(), th.warn),
+                    (None, Some(_), _) => (tr("RELEASE").to_string(), th.accent),
+                    (None, None, Some((text, ok))) => (tr(text).to_string(), if ok { th.accent } else { th.warn }),
+                    (None, None, None) => (label, th.text),
                 };
                 match icon {
                     Some(src) if inner.height() > 56.0 => {
@@ -1027,25 +1150,14 @@ impl App {
                         if let Some((mut scenario, mut maker)) = self.session.demo_params() {
                             let before = (scenario, maker.clone());
                             caption(ui, th, tr("Situation"));
-                            egui::ComboBox::from_id_salt("scenario")
-                                .width(ui.available_width())
-                                .selected_text(tr(scenario.label()))
-                                .show_ui(ui, |ui| {
-                                    for s in Scenario::ALL {
-                                        ui.selectable_value(&mut scenario, s, tr(s.label()));
-                                    }
-                                });
+                            choices(ui, th, &mut scenario, &Scenario::ALL.map(|s| (s, tr(s.label()))), 3);
                             caption(ui, th, tr("Manufacturer"));
-                            let current = tr(&maker).to_string();
-                            egui::ComboBox::from_id_salt("maker")
-                                .width(ui.available_width())
-                                .selected_text(current)
-                                .show_ui(ui, |ui| {
-                                    for (_, t) in theme::THEMES {
-                                        ui.selectable_value(&mut maker, t.name.to_string(), t.name);
-                                    }
-                                    ui.selectable_value(&mut maker, "Unknown".to_string(), tr("Unknown"));
-                                });
+                            let names: Vec<&str> = theme::THEMES.iter().map(|(_, t)| t.name).chain(["Unknown"]).collect();
+                            let mut pick = names.iter().position(|n| *n == maker).unwrap_or(names.len() - 1);
+                            let options: Vec<(usize, &str)> = names.iter().map(|n| tr(n)).enumerate().collect();
+                            if choices(ui, th, &mut pick, &options, 3) {
+                                maker = names[pick].to_string();
+                            }
                             if (scenario, &maker) != (before.0, &before.1) {
                                 self.session.set_demo_params(scenario, maker);
                             }
@@ -1146,6 +1258,7 @@ impl App {
     /// Server mode: instead of the MFDs only what it takes to connect the iPad, and the game setup while offline.
     #[cfg(not(target_arch = "wasm32"))]
     fn server_view(&mut self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>) {
+        let mut start_demo = false;
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(tr("SERVER MODE")).font(display(22.0)).color(th.primary));
@@ -1153,14 +1266,17 @@ impl App {
                 ui.add_space(12.0);
                 self.web_server(ui, th);
                 ui.add_space(8.0);
-                if ui.button(tr("Show MFDs here")).clicked() {
+                if bar_button(ui, th, &tr("Show MFDs here").to_uppercase(), display(12.0), false).clicked() {
                     self.host.headless = false;
                 }
                 if !self.session.is_demo() && !matches!(self.session.status(), ConnectionStatus::Connected) {
-                    self.status_page(ui, th, frame);
+                    start_demo = self.status_page(ui, th, frame);
                 }
             });
         });
+        if start_demo {
+            self.set_demo(true);
+        }
     }
 }
 
@@ -1187,7 +1303,9 @@ fn fit(p: &egui::Painter, text: String, size: f32, area: Rect, color: Color32, b
     let font = |s: f32| if big { display(s) } else { FontId::proportional(s) };
     // Keep each line whole if that costs at most 60% of the size: wrapped values ("36." / "8 °C") read badly.
     let one_line = p.layout_no_wrap(text.clone(), font(size), color);
-    let shrink = (area.width() * 0.95 / one_line.size().x).min(1.0);
+    // measured with the widest digits, so a changing number keeps its size (`widgets::steady`)
+    let wide = p.layout_no_wrap(widgets::steady(&text), font(size), color).size().x;
+    let shrink = (area.width() * 0.95 / wide).min(1.0);
     if shrink >= 0.4 && one_line.size().y * shrink <= area.height() {
         return if shrink < 1.0 { p.layout_no_wrap(text, font(size * shrink), color) } else { one_line };
     }
@@ -1219,6 +1337,87 @@ fn switch_text(s: Option<Switch>, [off, on]: [&str; 2]) -> String {
         None => "—",
     })
     .into()
+}
+
+/// Why button tiles are missing, and the line that brings them back.
+const ACTIONS_HINT: &str = "The game offers no actions, so the buttons are hidden. Allow them in user.cfg:";
+const ACTIONS_CFG: &str = "server.game.telemetry.trigger.actions.enabled = 1";
+
+/// A flick turns the page when it is this fast (s) and this long (points), and mostly sideways.
+const FLICK_S: f64 = 0.5;
+const FLICK_MIN: f32 = 60.0;
+
+/// A quick sideways flick that began inside `area` and just ended: 1 for the next page (flick to
+/// the left), -1 for the previous one.
+fn flick(ui: &Ui, area: Rect, now: f64) -> Option<isize> {
+    let key = ui.scope_id().with("flick");
+    let held = ui.input(|i| i.pointer.press_origin().zip(i.pointer.interact_pos()));
+    let seen: Option<(egui::Pos2, egui::Pos2, f64)> = ui.data(|d| d.get_temp(key));
+    if let Some((from, to)) = held {
+        // remember the path while the finger is down; egui forgets the origin with the release
+        ui.data_mut(|d| d.insert_temp(key, (from, to, seen.map_or(now, |s| s.2))));
+        return None;
+    }
+    let (from, to, since) = seen?;
+    ui.data_mut(|d| d.remove::<(egui::Pos2, egui::Pos2, f64)>(key));
+    flick_step(area.contains(from), to - from, now - since)
+}
+
+fn flick_step(inside: bool, d: egui::Vec2, secs: f64) -> Option<isize> {
+    (inside && secs < FLICK_S && d.x.abs() >= FLICK_MIN && d.x.abs() > 2.0 * d.y.abs()).then_some(if d.x < 0.0 { 1 } else { -1 })
+}
+
+/// The part of a convex outline left of `x`.
+fn left_of(pts: &[egui::Pos2], x: f32) -> Vec<egui::Pos2> {
+    let mut out = Vec::new();
+    for (k, a) in pts.iter().enumerate() {
+        let b = pts[(k + 1) % pts.len()];
+        if a.x <= x {
+            out.push(*a);
+        }
+        if (a.x <= x) != (b.x <= x) {
+            out.push(*a + (b - *a) * ((x - a.x) / (b.x - a.x)));
+        }
+    }
+    out
+}
+
+/// Hint that a page scrolls: the cut-off edge fades into the background under a chevron.
+fn scroll_hint(p: &egui::Painter, r: Rect, th: &Theme, up: bool, down: bool) {
+    for (on, edge, dir) in [(up, r.top(), 1.0), (down, r.bottom(), -1.0)] {
+        if !on {
+            continue;
+        }
+        let mut mesh = egui::Mesh::default();
+        for (y, col) in [(edge, th.bg), (edge + dir * 32.0, Color32::TRANSPARENT)] {
+            mesh.colored_vertex(pos2(r.left(), y), col);
+            mesh.colored_vertex(pos2(r.right(), y), col);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 2, 3);
+        p.add(Shape::mesh(mesh));
+        // points to where the rest is
+        let c = pos2(r.center().x, edge + dir * 10.0);
+        let arrow = vec![c + vec2(-10.0, dir * 4.0), c - vec2(0.0, dir * 4.0), c + vec2(10.0, dir * 4.0)];
+        p.add(Shape::line(arrow, Stroke::new(2.0, th.accent)));
+    }
+}
+
+/// Status-bar button in the tiles' frame style; `strong` fills it with the accent colour.
+fn bar_button(ui: &mut Ui, th: &Theme, text: &str, font: FontId, strong: bool) -> egui::Response {
+    let g = ui.painter().layout_no_wrap(text.to_string(), font, if strong { th.bg } else { th.text });
+    let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 24.0).max(44.0), 34.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    let press = ui.ctx().animate_bool_with_time(resp.id, resp.is_pointer_button_down_on(), 0.12);
+    let lift = if resp.hovered() { 0.2 } else { 0.08 } + 0.4 * press;
+    let (fill, edge) = if strong {
+        (th.accent.lerp_to_gamma(th.text, lift), th.accent)
+    } else {
+        (th.panel.lerp_to_gamma(th.primary, lift), th.primary.gamma_multiply(0.8))
+    };
+    frame_shape(ui, r, th, fill, edge, press);
+    ui.painter().galley(r.center() - g.size() / 2.0, g, th.text);
+    resp
 }
 
 /// How long a tap holds a holdable action, like a quick key press.
@@ -1298,18 +1497,39 @@ fn reboot(p: &egui::Painter, r: Rect, th: &Theme, label: &str, k: f32) {
     let a = (k / 0.15).min(1.0) * ((1.0 - k) / 0.3).clamp(0.0, 1.0);
     if a > 0.0 {
         let size = (r.width() / 9.0).clamp(22.0, 52.0) * (0.92 + 0.08 * ease(k));
-        let g = p.layout_no_wrap(label.to_string(), display(size), th.accent.gamma_multiply(a));
-        let c = r.center();
-        let plate = Rect::from_center_size(c, g.size() + vec2(size * 1.6, size * 0.6));
-        p.rect_filled(plate, 2.0, th.bg.gamma_multiply(0.92 * a));
-        for side in [-1.0, 1.0] {
-            let x = c.x + side * plate.width() / 2.0;
-            let tick = side * size * 0.3;
-            let pts = vec![pos2(x - tick, plate.top()), pos2(x, plate.top()), pos2(x, plate.bottom()), pos2(x - tick, plate.bottom())];
-            p.add(Shape::line(pts, Stroke::new(1.5, th.primary.gamma_multiply(a))));
-        }
-        p.galley(c - g.size() / 2.0, g, th.accent);
+        plate(&p, r.center(), label, size, th.accent, th.primary, th.bg, a);
     }
+}
+
+/// A word on a dark plate between two brackets, centred on `c`; `a` 0..1 fades it.
+#[allow(clippy::too_many_arguments)]
+fn plate(p: &egui::Painter, c: egui::Pos2, text: &str, size: f32, col: Color32, edge: Color32, bg: Color32, a: f32) {
+    let g = p.layout_no_wrap(text.to_string(), display(size), col.gamma_multiply(a));
+    let plate = Rect::from_center_size(c, g.size() + vec2(size * 1.6, size * 0.6));
+    p.rect_filled(plate, 2.0, bg.gamma_multiply(0.92 * a));
+    for side in [-1.0, 1.0] {
+        let x = c.x + side * plate.width() / 2.0;
+        let tick = side * size * 0.3;
+        let pts = vec![pos2(x - tick, plate.top()), pos2(x, plate.top()), pos2(x, plate.bottom()), pos2(x - tick, plate.bottom())];
+        p.add(Shape::line(pts, Stroke::new(1.5, edge.gamma_multiply(a))));
+    }
+    p.galley(c - g.size() / 2.0, g, col);
+}
+
+/// DOWNED or DEAD over all panels: a red wash with scan lines and the word on a plate, in the
+/// look of `reboot`. `pulse` 0..1 breathes the wash and the word.
+fn casualty(p: &egui::Painter, r: Rect, th: &Theme, text: &str, pulse: f32) {
+    p.rect_filled(r, 0.0, th.alert.gamma_multiply(0.14 + 0.1 * pulse));
+    let mut y = r.top();
+    while y < r.bottom() {
+        p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], Stroke::new(1.0, th.bg.gamma_multiply(0.3)));
+        y += 4.0;
+    }
+    // long words ("BEWUSSTLOS") shrink to the window
+    let size = (r.width() / 9.0).clamp(28.0, 72.0);
+    let wide = p.layout_no_wrap(text.to_string(), display(size), th.alert).size().x;
+    let size = size * (r.width() * 0.6 / wide).min(1.0);
+    plate(p, r.center(), text, size, th.alert, th.alert, th.bg, 0.7 + 0.3 * pulse);
 }
 
 /// Card flip between a toggle's off and on icon, `k` easing 0 → 1: the old icon folds to its
@@ -1550,6 +1770,35 @@ fn segmented<T: PartialEq + Copy>(ui: &mut Ui, th: &Theme, value: &mut T, option
     changed
 }
 
+/// Grid of choices, for more options than a `segmented` row holds. True on change.
+fn choices<T: PartialEq + Copy>(ui: &mut Ui, th: &Theme, value: &mut T, options: &[(T, &str)], cols: usize) -> bool {
+    let (gap, h) = (6.0, 40.0);
+    let rows = options.len().div_ceil(cols);
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), rows as f32 * (h + gap) - gap), Sense::hover());
+    let cw = (r.width() - gap * (cols - 1) as f32) / cols as f32;
+    let mut changed = false;
+    for (i, (v, label)) in options.iter().enumerate() {
+        let cell = Rect::from_min_size(pos2(r.left() + (i % cols) as f32 * (cw + gap), r.top() + (i / cols) as f32 * (h + gap)), vec2(cw, h));
+        let c = ui.interact(cell, resp.id.with(i), Sense::click());
+        c.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, v == value, *label));
+        if c.clicked() && v != value {
+            *value = *v;
+            changed = true;
+        }
+        let t = ui.ctx().animate_bool_with_time(resp.id.with(("on", i)), v == value, 0.18);
+        let p = ui.painter();
+        let edge = th.primary.gamma_multiply(if c.hovered() { 0.8 } else { 0.4 }).lerp_to_gamma(th.primary, t);
+        p.add(Shape::convex_polygon(outline(cell, th.corner), th.bg.lerp_to_gamma(th.primary, 0.3 * t), Stroke::new(1.0, edge)));
+        if t > 0.01 {
+            let y = cell.bottom() - 4.0;
+            p.line_segment([pos2(cell.left() + 12.0, y), pos2(cell.right() - 12.0, y)], Stroke::new(2.0, th.accent.gamma_multiply(t)));
+        }
+        // long names (makers) shrink instead of running into the next cell
+        widgets::text_in(p, cell.center(), Align2::CENTER_CENTER, label, 16.0, cw - 16.0, FontId::proportional, th.text.gamma_multiply(0.55 + 0.45 * t));
+    }
+    changed
+}
+
 /// Faint HUD grid behind the panels.
 fn hud_grid(p: &egui::Painter, r: Rect, col: Color32) {
     let stroke = Stroke::new(1.0, col.gamma_multiply(0.04));
@@ -1683,6 +1932,25 @@ mod tests {
         assert_eq!(press(false, true, CONFIRM_MS, false), Some(None));
         assert_eq!(press(true, true, 1_500, false), Some(Some(1_500)));
         assert_eq!(ack_label("HOLD"), ("HOLD 1 S", false));
+    }
+
+    #[test]
+    fn only_a_quick_sideways_flick_turns_the_page() {
+        assert_eq!(flick_step(true, vec2(-120.0, 10.0), 0.2), Some(1));
+        assert_eq!(flick_step(true, vec2(120.0, -10.0), 0.2), Some(-1));
+        // too slow (a hold), too short (a tap), mostly vertical (a scroll), begun outside the page
+        assert_eq!(flick_step(true, vec2(-120.0, 0.0), 0.8), None);
+        assert_eq!(flick_step(true, vec2(-20.0, 0.0), 0.1), None);
+        assert_eq!(flick_step(true, vec2(-80.0, 70.0), 0.2), None);
+        assert_eq!(flick_step(false, vec2(-120.0, 0.0), 0.2), None);
+    }
+
+    #[test]
+    fn hold_progress_cuts_the_outline_at_x() {
+        let square = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)];
+        assert_eq!(left_of(&square, 4.0), vec![pos2(0.0, 0.0), pos2(4.0, 0.0), pos2(4.0, 10.0), pos2(0.0, 10.0)]);
+        assert!(left_of(&square, -1.0).is_empty());
+        assert_eq!(left_of(&square, 10.0).len(), 4);
     }
 
     #[test]

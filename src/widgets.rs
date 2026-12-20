@@ -54,17 +54,20 @@ pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32
         big: (unit * 0.26).clamp(13.0, 34.0),
         small: (unit * 0.13).clamp(10.0, 16.0),
     };
+    // Lamps and breakers are boxes that fill the body right up to its top: without more room
+    // they sit on the tile's label.
+    let boxed = Rect::from_min_max(pos2(body.left(), body.top() + (unit * 0.05).clamp(3.0, 7.0)), body.max);
     match w {
         Widget::Shields => shields(p, body, f, th, &s),
         Widget::Flight => flight(p, body, f, th, &s),
         Widget::Heading => heading(p, body, f, th, &s),
         Widget::Fuel => fuel(p, body, f, th, &s),
-        Widget::Warnings => warnings(p, body, f, th, now),
+        Widget::Warnings => warnings(p, boxed, f, th, now),
         Widget::Quantum => quantum(p, body, f, th, &s),
         Widget::Weapons => weapons(p, body, f, th, &s),
         Widget::Vitals => vitals(p, body, f, th, &s),
         Widget::Pulse => pulse(p, body, f, th, &s, now),
-        Widget::Power => power(p, body, f, th, &s, now),
+        Widget::Power => power(p, boxed, f, th, &s, now),
         Widget::Fps => fps(p, body, f, th, &s, mon),
         Widget::ServerFps => server_fps(p, body, f, th, &s, mon),
         Widget::Network => network(p, body, f, th, &s, mon),
@@ -89,9 +92,20 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(DISPLAY.into()))
 }
 
+/// Smallest type that still reads on a tablet at arm's length. Where a detail would need less,
+/// drop the detail; only `fitted` goes below it, as the last resort against overlapping text.
+const MIN_TEXT: f32 = 9.0;
+
+/// `text` with every digit as the widest one. Text is measured in this form, so its size depends
+/// on how many digits a number has, not on which: "36 ms" and "41 ms" get the same size, and only
+/// "100 ms" may shrink. Otherwise a reading near the tile's width wobbles with every new value.
+pub(crate) fn steady(text: &str) -> String {
+    text.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect()
+}
+
 /// Largest size up to `size` at which `text` fits into `width` on one line.
 fn fitted(p: &Painter, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId) -> f32 {
-    let w = p.layout_no_wrap(text.to_string(), font_of(size), Color32::WHITE).size().x;
+    let w = p.layout_no_wrap(steady(text), font_of(size), Color32::WHITE).size().x;
     if w > width && w > 0.0 { (size * width / w).max(6.0) } else { size }
 }
 
@@ -316,7 +330,7 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         ("V/S", Some(format!("{:+.0} m/s", i.vertical_speed_indicator))),
     ];
     let row_h = col.height() / rows.len() as f32;
-    let label = (row_h * 0.26).clamp(7.0, s.small);
+    let label = (row_h * 0.26).clamp(MIN_TEXT, s.small);
     let value = (row_h * 0.5).min(s.big * 0.75);
     for (k, (name, text)) in rows.iter().enumerate() {
         // staggered top to bottom: each row slides off to the right and fades, a scan bar wipes it
@@ -359,8 +373,8 @@ fn heading(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let base = body.bottom() - 2.0;
     // tick, label and the number share the height, so short tiles never overlap
     let tick = (body.height() * 0.2).clamp(4.0, 20.0);
-    let label = s.small.min(body.height() * 0.2);
-    let number = s.big.min(body.height() - tick - label - 6.0).max(8.0);
+    let label = s.small.min(body.height() * 0.2).max(MIN_TEXT);
+    let number = s.big.min(body.height() - tick - label - 6.0).max(MIN_TEXT);
     p.line_segment([pos2(body.left(), base), pos2(body.right(), base)], Stroke::new(1.0, th.primary.gamma_multiply(0.5)));
     let from = (hdg - span / 2.0).floor() as i32;
     let to = (hdg + span / 2.0).ceil() as i32;
@@ -398,7 +412,7 @@ fn location(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, k: f32) {
         sub = if sub.is_empty() { tr("ARMISTICE").to_string() } else { format!("{sub} · {}", tr("ARMISTICE")) };
     }
     let big = s.big.min(body.height() * 0.42);
-    let small = s.small.min(body.height() * 0.25);
+    let small = s.small.min(body.height() * 0.25).max(MIN_TEXT);
     let gap = (body.height() - big - small).max(0.0) / 3.0;
     for (n, (text, size, of, col)) in
         [(names.join(" › "), big, display as fn(f32) -> FontId, th.accent), (sub, small, font as fn(f32) -> FontId, th.text)]
@@ -457,6 +471,8 @@ fn warnings(p: &Painter, body: Rect, f: &Frame, th: &Theme, now: f64) {
     let w = (body.width() - gap * (cols - 1) as f32) / cols as f32;
     let h = (body.height() - gap) / 2.0;
     let blink = (now * 2.0).fract() < 0.5;
+    // As large as the lamp allows, and one size for all ten: the widest name sets it.
+    let size = lamps.iter().fold((h * 0.74).clamp(MIN_TEXT, 20.0), |size, (label, _)| fitted(p, label, size, w - 6.0, font));
     for (k, (label, state)) in lamps.iter().enumerate() {
         let r = Rect::from_min_size(
             pos2(body.left() + (k % cols) as f32 * (w + gap), body.top() + (k / cols) as f32 * (h + gap)),
@@ -472,7 +488,7 @@ fn warnings(p: &Painter, body: Rect, f: &Frame, th: &Theme, now: f64) {
             _ => (th.primary.gamma_multiply(0.12), th.primary),
         };
         p.rect(r, 2.0, fill, Stroke::new(1.0, th.primary.gamma_multiply(0.4)), eframe::egui::StrokeKind::Inside);
-        p.text(r.center(), Align2::CENTER_CENTER, *label, font((h * 0.4).clamp(9.0, 16.0)), text);
+        p.text(r.center(), Align2::CENTER_CENTER, *label, font(size), text);
     }
 }
 
@@ -488,14 +504,19 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     };
 
     // bottom band: spool and calibration bars
-    let label = (s.small * 0.85).min(body.height() * 0.13);
+    let label = (s.small * 0.85).max(MIN_TEXT);
     let bar_h = (body.height() * 0.07).clamp(3.0, 7.0);
     let row = label.max(bar_h) + 3.0;
-    let bars_top = body.bottom() - 2.0 * row;
+    // a short tile puts both bars into one row, so the state and the destination keep readable type
+    let per_row = if body.height() < 5.0 * row { 2 } else { 1 };
+    let gap = 10.0;
+    let bw = (body.width() - gap * (per_row - 1) as f32) / per_row as f32;
+    let bars_top = body.bottom() - (2 / per_row) as f32 * row;
     for (k, (name, v)) in [("SPOOL", q.spool_ratio), ("CAL", q.calibration_ratio)].iter().enumerate() {
-        let y = bars_top + k as f32 * row + row / 2.0;
-        p.text(pos2(body.left(), y), Align2::LEFT_CENTER, tr(name), font(label), th.primary);
-        let r = Rect::from_min_max(pos2(body.left() + label * 4.0, y - bar_h / 2.0), pos2(body.right(), y + bar_h / 2.0));
+        let left = body.left() + (k % per_row) as f32 * (bw + gap);
+        let y = bars_top + (k / per_row) as f32 * row + row / 2.0;
+        p.text(pos2(left, y), Align2::LEFT_CENTER, tr(name), font(label), th.primary);
+        let r = Rect::from_min_max(pos2(left + label * 4.0, y - bar_h / 2.0), pos2(left + bw, y + bar_h / 2.0));
         bar(p, r, *v, th.accent, th);
     }
 
@@ -504,20 +525,23 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     if top.height() < 8.0 {
         return;
     }
+    // most important first: a short tile shows only as many lines as fit in readable type
     let mut right = Vec::new();
     let named = q.destination.is_some();
     if let Some(d) = &q.destination {
         right.push(d.display_name.clone());
     }
-    if let Some(m) = q.remaining_distance_m {
-        right.push(distance(m));
-    }
-    if let Some(v) = quantum_speed(p.ctx(), q) {
-        right.push(format!("{}/s", distance(v)));
-    }
     if let Some(e) = q.eta_seconds {
         right.push(format!("ETA {:.0} s", e));
     }
+    if let Some(m) = q.remaining_distance_m {
+        right.push(distance(m));
+    }
+    // asked every frame, shown or not: the speed is derived from frame to frame
+    if let Some(v) = quantum_speed(p.ctx(), q) {
+        right.push(format!("{}/s", distance(v)));
+    }
+    right.truncate(((top.height() * 0.85 / MIN_TEXT.max(s.small * 0.75)) as usize).max(1));
     let line_h = top.height() / right.len().max(1) as f32;
     // one size for all lines, fitted to the widest each number can get: changing digits must not resize the text
     let width = top.width() * 0.44;
@@ -534,8 +558,7 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
 
 /// `text` with every digit as the widest one and the longest unit, to fit text whose numbers change.
 fn widest(text: &str) -> String {
-    let t: String = text.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect();
-    t.replace(" m/s", " Gm/s").replace(" m", " Gm").replace("km", "Gm").replace("Mm", "Gm")
+    steady(text).replace(" m/s", " Gm/s").replace(" m", " Gm").replace("km", "Gm").replace("Mm", "Gm")
 }
 
 /// Speed during quantum travel in m/s. The game's `speed` freezes while travelling (5.0.4),
@@ -817,7 +840,9 @@ fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
     p.line_segment([pos2(x0, bus_y), pos2(x1, bus_y)], Stroke::new(5.0, th.primary.gamma_multiply(0.15 * live)));
     p.line_segment([pos2(x0, bus_y), pos2(x1, bus_y)], Stroke::new(2.0, wire(live)));
     if live > 0.5 {
-        // energy flowing along the bus (moves at the 20 Hz UI rate, slow enough to look smooth)
+        // energy flowing along the bus (20 Hz is slow enough to look smooth; asked for here, because
+        // the UI repaints slower while no frames arrive)
+        p.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         for j in 0..3 {
             let x = x0 + ((now * 0.35 + j as f64 / 3.0).fract() as f32) * (x1 - x0);
             p.circle_filled(pos2(x, bus_y), 5.0, th.accent.gamma_multiply(0.2));
@@ -880,9 +905,12 @@ fn stat(p: &Painter, body: Rect, th: &Theme, s: &Sizes, value: String, col: Colo
     let text_w = (body.width() * 0.45).min(body.width() - 30.0);
     let big = (s.big * 1.1).min(body.height() * 0.45);
     text_in(p, body.left_top(), Align2::LEFT_TOP, &value, big, text_w - 6.0, display, col);
-    let small = s.small.min((body.height() - big * 1.15) / details.len().max(1) as f32 - 2.0).max(7.0);
+    let small = s.small.min((body.height() - big * 1.15) / details.len().max(1) as f32 - 2.0).max(MIN_TEXT);
     for (k, line) in details.iter().enumerate() {
         let y = body.top() + big * 1.15 + k as f32 * (small + 2.0);
+        if y + small > body.bottom() + 2.0 {
+            break;
+        }
         text_in(p, pos2(body.left(), y), Align2::LEFT_TOP, line, small, text_w - 6.0, font, th.text.gamma_multiply(0.8));
     }
     let chart = Rect::from_min_max(pos2(body.left() + text_w, body.top() + 2.0), body.right_bottom());
@@ -986,6 +1014,13 @@ fn server_health(p: &Painter, body: Rect, th: &Theme, s: &Sizes, health: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_size_follows_the_digit_count_not_the_digits() {
+        assert_eq!(steady("36 ms"), steady("41 ms"));
+        assert_ne!(steady("36 ms"), steady("100 ms"));
+        assert_eq!(steady("+20 m/s"), "+88 m/s");
+    }
 
     #[test]
     fn widest_covers_every_unit() {

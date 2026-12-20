@@ -173,7 +173,14 @@ fn german(en: &str) -> Option<&'static str> {
         "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it in StarMFD on the PC under ⚙." => {
             "Passphrase unter Options > Comms, FOIP, VR & Head Tracking kopieren und in StarMFD auf dem PC über ⚙ eintragen."
         }
-        "Try it without the game: ⚙ > Demo mode." => "Ohne Spiel ausprobieren: ⚙ > Demo-Modus.",
+        "Try it without the game:" => "Ohne Spiel ausprobieren:",
+        "START DEMO" => "DEMO STARTEN",
+        "COPY" => "KOPIEREN",
+        "COPIED" => "KOPIERT",
+        "ACTIONS OFF" => "AKTIONEN AUS",
+        "The game offers no actions, so the buttons are hidden. Allow them in user.cfg:" => {
+            "Das Spiel bietet keine Aktionen an, deshalb fehlen die Tasten. In user.cfg erlauben:"
+        }
         "not connected" => "nicht verbunden",
         // web client (iPad)
         "serve on the local network" => "im WLAN bereitstellen",
@@ -245,6 +252,8 @@ fn german(en: &str) -> Option<&'static str> {
         "UPDATE FAILED" => "UPDATE FEHLGESCHLAGEN",
         "check at startup" => "beim Start suchen",
         "HOLD 1 S" => "1 S HALTEN",
+        "HOLD …" => "HALTEN …",
+        "RELEASE" => "LOSLASSEN",
         "New address" => "Neue Adresse",
         "Every device with the old address loses access, home-screen icons included." => {
             "Jedes Gerät mit der alten Adresse verliert den Zugriff, auch Icons auf dem Home-Bildschirm."

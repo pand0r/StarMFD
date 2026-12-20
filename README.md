@@ -31,7 +31,7 @@
 | **👆 Touch to act** | Landing gear, power, lights, quantum, IFCS, doors, emotes … one tap sends the action to the game. Only actions the game allows are shown, and only when *you* press them. Self-destruct and eject are never offered. |
 | **🎨 Looks like your ship** | The colours and shapes follow the manufacturer of the vehicle you are sitting in – Aegis, Drake, Anvil, Origin, MISC, Argo and many more. On foot you get a neutral HUD look. |
 | **📟 Real instruments** | Shield faces, speed and altitude, compass, fuel bars, warning lamps, quantum spool, vitals rings and a calm heart-rate line – drawn live, not just numbers. |
-| **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Run several windows with their own profile on several monitors. |
+| **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Switch pages with the tabs or a sideways swipe. Run several windows with their own profile on several monitors. |
 | **🛰️ Server watch** | Optional debug page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
 | **📱 iPad as MFD** | Use an iPad (or any tablet browser) as a touch MFD: StarMFD serves the very same display over your local network. Scan the QR code, add it to the home screen, and taps go straight to the game. |
 | **⬆️ Updates itself** | Checks GitHub for a new release at start. One click downloads it, replaces the app and restarts. |
@@ -122,6 +122,7 @@ cargo build --release
 - StarMFD's own code: [MIT](LICENSE).
 - Uses the crates of the [Star Citizen SDK](https://github.com/cig-oss/starcitizen-sdk) under the *Star Citizen Developer Terms and Licence* (see [`LICENSES/`](LICENSES) and [`NOTICE`](NOTICE)): free, non-commercial, for Star Citizen projects only.
 - `assets/icons/`: official Star Citizen icons from the StarDeck plugin under the CIG asset licence ([`assets/icons/LICENSE.md`](assets/icons/LICENSE.md)). They may only be used in free software for Star Citizen and must not be redistributed on their own. Our copies are renamed and recoloured white.
+- `assets/emotes/`: the emote icons are our own drawings, MIT like the code.
 - `assets/fonts/`: Orbitron and Saira Condensed under the SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt), also in [`LICENSES/`](LICENSES)).
 - Theme colours and shapes are our own approximations, not game graphics. No CIG or manufacturer logos are included.
 - Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of Cloud Imperium Games.

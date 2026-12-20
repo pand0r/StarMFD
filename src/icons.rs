@@ -1,5 +1,5 @@
-//! Official Star Citizen UI icons (CIG asset licence, see assets/icons/LICENSE.md), white SVGs
-//! that the tiles tint in the theme colour.
+//! Official Star Citizen UI icons (CIG asset licence, see assets/icons/LICENSE.md) and our own
+//! emote icons (assets/emotes/), all white SVGs that the tiles tint in the theme colour.
 
 use eframe::egui::{include_image, ImageSource};
 
@@ -9,6 +9,13 @@ use crate::pages::{actor, Tile};
 macro_rules! icon {
     ($name:literal) => {
         include_image!(concat!("../assets/icons/", $name, ".svg"))
+    };
+}
+
+/// Our own drawings: the game's set has three emote icons for seventeen emotes.
+macro_rules! emote {
+    ($name:literal) => {
+        include_image!(concat!("../assets/emotes/", $name, ".svg"))
     };
 }
 
@@ -99,13 +106,23 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         "v_set_scan_mode" => icon!("v_set_scan_mode"),
         "v_scanning_trigger_scan" => icon!("v_scanning_trigger_scan"),
         "v_inc_scan_focus_level" | "v_dec_scan_focus_level" => icon!("scan_focus"),
-        // emotes share the game's three emote icons
-        "emote_wave" | "emote_greet" | "emote_salute" | "emote_agree" | "emote_disagree" | "emote_point"
-        | "emote_come" | "emote_wait" | "emote_bow" | "emote_atease" | "emote_attention" => icon!("emote_hand"),
-        "emote_clap" | "emote_cheer" | "emote_laugh" | "emote_whistle" | "emote_flex" => {
-            icon!("emote_favourite")
-        }
-        "emote_sit" => icon!("emote_user"),
+        "emote_wave" => emote!("emote_wave"),
+        "emote_greet" => emote!("emote_greet"),
+        "emote_salute" => emote!("emote_salute"),
+        "emote_agree" => emote!("emote_agree"),
+        "emote_disagree" => emote!("emote_disagree"),
+        "emote_clap" => emote!("emote_clap"),
+        "emote_cheer" => emote!("emote_cheer"),
+        "emote_laugh" => emote!("emote_laugh"),
+        "emote_point" => emote!("emote_point"),
+        "emote_come" => emote!("emote_come"),
+        "emote_wait" => emote!("emote_wait"),
+        "emote_bow" => emote!("emote_bow"),
+        "emote_sit" => emote!("emote_sit"),
+        "emote_atease" => emote!("emote_atease"),
+        "emote_attention" => emote!("emote_attention"),
+        "emote_whistle" => emote!("emote_whistle"),
+        "emote_flex" => emote!("emote_flex"),
         // read-only tiles, keyed by their label
         "Body" => icon!("temperature"),
         "Radiation" => icon!("radiation"),
@@ -131,12 +148,19 @@ mod tests {
 
     #[test]
     fn every_page_action_with_an_icon_file_resolves() {
-        // Spot checks: a toggle, a button, an emote and a label-keyed tile.
+        // Spot checks: a toggle, a button and a label-keyed tile; every emote has its own icon.
         use crate::pages::{tiles, PageId};
         let all: Vec<Tile> = [PageId::Pilot, PageId::Social, PageId::SelfPage].into_iter().flat_map(tiles).collect();
-        for key in ["v_toggle_landing_system", "v_invoke_ping", "emote_wave"] {
+        for key in ["v_toggle_landing_system", "v_invoke_ping"] {
             let t = all.iter().find(|t| t.action == Some(key)).expect(key);
             assert!(for_tile(t, t.action, &Frame::default()).is_some(), "{key}");
+        }
+        let mut seen = std::collections::HashSet::new();
+        for t in tiles(PageId::Social) {
+            match for_tile(&t, t.action, &Frame::default()) {
+                Some(ImageSource::Bytes { uri, .. }) => assert!(seen.insert(uri.to_string()), "{} shares an icon", t.label),
+                _ => panic!("{} has no icon", t.label),
+            }
         }
         let body = all.iter().find(|t| t.label == "Body").unwrap();
         assert!(for_tile(body, None, &Frame::default()).is_some());

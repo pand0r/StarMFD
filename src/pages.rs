@@ -549,16 +549,24 @@ pub fn tiles(page: PageId) -> Vec<Tile> {
 // the desktop app offers these to the game; the web client only forwards presses
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn all_actions() -> Vec<&'static str> {
-    use PageId::*;
-    let mut v: Vec<&str> = [SelfPage, Social, Pilot, Drive, Ship, Weapons, Ifcs, Mining, Salvage, Scanning]
-        .into_iter()
-        .flat_map(tiles)
-        .filter_map(|t| t.action)
-        .chain([POWER_OFF])
-        .collect();
+    let mut v: Vec<&str> = ACTION_PAGES.into_iter().flat_map(tiles).filter_map(|t| t.action).chain([POWER_OFF]).collect();
     v.sort_unstable();
     v.dedup();
     v
+}
+
+/// Every page whose tiles send actions.
+const ACTION_PAGES: [PageId; 10] = {
+    use PageId::*;
+    [SelfPage, Social, Pilot, Drive, Ship, Weapons, Ifcs, Mining, Salvage, Scanning]
+};
+
+/// Label of the tile that sends `action`, for a message about it.
+pub fn label_of(action: &str) -> Option<&'static str> {
+    if action == POWER_OFF {
+        return Some("Power off");
+    }
+    ACTION_PAGES.into_iter().flat_map(tiles).find(|t| t.action == Some(action)).map(|t| t.label)
 }
 
 #[cfg(test)]

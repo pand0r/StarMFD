@@ -9,7 +9,7 @@ use crate::pages::PageId;
 
 pub type Frame = TelemetryStreamResponse;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Context {
     Offline,
     Menu,

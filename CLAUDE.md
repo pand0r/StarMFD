@@ -53,27 +53,32 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - Intermediate states: `VehicleComponentDeploymentState` (DEPLOYING/RETRACTING) for landing gear, VTOL and transformation; `master_mode.spooled == false` means the switch is in progress.
 - **Power distribution (power points) does not exist**, only on/off per system group (`VehiclePowerState`). The power tile therefore deliberately shows only reactor, bus and one switch per group (on/off).
 - Debug info (`GameFrame.debug`) arrives about once per second. The server values are "as last reported by the server", so they freeze when the server is dead.
-- **ATC, docking and hail have no state** in the SDK (neither field nor event). The tile only shows the response to the button press (`TriggerGameActionResponse`): "SENT", "BLOCKED", "TOO FAST" … This applies to all `Kind::Button`. `ui.rs` reads the result line `action: STATUS` for this (`ack_label`).
+- **ATC, docking and hail have no state** in the SDK (neither field nor event). The tile only shows the response to the button press (`TriggerGameActionResponse`): "SENT", "BLOCKED", "TOO FAST" … This applies to all `Kind::Button`. `ui.rs` reads the result line `action: STATUS` for this (`ack_label`). The status bar shows only refusals, with the tile's label (`pages::label_of`): a switch with a state shows no answer on its tile.
 - Action names: see `actions.toml` in the StarDeck repo. At runtime `ListTriggerableActions` is authoritative; tiles only appear if their action is listed there.
 
 ## Decisions and reasons
 
-- **No destructive actions:** `v_self_destruct` and `v_eject` are never offered; a test checks this. `v_power_set_off` is allowed (reversible, requested by the user). Actions that throw something away for good (`pages::HOLD_TO_SEND`, now jettison volatile cargo) fire only after a 1 s hold; a tap shows "HOLD 1 S".
-- **Tile presses** count only on a real pointer release: a press left over from a tile that vanished mid-press (page switch, iPad offline) is dropped, never sent.
+- **No destructive actions:** `v_self_destruct` and `v_eject` are never offered; a test checks this. `v_power_set_off` is allowed (reversible, requested by the user). Actions that throw something away for good (`pages::HOLD_TO_SEND`, now jettison volatile cargo) fire only after a 1 s hold; a tap shows "HOLD 1 S". While held the tile fills from the left (it shows around the finger) and then says "RELEASE"; it still fires on the release.
+- **Tile presses** count only on a real pointer release: a press left over from a tile that vanished mid-press (page switch, iPad offline) is dropped, never sent. Neither is the release that ends a page flick (`flick_at`).
+- **Pages:** tabs, or a quick sideways flick over the page (`flick` in `ui.rs`). A panel remembers the page chosen by hand per situation (context + front page), so it is back after a walk on foot and an operator mode still pulls its page to the front. Not stored in the profile.
 - **Long presses:** egui forgets a press after 0.8 s; `long_presses` in `ui.rs` raises that limit, otherwise every hold over 0.8 s (hold-to-send!) is dropped silently.
 - **Holdable actions** send the real hold duration (`hold_ms`, from 250 ms, max. 10 s). A tap on a holdable action sends a short hold (`TAP_MS`, uncalibrated), not a zero-length press: the game steps e.g. the speed limiter ± only while held (`press` in `ui.rs`).
 - **IFCS `Availability`:** the game sends `enabled: false` also for a system the player switched off (seen with Proximity Assist), contrary to the SDK's "not installed". It reads as OFF.
 - **Prox-Assist tile hidden** (`pages.rs`, commented out): with game 5.0.4 `ifcs_proximity_assist` never changes, not even when toggled on the in-game MFD (checked in CIG's Telemetry Viewer). Re-enable once the game reports it.
 - **Switches without state:** the game may not report a state although the action works (VTOL on some ships). Such a tile is drawn like a button and shows the game's answer (SENT/BLOCKED). The transformation tile (`needs_value`) only appears while the game reports a transformation state, because the action list is the same for every ship.
 - **Theme** by `manufacturer` (substring) or the prefix of `class_name` (`AEGS_…`), because the game can deliver either. On foot and for unknown manufacturers: neutral HUD theme. Colours are the values of the game's HUD style per maker (Base, Accent1, Bright, Background; data as of 4.x from a community dump, see `theme.rs`); shapes are our own approximations, not game graphics.
-- **Layout:** panels from 480 px width (max. 3), tiles min. 140 × 72 px (touch). `pack()` places multi-cell spans in the first free gap. With too little height it scrolls.
+- **Layout:** panels from 480 px width (max. 3), tiles min. 140 × 72 px (touch). `pack()` places multi-cell spans in the first free gap. With too little height it scrolls; the cut-off edge fades under a chevron (`scroll_hint`), because egui's scroll bar never shows on touch. On a cramped page (cells lower than `WARNINGS_TALL_BELOW`) the warnings tile takes two rows, so its lamp names stay readable; the lamp text is as large as the lamp allows, one size for all ten.
 - **Never break text mid-word:** `fit()` in `ui.rs` keeps values on one line as long as it has to shrink by at most 60 %; egui would otherwise break after dots ("36." / "8 °C"). In instruments every label shrinks to its space via `fitted`/`text_in`. New widgets must do the same, or something overlaps at some window sizes.
+- **Steady text size:** both measure text with every digit as the widest one (`widgets::steady`), so the size follows the digit count, not the digits: "36 ms" and "41 ms" are the same size, only "100 ms" may shrink. Measure new number readouts the same way.
+- **Readable type:** `MIN_TEXT` in `widgets.rs` is the floor. Where a detail would need less, drop the detail (quantum shows fewer lines and puts both bars in one row on a short tile) instead of shrinking it.
 - **Animations only for discrete changes** (Flag/Switch/Mode/Ignition): cross-fade, light pulse, LED halo. Measurements (G, speed) change every frame; animated they would appear doubled all the time.
-- **Repaint:** flat 20 Hz (telemetry rate, marked `shortcut:`). Animations and the pulse curve request repaints actively while running.
+- **Repaint:** by timer (marked `shortcut:`): 20 Hz (telemetry rate) while frames arrive, 4 Hz without, so an idle window costs little. Animations, the pulse curve and the power bus request repaints actively while running.
 - **Pulse curve** deliberately calm rather than realistic: soft wave, 0.6 waves/s up to 100 bpm, faster above (max. 2/s), red from 120 bpm. The phase is integrated over time; otherwise the curve jumps at every pulse change.
-- **Icons by state:** doors, door lock and lights each have an official off/on icon (`icons::pair`); on change the icon flips like a card (`flip` in `ui.rs`). For animated sizes paint icons via `widgets::icon` with a fixed grid size: every new size is otherwise a new texture in the cache. CrimeStat shows the HUD shield with 0–5 stars.
-- **Context switch** (e.g. on foot → pilot): every panel "reboots" (`reboot` in `ui.rs`): short flash, a scan line reveals the new page from the top, context name in the middle. Panels staggered by `REBOOT_STAGGER`, duration `REBOOT_TIME`.
-- **Settings** are a themed side sheet (`settings` in `ui.rs`), not an `egui::Window`: slides in from the right over a dimmed backdrop (click outside or Esc closes). Use its own controls `section`, `caption`, `toggle` (switch) and `segmented` instead of egui checkboxes and radio buttons, so new settings match.
+- **Icons by state:** doors, door lock and lights each have an official off/on icon (`icons::pair`); on change the icon flips like a card (`flip` in `ui.rs`). For animated sizes paint icons via `widgets::icon` with a fixed grid size: every new size is otherwise a new texture in the cache. CrimeStat shows the HUD shield with 0–5 stars. Emotes use our own icons (`assets/emotes/`): the game has three for all seventeen, so eleven tiles showed the same hand.
+- **Context switch** (e.g. on foot → pilot): every panel "reboots" (`reboot` in `ui.rs`): short flash, a scan line reveals the new page from the top, context name in the middle. Panels staggered by `REBOOT_STAGGER`, duration `REBOOT_TIME`. DEAD and DOWNED use the same look (`casualty`: red wash, scan lines, the word on a `plate`); DOWNED pulses because it can still end.
+- **Status bar:** buttons via `bar_button` (tile frame style), also on the status page. Warnings (server health, "ACTIONS OFF", a failed update) open their detail on a tap (`notice`), because hover tooltips never show on touch.
+- **"ACTIONS OFF":** in the game with a character but none of the MFD's actions offered: every button tile is hidden then, so the status bar and an empty page say why (`actions_off`).
+- **Settings** are a themed side sheet (`settings` in `ui.rs`), not an `egui::Window`: slides in from the right over a dimmed backdrop (click outside or Esc closes). Use its own controls `section`, `caption`, `toggle` (switch), `segmented` and `choices` (grid, for many options) instead of egui checkboxes, radio buttons and combo boxes, so new settings match.
 - **Ignition button (`Kind::Ignition`):** label and action depend on the reactor state (`Tile::current`). "Running" means `powerplants && engines`: a cold ship already reports the reactor on and the PWR lamp nominal (seen in the game, 5.0.4). StarDeck shows no state for flight ready at all. The sequence runs on the UI side until the game reports the target state (max. 10 s).
 - **Smooth Motion:** only doubles the displayed client FPS (frame generation); frame times stay real.
 - **Server crash detection** (`debug.rs`) is a heuristic, not a game signal. The thresholds are estimates (`shortcut:`) and untested against real crashes. It is also unclear whether the universe clock comes from the server or the client. A crash warning also appears with the debug page hidden, "strained" only with it shown.
@@ -84,6 +89,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
   - **Server mode** (⚙ or `--headless`, stored in the profile): no MFDs on the PC, only status, URL/QR and the number of connected iPads. Repaints at 2 Hz so the game keeps the GPU; the iPad gets its data straight from the telemetry task anyway. Server mode always switches the web server on.
   - The server pings every client each second and drops it after 5 s of silence (an iPad in standby sends no close). Browsers answer pings themselves; that keeps the client count right.
   - Actions from the iPad only if they are in `pages::all_actions()` (never self-destruct/eject). They go straight from the WebSocket task to the game without a UI detour; `TCP_NODELAY` is on.
+  - The action list (~2 KB) goes to the iPad first and then only when it changed (`Update::has_actions`); the client keeps the last one (`keep_actions`).
   - The iPad ⚙ shows display options (in localStorage) and the host's demo controls. Address and passphrase stay on the PC; the passphrase never goes over Wi-Fi.
   - Install hint: opened in a browser tab (not from the home screen) on iOS/Android, `web/index.html` shows a closable HTML overlay with the "add to home screen" steps. Plain JS outside the wasm app, so its EN/DE texts are inline, not in `i18n.rs`. Not remembered: it shows on every browser visit.
   - No HTTPS: over `http://` in the LAN there is neither a service worker nor wake lock. "Add to Home Screen" still works; against dimming only "Auto-Lock: Never" on the iPad helps.
@@ -112,16 +118,44 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - `self_update` picks the asset by the target triple in its name and compares semver (leading `v` allowed). So do not change asset names or the zip layout, or installed copies won't find updates any more.
 - The exe is not signed (SmartScreen notice on first start).
 - Website (GitHub Pages from `main` › `/docs`): `docs/index.html`, one static file for beginners, reusing `docs/screenshots/` and a copy of the OFL fonts in `docs/fonts/`. The share preview `docs/social.png` (1200 × 630) is rendered from `docs/social.html` with headless Edge (command in its header). The download buttons ask the GitHub API for the latest release and fall back to `/releases/latest`, so a release needs no page edit. Feature changes go into README and the page.
-- README screenshots: `docs/screenshots/`, banner `docs/banner.svg` (Orbitron embedded). Take new screenshots with `PrintWindow` as described below.
+- README and website images: `docs/screenshots/` (see "Screenshots" below), banner `docs/banner.svg` (Orbitron embedded).
+
+## Screenshots (README and website)
+
+Retake them after any change that shows in them (tiles, instruments, status bar, themes, tabs):
+
+```powershell
+cargo build
+pwsh scripts/screenshots.ps1
+```
+
+`pwsh scripts/screenshots.ps1 pilot touch` retakes only those. The script holds the list (file, size, scenario, manufacturer); keep this table in step with it. It starts one demo instance per shot with the profile `shots`, sizes the client area exactly, captures with `PrintWindow` and stops the instance. About 90 s in all.
+
+| File | Size | Shows | Used in |
+|---|---|---|---|
+| `pilot.png` | 1600 × 760 | Pilot, Aegis, three panels | README hero, website hero and gallery, `docs/social.html` → `docs/social.png` |
+| `onfoot.png` | 1280 × 720 | On foot, neutral theme, SELF and SOCIAL | README gallery, website gallery |
+| `mining.png` | 1280 × 720 | Mining, Argo, mining page in front | README gallery, website gallery |
+| `gunner.png` | 1280 × 720 | Gunner, Crusader | README gallery, website gallery |
+| `server.png` | 1600 × 800 | Server crash, Drake, debug page on the third panel | README gallery, website gallery |
+| `touch.png` | 600 × 900 | Pilot, Aegis, one panel, portrait | README, website gallery |
+| `ipad.png` | 768 × 1024 | On foot, one panel, iPad format | website, "Use your iPad" |
+
+- `docs/social.png` (share preview) embeds `pilot.png`; the script renders it again with headless Edge.
+- Keep file names and sizes: `docs/index.html` has width and height of every image in its markup (hero, iPad, gallery list `shots`).
+- A new screenshot needs a line in the script, a row here, and its place in `README.md` and/or `docs/index.html`.
+- The script sets the state through `SHOT_*` environment switches (`demo::shot`): start scenario, manufacturer, debug page shown and in front on the third panel, one panel. They exist in debug builds only. A state they cannot reach (open settings, a pressed tile) still needs a temporary change in code.
+- `ipad.png` is the desktop app in iPad format, not the web client: same UI code, but it shows the FULLSCREEN button the web client lacks.
 
 ## Workflow and pitfalls (Windows)
 
 - **Line endings:** Python writes CRLF on Windows. Always use `open(..., 'w', newline='\n')`. `.gitattributes` enforces LF.
 - **Checking the UI without clicks:** synthetic mouse clicks don't reliably reach the window, computer use is not available. What works:
   - Screenshot via Win32 `PrintWindow(hwnd, hdc, 2)`. This works even when the window is covered and doesn't bring it to the front. `CopyFromScreen` instead captures whatever is on top, often the user's browser.
-  - Set the scenario or state for the screenshot temporarily in code (e.g. start scenario in `Sim::new`), build, capture, restore the file and rebuild.
+  - State for a screenshot: the `SHOT_*` switches of debug builds (see "Screenshots"); anything else temporarily in code, then build, capture, restore the file and rebuild.
+  - `Process.MainWindowHandle` can return a 16 px helper window right after start, which captures as a black image: wait until the window is wider than that (`scripts/screenshots.ps1` does).
   - Window size via `SetWindowPos` with `SWP_NOACTIVATE`. **PowerShell does not distinguish `$h` from `$H`.** A parameter `$H` (height) gets overwritten by `$h = …MainWindowHandle`. That produced an absurd window height and a wgpu crash ("Surface width and height must be within the maximum supported texture size") that looked like an app bug.
-- Use separate profiles for test runs (`--profile shotN`) so the user's settings stay untouched. A profile with preset values can be prepared via `app.ron`, e.g. `{"lang": "de", "demo": "1", "debug": "1"}`.
+- Use separate profiles for test runs (`--profile shotN`; the screenshot script uses `shots`) so the user's settings stay untouched. A profile with preset values can be prepared via `app.ron`, e.g. `{"lang": "de", "demo": "1", "debug": "1"}`.
 - The user likes to try things in the running demo in parallel; screenshots may therefore show open settings or a maximised window.
 
 ## Open / not verified

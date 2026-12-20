@@ -15,7 +15,7 @@ pub const UNAUTHENTICATED: u32 = 4;
 pub struct Update {
     #[prost(message, optional, tag = "1")]
     pub frame: Option<TelemetryStreamResponse>,
-    /// shortcut: the allowlist (~2 KB) rides along with every frame; send it on change if bandwidth matters.
+    /// The game's action list (~2 KB). Sent only when `has_actions`: first and after every change.
     #[prost(message, repeated, tag = "2")]
     pub actions: Vec<TriggerableAction>,
     #[prost(uint32, tag = "3")]
@@ -38,6 +38,19 @@ pub struct Update {
     /// The player is down and not dead yet; counted on the desktop from every frame.
     #[prost(bool, tag = "10")]
     pub downed: bool,
+    /// `actions` is the current list (which may be empty); without it the last one stays.
+    #[prost(bool, tag = "11")]
+    pub has_actions: bool,
+}
+
+impl Update {
+    /// Carries the action list over from the update before, when this one came without.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // the desktop app only sends
+    pub fn keep_actions(&mut self, prev: Option<Update>) {
+        if let Some(prev) = prev.filter(|_| !self.has_actions) {
+            self.actions = prev.actions;
+        }
+    }
 }
 
 /// Web client → desktop.
@@ -54,4 +67,22 @@ pub struct Command {
     pub scenario: Option<u32>,
     #[prost(string, optional, tag = "5")]
     pub manufacturer: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_action_list_stays_until_a_new_one_comes() {
+        let list = |name: &str| vec![TriggerableAction { action_name: name.into(), ..Default::default() }];
+        let first = Update { actions: list("v_lights"), has_actions: true, ..Default::default() };
+        let mut next = Update::default();
+        next.keep_actions(Some(first.clone()));
+        assert_eq!(next.actions, first.actions);
+        // a new list replaces it, also an empty one (actions switched off in the game)
+        let mut cleared = Update { has_actions: true, ..Default::default() };
+        cleared.keep_actions(Some(next));
+        assert!(cleared.actions.is_empty());
+    }
 }

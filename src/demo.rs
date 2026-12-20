@@ -70,11 +70,18 @@ pub struct Sim {
     toggled: std::collections::HashSet<String>,
 }
 
+/// Screenshot switch `SHOT_<key>` from the environment, set by `scripts/screenshots.ps1`: start
+/// scenario (`SCENARIO`, index into `Scenario::ALL`), manufacturer (`MAKER`), debug page shown
+/// and in front on the third panel (`DEBUG`), one panel (`ONE`). Debug builds only.
+pub fn shot(key: &str) -> Option<String> {
+    if cfg!(debug_assertions) { std::env::var(format!("SHOT_{key}")).ok() } else { None }
+}
+
 impl Sim {
     pub fn new() -> Self {
         Self {
-            scenario: Scenario::OnFoot,
-            manufacturer: "Aegis Dynamics".into(),
+            scenario: shot("SCENARIO").and_then(|s| Scenario::ALL.get(s.parse::<usize>().ok()?).copied()).unwrap_or(Scenario::OnFoot),
+            manufacturer: shot("MAKER").unwrap_or_else(|| "Aegis Dynamics".into()),
             last_scenario: None,
             scenario_at: 0,
             seq: 0,
@@ -340,7 +347,8 @@ impl Sim {
                     weapons: self.power[2],
                     coolers: true,
                     life_support: true,
-                    gravity_generators: !ground,
+                    // no ship in the game has a gravity generator yet (5.0.4): the demo shows what players see
+                    gravity_generators: false,
                     sensors: true,
                     shield_generators: self.power[3],
                     shield_emitters: self.power[3],
