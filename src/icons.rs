@@ -1,5 +1,5 @@
 //! Official Star Citizen UI icons (CIG asset licence, see assets/icons/LICENSE.md) and our own
-//! emote icons (assets/emotes/), all white SVGs that the tiles tint in the theme colour.
+//! emote and salvage icons (assets/emotes/, assets/salvage/), all white SVGs that the tiles tint in the theme colour.
 
 use eframe::egui::{include_image, ImageSource};
 
@@ -16,6 +16,13 @@ macro_rules! icon {
 macro_rules! emote {
     ($name:literal) => {
         include_image!(concat!("../assets/emotes/", $name, ".svg"))
+    };
+}
+
+/// Our own drawings: the game's set has none for the salvage heads and their focus modes.
+macro_rules! salvage {
+    ($name:literal) => {
+        include_image!(concat!("../assets/salvage/", $name, ".svg"))
     };
 }
 
@@ -98,6 +105,11 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         "v_salvage_toggle_gimbal_mode" => icon!("v_salvage_toggle_gimbal_mode"),
         "v_salvage_increase_beam_spacing" | "v_salvage_decrease_beam_spacing" => icon!("beam_spacing"),
         "v_salvage_toggle_beam_spacing_axis" => icon!("v_salvage_toggle_beam_spacing_axis"),
+        "v_salvage_focus_all_heads" => salvage!("heads_all"),
+        "v_salvage_focus_left" => salvage!("heads_left"),
+        "v_salvage_focus_right" => salvage!("heads_right"),
+        "v_salvage_focus_fracture" => salvage!("fracture"),
+        "v_salvage_focus_disintegrate" => salvage!("disintegrate"),
         "tractor_beam_vehicle_increase_distance" => icon!("tractor_beam_vehicle_increase_distance"),
         "tractor_beam_vehicle_decrease_distance" => icon!("tractor_beam_vehicle_decrease_distance"),
         "v_set_scan_mode" => icon!("v_set_scan_mode"),
@@ -158,6 +170,9 @@ mod tests {
                 Some(ImageSource::Bytes { uri, .. }) => assert!(seen.insert(uri.to_string()), "{} shares an icon", t.label),
                 _ => panic!("{} has no icon", t.label),
             }
+        }
+        for t in tiles(PageId::Salvage) {
+            assert!(for_tile(&t, t.action, &Frame::default()).is_some(), "{} has no icon", t.label);
         }
         let body = all.iter().find(|t| t.label == "Body").unwrap();
         assert!(for_tile(body, None, &Frame::default()).is_some());

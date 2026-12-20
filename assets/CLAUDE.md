@@ -32,6 +32,11 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
 - Figures are a stylised character in generic armour, with no detail (requested by the user; stick figures were too plain, round shoulders and a ball helmet looked like another game's heroine): angular helmet with a wide visor cut out, chest plate tapering to the waist, hip plate, angular shoulder plates that taper into the arm and turn only halfway with it, fists, boots widening to the ground. Limbs are one continuous stroke each (arms 4.6, legs 5.2, round joints), so elbows and knees have no seams; plates are polygons with slightly rounded corners (0.6 to 0.8). Hard corners where two parts meet look unfinished at large sizes. The parts read through their gaps (helmet / chest, chest / hip, arm / body, between the legs): keep each gap at 1.6 units or more, smaller ones vanish at tile size. Side views (bow, sit) move the visor to the facing side. Thumbs, hands and faces are plain filled shapes.
 - Paired meanings share a form: agree / disagree (thumb up / down), point / come (arrow away from / towards the figure).
 
+## Salvage icons (`salvage/`)
+
+- Our own drawings, MIT like the code, in their own folder for the same reason as the emotes. The official set has no icon for the salvage heads and their focus modes.
+- `fracture` (a ship breaking in two), `disintegrate` (a beam drawing the shards into its emitter), `heads_all` / `heads_left` / `heads_right` (two heads side by side, the unfocused one at 30 % opacity). A head is only the dish, seen from above and facing up (lip, four segments, a short base), with a faint beam that draws in shards; the housing behind the dish made it look like an engine (user feedback). 64 × 64, white; match arms via `salvage!` in `src/icons.rs`. A test checks that every salvage tile has an icon.
+
 ## Fonts (`fonts/`)
 
 - Orbitron Medium (numbers, tabs; family `"display"`) and Saira Condensed SemiBold (labels), both under the SIL OFL 1.1 (`fonts/OFL.txt`). Copied from `crates/sc-streamdeck/assets/fonts/` in the StarDeck repo.

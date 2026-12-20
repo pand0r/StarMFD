@@ -352,6 +352,11 @@ fn ship() -> Vec<Tile> {
             "v_light_amplification_toggle",
         ),
         OPERATOR,
+        // Straight into a mode, here rather than on the mode's own page: that page only comes to the
+        // front once the mode is on. The game does not report which modes a ship has.
+        button("Scan mode", "v_set_scan_mode"),
+        button("Mining mode", "v_set_mining_mode"),
+        button("Salvage mode", "v_set_salvage_mode"),
     ]
 }
 
@@ -457,7 +462,6 @@ fn social() -> Vec<Tile> {
 
 fn mining() -> Vec<Tile> {
     vec![
-        button("Mining mode", "v_set_mining_mode"),
         button("Laser type", "v_toggle_mining_laser_type"),
         button("Module 1", "v_mining_use_consumable1"),
         button("Module 2", "v_mining_use_consumable2"),
@@ -470,15 +474,14 @@ fn mining() -> Vec<Tile> {
 
 fn salvage() -> Vec<Tile> {
     vec![
-        button("Salvage mode", "v_set_salvage_mode"),
         button("Gimbal mode", "v_salvage_toggle_gimbal_mode"),
         button("Gimbal reset", "v_salvage_reset_gimbal"),
         button("Spacing +", "v_salvage_increase_beam_spacing"),
         button("Spacing -", "v_salvage_decrease_beam_spacing"),
         button("Axis", "v_salvage_toggle_beam_spacing_axis"),
-        button("All heads", "v_salvage_focus_all_heads"),
-        button("Left", "v_salvage_focus_left"),
-        button("Right", "v_salvage_focus_right"),
+        button("Activate all heads", "v_salvage_focus_all_heads"),
+        button("Activate left head", "v_salvage_focus_left"),
+        button("Activate right head", "v_salvage_focus_right"),
         button("Fracture", "v_salvage_focus_fracture"),
         button("Disintegrate", "v_salvage_focus_disintegrate"),
         button("Modifier", "v_salvage_cycle_modifiers_focused"),
@@ -490,7 +493,6 @@ fn salvage() -> Vec<Tile> {
 
 fn scanning() -> Vec<Tile> {
     vec![
-        button("Scan mode", "v_set_scan_mode"),
         button("Scan", "v_scanning_trigger_scan"),
         button("Focus +", "v_inc_scan_focus_level"),
         button("Focus -", "v_dec_scan_focus_level"),
