@@ -265,7 +265,7 @@ footer p { margin: 6px 0; }
     <a class="btn ghost" href="#start">How do I start?</a>
   </div>
   <ul class="facts">
-    <li>Free</li><li>Windows 10 / 11</li><li>No installation</li><li class="dl-meta">Latest version</li>
+    <li>Free</li><li>Windows 10 / 11</li><li>No admin rights</li><li class="dl-meta">Latest version</li><li><a class="zip" href="https://github.com/pand0r/StarMFD/releases/latest">Portable ZIP</a></li>
   </ul>
 
   <div class="screen">
@@ -368,7 +368,7 @@ footer p { margin: 6px 0; }
   <div class="steps">
     <div class="step hud rv"><div>
       <h3>Download and open</h3>
-      <p>Click <b>Download for Windows</b>. You get a ZIP file. Right-click it, choose <b>Extract all</b>, open the folder and double-click <b>starmfd.exe</b>. Nothing gets installed.</p>
+      <p>Click <b>Download for Windows</b>. You get an installer: double-click it, and StarMFD is in your start menu. It needs no admin rights. Rather install nothing? Take the <a class="zip" href="https://github.com/pand0r/StarMFD/releases/latest">portable ZIP</a>, extract it and double-click <b>starmfd.exe</b>.</p>
       <span class="note">⚠ Windows may say "Windows protected your PC". That is normal for small free apps. Click <b>More info</b>, then <b>Run anyway</b>.</span>
     </div></div>
     <div class="step hud rv"><div>
@@ -429,12 +429,12 @@ server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">CO
   <div class="final hud rv">
     <div class="kicker">Ready for launch</div>
     <h2>Get StarMFD</h2>
-    <p class="lead" style="margin: 0 auto 30px">One download, no installation, no account.</p>
+    <p class="lead" style="margin: 0 auto 30px">One download, no admin rights, no account.</p>
     <a class="btn dl" href="https://github.com/pand0r/StarMFD/releases/latest">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M12 3v13m-6-6 6 6 6-6M4 21h16"/></svg>
       <span class="dl-label">Download for Windows</span>
     </a>
-    <p class="hint dl-meta" style="margin-top:16px">Always the latest version</p>
+    <p class="hint" style="margin-top:16px"><span class="dl-meta">Always the latest version</span> · <a class="zip" href="https://github.com/pand0r/StarMFD/releases/latest">Portable ZIP, no installation</a></p>
   </div>
 </section>
 </main>
@@ -446,15 +446,18 @@ server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">CO
 </footer>
 
 <script>
-// Latest release: fill the download buttons with the real file link; they fall back to /releases/latest.
+// Latest release: fill the download buttons with the installer and the ZIP links with the portable
+// build; all fall back to /releases/latest. A release without an installer puts the ZIP on the buttons.
 fetch("https://api.github.com/repos/pand0r/StarMFD/releases/latest")
   .then(r => r.ok ? r.json() : Promise.reject())
   .then(rel => {
-    const a = rel.assets.find(a => a.name.endsWith("x86_64-pc-windows-msvc.zip"));
+    const zip = rel.assets.find(a => a.name.endsWith("x86_64-pc-windows-msvc.zip"));
+    const a = rel.assets.find(a => a.name.endsWith("-setup.exe")) || zip;
     const date = new Date(rel.published_at).toLocaleDateString("en", { year: "numeric", month: "long", day: "numeric" });
     document.querySelectorAll(".dl-label").forEach(e => e.textContent = "Download " + rel.tag_name);
     document.querySelectorAll(".dl-meta").forEach(e => e.textContent = rel.tag_name + " · " + date + (a ? " · " + (a.size / 1048576).toFixed(1) + " MB" : ""));
     if (a) document.querySelectorAll("a.dl").forEach(e => e.href = a.browser_download_url);
+    if (zip) document.querySelectorAll("a.zip").forEach(e => e.href = zip.browser_download_url);
   })
   .catch(() => {});
 
