@@ -12,7 +12,7 @@ macro_rules! icon {
     };
 }
 
-/// Our own drawings: the game's set has three emote icons for seventeen emotes.
+/// Our own drawings: the game's set has three emote icons for sixteen emotes.
 macro_rules! emote {
     ($name:literal) => {
         include_image!(concat!("../assets/emotes/", $name, ".svg"))
@@ -126,7 +126,6 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         "emote_point" => emote!("emote_point"),
         "emote_come" => emote!("emote_come"),
         "emote_wait" => emote!("emote_wait"),
-        "emote_bow" => emote!("emote_bow"),
         "emote_sit" => emote!("emote_sit"),
         "emote_atease" => emote!("emote_atease"),
         "emote_attention" => emote!("emote_attention"),

@@ -124,7 +124,6 @@ fn german(en: &str) -> Option<&'static str> {
         "Point" => "Zeigen",
         "Come" => "Komm",
         "Wait" => "Warten",
-        "Bow" => "Verbeugen",
         "Sit" => "Sitzen",
         "At ease" => "Rührt euch",
         "Attention" => "Achtung",

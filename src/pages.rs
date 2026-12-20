@@ -471,7 +471,6 @@ fn social() -> Vec<Tile> {
         ("Point", "emote_point"),
         ("Come", "emote_come"),
         ("Wait", "emote_wait"),
-        ("Bow", "emote_bow"),
         ("Sit", "emote_sit"),
         ("At ease", "emote_atease"),
         ("Attention", "emote_attention"),
@@ -598,6 +597,7 @@ pub fn label_of(action: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn mining_and_salvage_mode_buttons_only_on_ships_that_can() {
         use crate::proto::v1::{VehicleFrame, VehicleState};
@@ -615,7 +615,6 @@ mod tests {
         assert_eq!(shown(&on("Aegis Gladius", "AEGS_Gladius")), ["v_set_scan_mode"]);
         assert_eq!(shown(&Frame::default()), ["v_set_scan_mode"]);
     }
-
 
     #[test]
     fn model_name_drops_the_makers_short_name() {
