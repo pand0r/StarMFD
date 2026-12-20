@@ -339,11 +339,8 @@ fn ship() -> Vec<Tile> {
             Some(model_name(&v.name, &v.manufacturer).to_string())
         }),
         // The game reports only on/off per system group, no power distribution.
+        // Overhead panel: reactor, engines, weapons and shields are switched in it (`widgets::POWER_BUTTONS`).
         widget("Power", Widget::Power, 3, 1),
-        POWER,
-        toggle("Thrusters", |f| power(f).map(|p| p.engines), "v_power_toggle_thrusters"),
-        toggle("Weapons", |f| power(f).map(|p| p.weapons), "v_power_toggle_weapons"),
-        toggle("Shields", |f| power(f).map(|p| p.shield_generators), "v_power_toggle_shields"),
         LIGHTS,
         DOORS,
         toggle("Door lock", |f| Some(veh(f)?.doors.as_ref()?.lock_state() == DoorLockState::Locked), "v_toggle_all_doorlocks")
@@ -549,7 +546,8 @@ pub fn tiles(page: PageId) -> Vec<Tile> {
 // the desktop app offers these to the game; the web client only forwards presses
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn all_actions() -> Vec<&'static str> {
-    let mut v: Vec<&str> = ACTION_PAGES.into_iter().flat_map(tiles).filter_map(|t| t.action).chain([POWER_OFF]).collect();
+    let buttons = crate::widgets::POWER_BUTTONS.iter().map(|b| b.1);
+    let mut v: Vec<&str> = ACTION_PAGES.into_iter().flat_map(tiles).filter_map(|t| t.action).chain([POWER_OFF]).chain(buttons).collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -565,6 +563,9 @@ const ACTION_PAGES: [PageId; 10] = {
 pub fn label_of(action: &str) -> Option<&'static str> {
     if action == POWER_OFF {
         return Some("Power off");
+    }
+    if let Some((label, ..)) = crate::widgets::POWER_BUTTONS.iter().find(|b| b.1 == action) {
+        return Some(label);
     }
     ACTION_PAGES.into_iter().flat_map(tiles).find(|t| t.action == Some(action)).map(|t| t.label)
 }
@@ -638,6 +639,11 @@ mod tests {
         assert!(!all.contains(&"v_self_destruct"));
         assert!(!all.contains(&"v_eject"));
         assert!(all.contains(&"v_toggle_landing_system"));
+        // the power panel's buttons have no tiles of their own
+        for a in ["v_power_toggle", "v_power_toggle_thrusters", "v_power_toggle_weapons", "v_power_toggle_shields"] {
+            assert!(all.contains(&a), "{a}");
+            assert!(label_of(a).is_some(), "{a}");
+        }
         for a in HOLD_TO_SEND {
             assert!(all.contains(a), "{a} is on no page");
         }

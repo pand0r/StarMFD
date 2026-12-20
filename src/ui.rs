@@ -39,6 +39,8 @@ const TILE_MIN_H: f32 = 72.0;
 const TILE_MAX_H: f32 = 170.0;
 /// Below this cell height the warnings tile is two cells high (see `grid`).
 const WARNINGS_TALL_BELOW: f32 = 90.0;
+/// Below this cell height the power panel is two cells high.
+const POWER_TALL_BELOW: f32 = 110.0;
 const BAR_H: f32 = 44.0;
 /// Context-switch animation per panel, and the delay between panels (s).
 const REBOOT_TIME: f32 = 0.9;
@@ -724,8 +726,15 @@ impl App {
         let (mut cells, mut rows, mut cell_h) = layout(&tiles);
         // Two rows of warning lamps in one low cell leave no room for readable names: on a cramped
         // page the warnings tile takes a second row (the page scrolls there anyway).
-        if cell_h < WARNINGS_TALL_BELOW {
-            for t in tiles.iter_mut().filter(|t| matches!(t.kind, Kind::Widget(widgets::Widget::Warnings))) {
+        // The power panel's buttons need about a finger's height: it grows the same way, a little earlier.
+        let grows = |t: &Tile| match t.kind {
+            Kind::Widget(widgets::Widget::Warnings) => cell_h < WARNINGS_TALL_BELOW,
+            Kind::Widget(widgets::Widget::Power) => cell_h < POWER_TALL_BELOW,
+            _ => false,
+        };
+        if tiles.iter().any(grows) {
+            let tall: Vec<bool> = tiles.iter().map(grows).collect();
+            for (t, _) in tiles.iter_mut().zip(tall).filter(|(_, tall)| *tall) {
                 t.h = 2;
             }
             (cells, rows, cell_h) = layout(&tiles);
@@ -744,6 +753,58 @@ impl App {
         }
     }
 
+    /// Press handling of one zone (a tile, or a button inside one): press → release, so holdable
+    /// actions send how long it was held. True when the action was sent in this frame.
+    fn press_zone(&self, ui: &Ui, id: egui::Id, resp: &egui::Response, name: &'static str, holdable: bool, now: f64) -> bool {
+        let pressed = resp.is_pointer_button_down_on();
+        let key = id.with("pressed_at");
+        let started: Option<f64> = ui.data(|d| d.get_temp(key));
+        if pressed && started.is_none() {
+            ui.data_mut(|d| d.insert_temp(key, now));
+            if let Some(pos) = resp.interact_pointer_pos() {
+                ui.data_mut(|d| d.insert_temp(id.with("ripple"), (pos, now)));
+            }
+        } else if let Some(started) = started.filter(|_| !pressed) {
+            ui.data_mut(|d| d.remove::<f64>(key));
+            // Only a release now counts. A press left over from when the tile vanished mid-press
+            // (page switch, iPad offline) would otherwise fire on its own when the tile returns.
+            // ... and not the one that ends a flick to the next page.
+            if ui.input(|i| i.pointer.any_released()) && self.flick_at != now {
+                let held_ms = ((now - started) * 1000.0) as u32;
+                let confirm = pages::HOLD_TO_SEND.contains(&name);
+                match press(holdable, confirm, held_ms, resp.clicked()) {
+                    Some(hold) => {
+                        self.session.trigger(name, hold);
+                        ui.data_mut(|d| d.insert_temp(ack_id(name), (now, None::<String>)));
+                        return true;
+                    }
+                    // a tap on a hold-to-send tile says how to use it
+                    None if confirm && resp.clicked() => {
+                        ui.data_mut(|d| d.insert_temp(ack_id(name), (now, Some("HOLD".to_string()))));
+                    }
+                    None => {}
+                }
+            }
+        }
+        false
+    }
+
+    /// The power panel's buttons: each one the game offers is its own press zone inside the tile.
+    fn power_keys(&self, ui: &Ui, id: egui::Id, body: Rect, unit: f32, now: f64) -> widgets::PowerKeys {
+        let lay = widgets::power_layout(body, unit);
+        let mut keys = widgets::PowerKeys::default();
+        for (k, (_, name, _)) in widgets::POWER_BUTTONS.iter().enumerate() {
+            let Some(a) = self.session.action(name) else { continue };
+            let zone = id.with(("key", k));
+            let resp = ui.interact(lay.keys[k], zone, Sense::click());
+            self.press_zone(ui, zone, &resp, name, a.holdable, now);
+            keys.pressable[k] = true;
+            keys.pressed[k] = resp.is_pointer_button_down_on();
+            keys.pending[k] = matches!(ui.data(|d| d.get_temp::<(f64, Option<String>)>(ack_id(name))), Some((at, None)) if now - at < 5.0);
+        }
+        keys
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn tile(&self, ui: &mut Ui, t: &Tile, rect: Rect, unit: f32, th: &Theme, f: &Frame, dim: bool, now: f64) {
         let (cur_label, cur_action) = t.current(f);
@@ -752,40 +813,15 @@ impl App {
         let resp = ui.interact(rect, id, if action.is_some() { Sense::click() } else { Sense::hover() });
         let pressed = resp.is_pointer_button_down_on();
 
-        // press → release, so holdable actions send how long the tile was held
-        if let (Some(a), Some(name)) = (&action, cur_action) {
-            let key = id.with("pressed_at");
-            let started: Option<f64> = ui.data(|d| d.get_temp(key));
-            if pressed && started.is_none() {
-                ui.data_mut(|d| d.insert_temp(key, now));
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    ui.data_mut(|d| d.insert_temp(id.with("ripple"), (pos, now)));
-                }
-            } else if let Some(started) = started.filter(|_| !pressed) {
-                ui.data_mut(|d| d.remove::<f64>(key));
-                // Only a release now counts. A press left over from when the tile vanished mid-press
-                // (page switch, iPad offline) would otherwise fire on its own when the tile returns.
-                // ... and not the one that ends a flick to the next page.
-                if ui.input(|i| i.pointer.any_released()) && self.flick_at != now {
-                    let held_ms = ((now - started) * 1000.0) as u32;
-                    let confirm = pages::HOLD_TO_SEND.contains(&name);
-                    match press(a.holdable, confirm, held_ms, resp.clicked()) {
-                        Some(hold) => {
-                            self.session.trigger(name, hold);
-                            ui.data_mut(|d| d.insert_temp(ack_id(name), (now, None::<String>)));
-                            if let Kind::Ignition(read) = t.kind {
-                                // start or shutdown sequence, played until the game reports the new state
-                                ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
-                            }
-                        }
-                        // a tap on a hold-to-send tile says how to use it
-                        None if confirm && resp.clicked() => {
-                            ui.data_mut(|d| d.insert_temp(ack_id(name), (now, Some("HOLD".to_string()))));
-                        }
-                        None => {}
-                    }
-                }
-            }
+        if let (Some(a), Some(name), Kind::Ignition(read)) = (&action, cur_action, t.kind)
+            && self.press_zone(ui, id, &resp, name, a.holdable, now)
+        {
+            // start or shutdown sequence, played until the game reports the new state
+            ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
+        } else if let (Some(a), Some(name)) = (&action, cur_action)
+            && !matches!(t.kind, Kind::Ignition(_))
+        {
+            self.press_zone(ui, id, &resp, name, a.holdable, now);
         }
 
         // aUEC is the game's spelling of the currency, never uppercased
@@ -956,7 +992,8 @@ impl App {
             Kind::Widget(w) => {
                 p.text(inner.left_top(), Align2::LEFT_TOP, &label, small.clone(), fade(th.primary));
                 let body = Rect::from_min_max(pos2(inner.left(), inner.top() + small.size + 4.0), inner.max);
-                widgets::draw(w, &p, body, f, &faded(th, dim), unit, now, &self.monitor);
+                let keys = if w == widgets::Widget::Power { self.power_keys(ui, id, body, unit, now) } else { Default::default() };
+                widgets::draw(w, &p, body, f, &faded(th, dim), unit, now, &self.monitor, &keys);
             }
             _ if stateless || matches!(t.kind, Kind::Button | Kind::Ignition(_)) => {
                 let size = (h * 0.2).clamp(12.0, 24.0);
@@ -1562,7 +1599,7 @@ fn has_value(t: &Tile, f: &Frame) -> bool {
 }
 
 /// Outline points of a tile in the theme's corner style (always convex).
-fn outline(r: Rect, corner: Corner) -> Vec<egui::Pos2> {
+pub(crate) fn outline(r: Rect, corner: Corner) -> Vec<egui::Pos2> {
     match corner {
         Corner::Chamfer(c) => {
             let c = c.min(r.height() / 3.0);

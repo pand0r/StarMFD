@@ -49,25 +49,22 @@ pub fn has_data(w: Widget, f: &Frame) -> bool {
 /// Draws widget `w` into `body` (the tile minus padding and label). `unit` is one cell's height,
 /// so text sizes match the plain tiles.
 #[allow(clippy::too_many_arguments)]
-pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32, now: f64, mon: &Monitor) {
+pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32, now: f64, mon: &Monitor, keys: &PowerKeys) {
     let s = Sizes {
         big: (unit * 0.26).clamp(13.0, 34.0),
         small: (unit * 0.13).clamp(10.0, 16.0),
     };
-    // Lamps and breakers are boxes that fill the body right up to its top: without more room
-    // they sit on the tile's label.
-    let boxed = Rect::from_min_max(pos2(body.left(), body.top() + (unit * 0.05).clamp(3.0, 7.0)), body.max);
     match w {
         Widget::Shields => shields(p, body, f, th, &s),
         Widget::Flight => flight(p, body, f, th, &s),
         Widget::Heading => heading(p, body, f, th, &s),
         Widget::Fuel => fuel(p, body, f, th, &s),
-        Widget::Warnings => warnings(p, boxed, f, th, now),
+        Widget::Warnings => warnings(p, boxed(body, unit), f, th, now),
         Widget::Quantum => quantum(p, body, f, th, &s),
         Widget::Weapons => weapons(p, body, f, th, &s),
         Widget::Vitals => vitals(p, body, f, th, &s),
         Widget::Pulse => pulse(p, body, f, th, &s, now),
-        Widget::Power => power(p, boxed, f, th, &s, now),
+        Widget::Power => power(p, body, f, th, &s, unit, now, keys),
         Widget::Fps => fps(p, body, f, th, &s, mon),
         Widget::ServerFps => server_fps(p, body, f, th, &s, mon),
         Widget::Network => network(p, body, f, th, &s, mon),
@@ -769,11 +766,129 @@ pub fn icon_turned(p: &Painter, src: eframe::egui::ImageSource<'_>, at: Rect, ti
     }
 }
 
-/// Reactor feeding a bus with one breaker per system group. The game reports on/off only, no
-/// power distribution, so the widget shows which groups are energised.
-fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
+/// The power panel's pushbuttons: legend, action, and how to read their state. The reactor first.
+pub type PowerButton = (&'static str, &'static str, fn(&crate::proto::v1::VehiclePowerState) -> bool);
+pub const POWER_BUTTONS: [PowerButton; 4] = [
+    ("REACTOR", "v_power_toggle", |p| p.powerplants),
+    ("ENGINES", "v_power_toggle_thrusters", |p| p.engines),
+    ("WEAPONS", "v_power_toggle_weapons", |p| p.weapons),
+    // generators and emitters are switched together in the game
+    ("SHIELDS", "v_power_toggle_shields", |p| p.shield_generators && p.shield_emitters),
+];
+
+/// What the UI knows about each power button (same order as `POWER_BUTTONS`): whether the game
+/// offers its action, whether it is held down, and whether a press still waits for the game's answer.
+#[derive(Default, Clone, Copy)]
+pub struct PowerKeys {
+    pub pressable: [bool; 4],
+    pub pressed: [bool; 4],
+    pub pending: [bool; 4],
+}
+
+/// Where the power panel's parts sit. Drawing and hit-testing both use it, so they cannot drift apart.
+pub struct PowerLayout {
+    /// Reactor first, then engines, weapons, shields.
+    pub keys: [Rect; 4],
+    /// Indicator lamps for the groups the game cannot switch: a column beside the buttons
+    /// (`stacked`) or a row below them, whichever leaves the buttons larger.
+    pub lamps: Rect,
+    pub stacked: bool,
+}
+
+pub fn power_layout(body: Rect, unit: f32) -> PowerLayout {
+    let body = boxed(body, unit);
+    let (gap, apart) = (8.0, 10.0);     // between buttons; extra between the reactor and the groups it feeds
+    let keys_w = |side: f32| 4.0 * side + 3.0 * gap + apart;
+    // lamps beside the buttons or below them: take what leaves the square buttons larger
+    let col_w = (body.width() * 0.22).clamp(76.0, 150.0);
+    let row_h = (body.height() * 0.22).clamp(16.0, 34.0);
+    let beside = ((body.width() - col_w - 2.0 * gap - 3.0 * gap - apart) / 4.0).min(body.height());
+    let below = ((body.width() - 3.0 * gap - apart) / 4.0).min(body.height() - row_h - gap);
+    let stacked = beside >= below;
+    let side = beside.max(below);
+    // the block sits in the middle, so spare room is shared around it instead of gathering in one place
+    let (w, h) = if stacked { (keys_w(side) + 2.0 * gap + col_w, side) } else { (keys_w(side), side + gap + row_h) };
+    let origin = pos2(body.center().x - w / 2.0, body.center().y - h / 2.0);
+    let key = |k: usize| {
+        let x = origin.x + k as f32 * (side + gap) + if k > 0 { apart } else { 0.0 };
+        Rect::from_min_size(pos2(x, origin.y), vec2(side, side))
+    };
+    let lamps = if stacked {
+        Rect::from_min_size(pos2(origin.x + w - col_w, origin.y), vec2(col_w, side))
+    } else {
+        Rect::from_min_size(pos2(origin.x, origin.y + side + gap), vec2(w, row_h))
+    };
+    PowerLayout { keys: [key(0), key(1), key(2), key(3)], lamps, stacked }
+}
+
+/// Body of a widget made of boxes (lamps, buttons): they fill it right up to its top, so without
+/// more room they sit on the tile's label.
+fn boxed(body: Rect, unit: f32) -> Rect {
+    Rect::from_min_max(pos2(body.left(), body.top() + (unit * 0.05).clamp(3.0, 7.0)), body.max)
+}
+
+/// Lit pushbutton as on an overhead panel: bezel, cap that sinks when pressed, legend above a lit
+/// field. `on` and `press` are eased 0..1.
+#[allow(clippy::too_many_arguments)]
+fn pushbutton(p: &Painter, r: Rect, th: &Theme, legend: &str, legend_size: f32, on: f32, press: f32, pending: bool, now: f64, core: bool) {
+    let shape = |r: Rect| crate::ui::outline(r, th.corner);
+    // bezel: a dark frame with a light upper edge, the cap sits inside
+    p.add(Shape::convex_polygon(shape(r), th.bg.lerp_to_gamma(Color32::BLACK, 0.35), Stroke::new(1.0, th.text.gamma_multiply(0.22))));
+    let cap = r.shrink(3.0).translate(vec2(0.0, 1.5 * press));
+    let face = th.panel.lerp_to_gamma(th.primary, 0.14 + 0.06 * on).lerp_to_gamma(Color32::BLACK, 0.25 * press);
+    p.add(Shape::convex_polygon(shape(cap), face, Stroke::new(1.0, th.primary.gamma_multiply(0.45 + 0.45 * on))));
+    // a light line along the cap's upper edge, gone while it is pressed in
+    let edge = cap.shrink2(vec2(cap.width() * 0.16, 0.0));
+    p.line_segment([pos2(edge.left(), cap.top() + 2.0), pos2(edge.right(), cap.top() + 2.0)], Stroke::new(1.0, th.text.gamma_multiply(0.18 * (1.0 - press))));
+
+    let inner = cap.shrink((cap.height() * 0.1).clamp(3.0, 8.0));
+    let field_h = (inner.height() * 0.4).clamp(12.0, 34.0);
+    let field = Rect::from_min_max(pos2(inner.left(), inner.bottom() - field_h), inner.max);
+    let top = Rect::from_min_max(inner.min, pos2(inner.right(), field.top() - 2.0));
+    let blink = ((now * std::f64::consts::TAU * 1.2).sin() * 0.5 + 0.5) as f32;
+    let lit = if pending { th.warn.gamma_multiply(0.35 + 0.65 * blink) } else { th.accent };
+    let glow = if pending { 1.0 } else { on };
+    if core && top.height() > legend_size * 2.6 {
+        // the reactor's core between legend and field: charges up, then a segment circles while it runs
+        let c = pos2(top.center().x, top.top() + legend_size * 1.3 + (top.height() - legend_size * 1.3) / 2.0);
+        let rad = ((top.height() - legend_size * 1.3) * 0.36).min(top.width() * 0.3).max(4.0);
+        let w = (rad * 0.28).clamp(2.0, 5.0);
+        arc(p, c, rad, 0.0, 360.0, Stroke::new(w, track(th)));
+        if on > 0.0 {
+            glow_arc(p, c, rad, -90.0, -90.0 + 360.0 * on, w, th.primary);
+            let a = (now * 90.0 % 360.0) as f32;
+            arc(p, c, rad * 0.55, a, a + 120.0, Stroke::new(w * 0.7, th.accent.gamma_multiply(on)));
+            p.circle_filled(c, rad * 0.22, th.accent.gamma_multiply(on));
+            p.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        text_in(p, pos2(top.center().x, top.top()), Align2::CENTER_TOP, legend, legend_size, top.width(), font, th.text);
+    } else {
+        text_in(p, top.center(), Align2::CENTER_CENTER, legend, legend_size, top.width(), font, th.text);
+    }
+    // lit field: dark glass when off, glowing when on, amber while the game has not answered
+    if glow > 0.01 {
+        p.rect_filled(field.expand(2.5), 3.0, lit.gamma_multiply(0.22 * glow));
+    }
+    p.rect(field, 2.0, th.bg.lerp_to_gamma(lit, 0.85 * glow), Stroke::new(1.0, th.text.gamma_multiply(0.2).lerp_to_gamma(lit, glow)), eframe::egui::StrokeKind::Inside);
+    let word = tr(if on > 0.5 { "ON" } else { "OFF" });
+    let size = fitted(p, word, (field.height() * 0.62).max(MIN_TEXT), field.width() - 6.0, display);
+    p.text(field.center(), Align2::CENTER_CENTER, word, display(size), th.text.gamma_multiply(0.4).lerp_to_gamma(th.bg, glow));
+    if pending {
+        p.ctx().request_repaint();
+    }
+}
+
+/// Power as an overhead panel: the reactor and one lit pushbutton per group the game can switch,
+/// a row of indicator lamps for the groups it only reports. The game knows on/off only, no power
+/// distribution.
+#[allow(clippy::too_many_arguments)]
+fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, unit: f32, now: f64, keys: &PowerKeys) {
     let Some(v) = veh(f) else { return };
     let Some(pw) = v.power.as_ref() else { return };
+    let lay = power_layout(body, unit);
+    let ease = |id: &str, on: bool, secs: f32| p.ctx().animate_bool_with_time(eframe::egui::Id::unique(("power", id)), on, secs);
+    let live = ease("live", pw.powerplants, 0.35);
+
     // The game reports no "has a gravity generator", only on/off: show GRAV once this ship had it on.
     // shortcut: a ship with gravity shows GRAV only after its first power-up in this session.
     let grav_id = eframe::egui::Id::unique(("grav", &v.name));
@@ -781,96 +896,55 @@ fn power(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
     if pw.gravity_generators {
         p.ctx().data_mut(|d| d.insert_temp(grav_id, true));
     }
-    let items: Vec<(&str, bool)> = [
-        ("ENGINES", pw.engines),
-        ("WEAPONS", pw.weapons),
-        // generators and emitters are switched together in the game
-        ("SHIELDS", pw.shield_generators && pw.shield_emitters),
-        ("COOLERS", pw.coolers),
-        ("LIFE", pw.life_support),
-        ("GRAV", pw.gravity_generators),
-        ("RADAR", pw.sensors),
-    ]
-    .into_iter()
-    .filter(|&(label, _)| label != "GRAV" || has_grav)
-    .collect();
-    let ease = |id: &str, on: bool| p.ctx().animate_bool_with_time(eframe::egui::Id::unique(("power", id)), on, 0.35);
-    let live = ease("REACTOR", pw.powerplants);
-    let wire = |t: f32| th.text.gamma_multiply(0.2).lerp_to_gamma(th.primary, t);
-
-    // reactor block
-    let rw = (body.width() * 0.2).clamp(64.0, 150.0);
-    let reactor = Rect::from_min_max(body.min, pos2(body.left() + rw, body.bottom()));
-    p.rect_filled(reactor, 3.0, th.panel.lerp_to_gamma(th.primary, 0.12 * live));
-    p.rect_stroke(reactor, 3.0, Stroke::new(1.5, wire(live)), eframe::egui::StrokeKind::Inside);
-    let state = if pw.powerplants { "ON" } else { "OFF" };
-    let foot = s.small * 1.1;
-    let core_c = pos2(reactor.center().x, reactor.top() + (reactor.height() - foot) / 2.0);
-    let core_r = ((reactor.height() - foot) * 0.36).min(rw * 0.3).max(4.0);
-    let w = (core_r * 0.28).clamp(2.0, 5.0);
-    arc(p, core_c, core_r, 0.0, 360.0, Stroke::new(w, track(th)));
-    if live > 0.0 {
-        // core charges up on start, then a segment circles slowly while the reactor runs
-        glow_arc(p, core_c, core_r, -90.0, -90.0 + 360.0 * live, w, th.primary);
-        let a = (now * 90.0 % 360.0) as f32;
-        arc(p, core_c, core_r * 0.55, a, a + 120.0, Stroke::new(w * 0.7, th.accent.gamma_multiply(live)));
-        p.circle_filled(core_c, core_r * 0.22, th.accent.gamma_multiply(live));
+    let mut lamps: Vec<(&str, bool)> = vec![("COOLERS", pw.coolers), ("LIFE", pw.life_support)];
+    if has_grav {
+        lamps.push(("GRAV", pw.gravity_generators));
     }
-    text_in(p, pos2(reactor.center().x, reactor.bottom() - 2.0), Align2::CENTER_BOTTOM,
-        &format!("{} {state}", tr("REACTOR")), s.small * 0.9, rw - 6.0, font, if pw.powerplants { th.text } else { th.text.gamma_multiply(0.5) });
-
-    // breakers: one row when each fits, else two rows with the bus between them
-    let gap = 6.0;
-    let area = Rect::from_min_max(pos2(reactor.right() + 14.0, body.top()), body.max);
-    let one_row = area.width() / items.len() as f32 >= s.small * 6.0;
-    let cols = if one_row { items.len() } else { items.len().div_ceil(2) };
-    let lane = 12.0;
-    let ch = if one_row { body.height() - lane } else { (body.height() - lane) / 2.0 };
-    let cw = (area.width() - gap * (cols - 1) as f32) / cols as f32;
-    let bus_y = if one_row { body.bottom() - lane / 2.0 } else { body.center().y };
-    let cell = |k: usize| {
-        let (c, r) = (k % cols, k / cols);
-        let top = if r == 0 { body.top() } else { body.bottom() - ch };
-        Rect::from_min_size(pos2(area.left() + c as f32 * (cw + gap), top), vec2(cw, ch))
-    };
-
-    // bus: from the reactor to the last breaker, never further
-    let x0 = reactor.right();
-    let x1 = cell(cols - 1).center().x;
-    p.line_segment([pos2(x0, bus_y), pos2(x1, bus_y)], Stroke::new(5.0, th.primary.gamma_multiply(0.15 * live)));
-    p.line_segment([pos2(x0, bus_y), pos2(x1, bus_y)], Stroke::new(2.0, wire(live)));
-    if live > 0.5 {
-        // energy flowing along the bus (20 Hz is slow enough to look smooth; asked for here, because
-        // the UI repaints slower while no frames arrive)
-        p.ctx().request_repaint_after(std::time::Duration::from_millis(50));
-        for j in 0..3 {
-            let x = x0 + ((now * 0.35 + j as f64 / 3.0).fract() as f32) * (x1 - x0);
-            p.circle_filled(pos2(x, bus_y), 5.0, th.accent.gamma_multiply(0.2));
-            p.circle_filled(pos2(x, bus_y), 2.0, th.accent);
+    lamps.push(("RADAR", pw.sensors));
+    // a button the game offers no action for only reports: it joins the lamps
+    for (k, (legend, _, read)) in POWER_BUTTONS.iter().enumerate().skip(1) {
+        if !keys.pressable[k] {
+            lamps.insert(k - 1, (legend, read(pw)));
         }
     }
 
-    for (k, (label, on)) in items.iter().enumerate() {
-        let r = cell(k);
-        let t = ease(label, *on);
-        let fed = t * live;
-        // stub from the bus into the breaker
-        let edge = if r.center().y < bus_y { r.bottom() } else { r.top() };
-        p.line_segment([pos2(r.center().x, bus_y), pos2(r.center().x, edge)], Stroke::new(2.0, wire(fed)));
-        p.circle_filled(pos2(r.center().x, bus_y), 3.0, wire(fed));
+    // bus from the reactor behind the buttons, energised while the reactor runs
+    let wire = th.text.gamma_multiply(0.2).lerp_to_gamma(th.primary, live);
+    let bus_y = lay.keys[1].center().y;
+    let bus = [pos2(lay.keys[0].right(), bus_y), pos2(lay.keys[3].center().x, bus_y)];
+    p.line_segment(bus, Stroke::new(5.0, th.primary.gamma_multiply(0.15 * live)));
+    p.line_segment(bus, Stroke::new(2.0, wire));
 
-        p.rect_filled(r, 3.0, th.panel.lerp_to_gamma(th.primary, 0.22 * t));
-        p.rect_stroke(r, 3.0, Stroke::new(1.0, th.text.gamma_multiply(0.25).lerp_to_gamma(th.primary, t)), eframe::egui::StrokeKind::Inside);
-        let led_r = (r.height() * 0.12).clamp(3.0, 5.0);
-        // the halo keeps clear of the breaker's edge
-        let halo = led_r * 1.9;
-        let led = pos2(r.left() + halo + 6.0, r.center().y);
-        p.circle_filled(led, halo, th.accent.gamma_multiply(0.22 * t));
-        p.circle_stroke(led, led_r, Stroke::new(1.0, th.text.gamma_multiply(0.4 * (1.0 - t))));
-        p.circle_filled(led, led_r * t, th.accent);
-        let text_l = led.x + halo + 2.0;
-        let col = th.text.gamma_multiply(0.45 + 0.55 * t);
-        text_in(p, pos2((text_l + r.right()) / 2.0, r.center().y), Align2::CENTER_CENTER, tr(label), s.small, r.right() - text_l - 4.0, font, col);
+    // one legend size for all buttons: the longest word sets it
+    let legend_w = lay.keys[1].width() - 16.0;
+    let legend = POWER_BUTTONS.iter().fold(s.small * 1.15, |size, (l, ..)| fitted(p, tr(l), size, legend_w.min(lay.keys[0].width() - 16.0), font));
+    for (k, (name, _, read)) in POWER_BUTTONS.iter().enumerate() {
+        if k > 0 && !keys.pressable[k] {
+            continue;
+        }
+        let on = ease(name, read(pw), 0.25);
+        let press = ease(&format!("{name}_press"), keys.pressed[k], 0.08);
+        pushbutton(p, lay.keys[k], th, tr(name), legend, on, press, keys.pending[k], now, k == 0);
+    }
+
+    // indicator lamps: flat fields without a bezel, plainly not buttons
+    let (gap, n) = (if lay.stacked { 4.0 } else { 6.0 }, lamps.len() as f32);
+    let (lw, lh) = if lay.stacked {
+        (lay.lamps.width(), (lay.lamps.height() - gap * (n - 1.0)) / n)
+    } else {
+        ((lay.lamps.width() - gap * (n - 1.0)) / n, lay.lamps.height())
+    };
+    let size = lamps.iter().fold((lh * 0.6).clamp(MIN_TEXT, s.small * 1.1), |size, (l, _)| fitted(p, tr(l), size, lw - 22.0, font));
+    for (k, (label, on)) in lamps.iter().enumerate() {
+        let at = if lay.stacked { vec2(0.0, k as f32 * (lh + gap)) } else { vec2(k as f32 * (lw + gap), 0.0) };
+        let r = Rect::from_min_size(lay.lamps.min + at, vec2(lw, lh));
+        let t = ease(label, *on, 0.35) * (0.35 + 0.65 * live);
+        p.rect(r, 2.0, th.panel.lerp_to_gamma(th.primary, 0.22 * t), Stroke::new(1.0, th.text.gamma_multiply(0.2).lerp_to_gamma(th.primary, t)), eframe::egui::StrokeKind::Inside);
+        let led = pos2(r.left() + 9.0, r.center().y);
+        p.circle_filled(led, 5.5, th.accent.gamma_multiply(0.22 * t));
+        p.circle_stroke(led, 3.0, Stroke::new(1.0, th.text.gamma_multiply(0.4 * (1.0 - t))));
+        p.circle_filled(led, 3.0 * t, th.accent);
+        p.text(pos2((r.left() + 16.0 + r.right()) / 2.0, r.center().y), Align2::CENTER_CENTER, tr(label), font(size), th.text.gamma_multiply(0.45 + 0.55 * t));
     }
 }
 
@@ -1020,6 +1094,22 @@ mod tests {
         assert_eq!(steady("36 ms"), steady("41 ms"));
         assert_ne!(steady("36 ms"), steady("100 ms"));
         assert_eq!(steady("+20 m/s"), "+88 m/s");
+    }
+
+    #[test]
+    fn power_panel_parts_stay_inside_and_apart() {
+        for (w, h) in [(280.0, 110.0), (900.0, 330.0)] {
+            let body = Rect::from_min_size(pos2(10.0, 20.0), vec2(w, h));
+            let lay = power_layout(body, h / 2.0);
+            let parts: Vec<Rect> = lay.keys.iter().copied().chain([lay.lamps]).collect();
+            for (i, a) in parts.iter().enumerate() {
+                assert!(body.expand(0.01).contains_rect(*a), "{a:?} leaves {body:?}");
+                // the reactor spans the full height; every other pair keeps apart
+                for b in &parts[i + 1..] {
+                    assert!(!a.intersects(*b), "{a:?} overlaps {b:?}");
+                }
+            }
+        }
     }
 
     #[test]
