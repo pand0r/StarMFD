@@ -502,7 +502,7 @@ fn scanning() -> Vec<Tile> {
     ]
 }
 
-fn debug_info(f: &Frame) -> Option<&crate::proto::v1::GameDebugInfo> {
+pub fn debug_info(f: &Frame) -> Option<&crate::proto::v1::GameDebugInfo> {
     f.game.as_ref()?.debug.as_ref()
 }
 

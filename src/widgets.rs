@@ -9,7 +9,7 @@ use crate::proto::v1::{
 use crate::context::Frame;
 use crate::debug::{Health, Level, Monitor};
 use crate::i18n::tr;
-use crate::pages::{actor, distance, in_space, instr, ratio, veh};
+use crate::pages::{actor, debug_info, distance, in_space, instr, ratio, veh};
 use crate::theme::{GaugeStyle, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,14 +40,10 @@ pub fn has_data(w: Widget, f: &Frame) -> bool {
         Widget::Weapons => f.weapons.is_some(),
         Widget::Vitals | Widget::Pulse => actor(f).is_some_and(|a| a.vitals.is_some()),
         Widget::Power => veh(f).is_some_and(|v| v.power.is_some()),
-        Widget::Fps | Widget::FrameTimes | Widget::ServerHealth => debug(f).is_some(),
-        Widget::ServerFps => debug(f).is_some_and(|d| d.server.is_some()),
-        Widget::Network => debug(f).is_some_and(|d| d.network.is_some()),
+        Widget::Fps | Widget::FrameTimes | Widget::ServerHealth => debug_info(f).is_some(),
+        Widget::ServerFps => debug_info(f).is_some_and(|d| d.server.is_some()),
+        Widget::Network => debug_info(f).is_some_and(|d| d.network.is_some()),
     }
-}
-
-fn debug(f: &Frame) -> Option<&crate::proto::v1::GameDebugInfo> {
-    f.game.as_ref()?.debug.as_ref()
 }
 
 /// Draws widget `w` into `body` (the tile minus padding and label). `unit` is one cell's height,
@@ -509,6 +505,7 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         return;
     }
     let mut right = Vec::new();
+    let named = q.destination.is_some();
     if let Some(d) = &q.destination {
         right.push(d.display_name.clone());
     }
@@ -524,9 +521,12 @@ fn quantum(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let line_h = top.height() / right.len().max(1) as f32;
     // one size for all lines, fitted to the widest each number can get: changing digits must not resize the text
     let width = top.width() * 0.44;
-    let line = right.iter().fold((line_h * 0.85).min(s.small), |size, text| fitted(p, &widest(text), size, width, font));
+    // the name shrinks on its own, so a long destination does not make the numbers small
+    let max = (line_h * 0.85).min(s.small * 1.5);
+    let line = right.iter().skip(named as usize).fold(max, |size, text| fitted(p, &widest(text), size, width, font));
     for (k, text) in right.iter().enumerate() {
-        p.text(pos2(top.right(), top.top() + k as f32 * line_h), Align2::RIGHT_TOP, text, font(line), th.text);
+        let size = if named && k == 0 { fitted(p, text, line, width, font) } else { line };
+        p.text(pos2(top.right(), top.top() + k as f32 * line_h), Align2::RIGHT_TOP, text, font(size), th.text);
     }
     let size = (s.big * 0.8).min(top.height() * 0.8);
     text_in(p, top.left_top(), Align2::LEFT_TOP, tr(state), size, top.width() * 0.52, display, col);
@@ -705,8 +705,8 @@ fn pulse(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, now: f64) {
         .collect();
     p.add(Shape::line(pts.clone(), Stroke::new(5.0, col.gamma_multiply(0.15))));
     p.add(Shape::line(pts, Stroke::new(2.0, col)));
-    // smooth scrolling needs more than the 20 Hz the rest of the UI repaints at
-    p.ctx().request_repaint();
+    // smooth scrolling needs more than the 20 Hz the rest of the UI repaints at, but not the monitor's full rate
+    p.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     let num = if bpm >= HIGH_BPM { th.alert } else { th.text };
     p.text(pos2(body.right(), body.center().y), Align2::RIGHT_CENTER, format!("{bpm:.0}"), display(s.big * 1.2), num);
     p.text(pos2(body.right(), body.center().y + s.big * 0.8), Align2::RIGHT_TOP, "bpm", font(s.small), th.primary);
@@ -895,7 +895,7 @@ fn scale(values: &[f32], floor: f32) -> f32 {
 }
 
 fn fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor) {
-    let Some(d) = debug(f) else { return };
+    let Some(d) = debug_info(f) else { return };
     let k = mon.fps_factor();
     let shown = d.fps * k;
     let col = if d.fps < 15.0 { th.alert } else if d.fps < 30.0 { th.warn } else { th.primary };
@@ -908,7 +908,7 @@ fn fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor)
 }
 
 fn server_fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor) {
-    let Some(sv) = debug(f).and_then(|d| d.server.as_ref()) else { return };
+    let Some(sv) = debug_info(f).and_then(|d| d.server.as_ref()) else { return };
     let col = if sv.fps < 1.5 { th.alert } else if sv.fps < 6.0 { th.warn } else { th.primary };
     let details = [
         format!("{:.0}–{:.0} ms", sv.min_frame_time_ms, sv.max_frame_time_ms),
@@ -923,7 +923,7 @@ fn kbit(bits: u32) -> String {
 }
 
 fn network(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor) {
-    let Some(n) = debug(f).and_then(|d| d.network.as_ref()) else { return };
+    let Some(n) = debug_info(f).and_then(|d| d.network.as_ref()) else { return };
     let col = if n.ping_ms >= 300.0 || n.packet_loss_percent >= 5.0 { th.warn } else { th.primary };
     let details = [
         format!("{} {:.1} %", tr("Loss"), n.packet_loss_percent),
@@ -934,7 +934,7 @@ fn network(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Moni
 }
 
 fn frame_times(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
-    let Some(d) = debug(f) else { return };
+    let Some(d) = debug_info(f) else { return };
     let rows: Vec<(&str, f32)> = [("MAIN", Some(d.main_thread_ms)), ("RENDER", Some(d.render_thread_ms)), ("GPU", d.gpu_ms)]
         .into_iter()
         .filter_map(|(l, v)| v.map(|v| (l, v)))

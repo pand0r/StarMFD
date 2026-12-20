@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use sc_telemetry_client::{ConnectionStatus, Passphrase, PASSPHRASE_HINT};
-use crate::proto::v1::{game_event::GameEventType, GameState};
+use crate::proto::v1::GameState;
 
 use crate::context::{self, Context, Frame};
 use crate::debug::{Level, Monitor};
@@ -70,8 +70,6 @@ pub struct App {
     fader: Fader,
     applied: Option<Theme>,
     message: Option<(String, f64)>,
-    /// While DOWNED: the lowest health ratio since (see `downed_after`).
-    downed: Option<f32>,
     /// Newest frame sequence number and when it changed, for STALE.
     seq: (Option<u64>, f64),
     show_debug: bool,
@@ -180,6 +178,7 @@ impl App {
         let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
         egui_extras::install_image_loaders(&cc.egui_ctx);
         install_fonts(&cc.egui_ctx);
+        long_presses(&cc.egui_ctx);
         i18n::set_german(get("lang").as_deref() == Some("de"));
         #[cfg(not(target_arch = "wasm32"))]
         let (host, session) = Host::new(&get, &opts, &cc.egui_ctx);
@@ -197,7 +196,6 @@ impl App {
             fader: Fader::new(),
             applied: None,
             message: None,
-            downed: None,
             seq: (None, 0.0),
             show_debug: get("debug").as_deref() == Some("1"),
             monitor: {
@@ -215,7 +213,6 @@ impl App {
         if let Some(w) = &self.host.web {
             w.set_link(self.session.link());
         }
-        self.downed = None;
     }
 
     /// Demo mode on/off: the desktop app builds a new session, the web client asks the desktop app.
@@ -301,9 +298,6 @@ impl eframe::App for App {
             self.seq = (seq, now);
         }
         let stale = frame.is_some() && now - self.seq.1 > STALE_AFTER;
-        if let Some(f) = &frame {
-            self.downed = downed_after(self.downed, f);
-        }
         let game = frame.as_ref().and_then(|f| f.game.as_ref());
         let in_game = game.is_some_and(|g| g.state() == GameState::InGame);
         self.monitor.update(game.and_then(|g| g.debug.as_ref()), in_game, now);
@@ -397,11 +391,11 @@ impl eframe::App for App {
                 }
                 ui.allocate_rect(area, Sense::hover());
 
-                let dead = self.session.died() || self.downed.is_some();
+                let dead = self.session.died() || self.session.downed();
                 if dead && frame.is_some() {
                     let p = ui.painter();
                     p.rect_filled(area, 0.0, th.alert.gamma_multiply(0.25));
-                    let text = if self.downed.is_some() && !self.session.died() { "DOWNED" } else { "DEAD" };
+                    let text = if self.session.downed() && !self.session.died() { "DOWNED" } else { "DEAD" };
                     p.text(area.center(), Align2::CENTER_CENTER, tr(text), display(64.0), th.alert);
                 }
             });
@@ -1234,6 +1228,12 @@ const TAP_MS: u32 = 100;
 /// How long a hold-to-send tile (`pages::HOLD_TO_SEND`) must be held.
 const CONFIRM_MS: u32 = 1_000;
 
+/// egui forgets a press after 0.8 s ("too long for a click"); tiles are held up to 10 s
+/// (hold-to-send, holdable actions), so the press must stay alive that long.
+fn long_presses(ctx: &egui::Context) {
+    ctx.options_mut(|o| o.input_options.max_click_duration = 11.0);
+}
+
 /// What a released press sends: `None` nothing, else the trigger with its hold. A tap on a holdable
 /// action is a short hold, not a zero-length press: the game steps e.g. the speed limiter only while
 /// the action is held, so a bare tap did nothing on touch. `confirm` actions need `CONFIRM_MS`.
@@ -1243,29 +1243,6 @@ fn press(holdable: bool, confirm: bool, held_ms: u32, clicked: bool) -> Option<O
         return (held_ms >= CONFIRM_MS).then_some(hold);
     }
     (clicked || hold.is_some_and(|ms| ms >= 250)).then_some(hold)
-}
-
-/// Health rise that ends DOWNED.
-// shortcut: 5 % is a guess, not checked in the game; tune it if DOWNED clears while bleeding out or stays after a med pen.
-const REVIVED_BY: f32 = 0.05;
-
-/// DOWNED after this frame: `Some(lowest health ratio since downed)`, `None` when up. The game has
-/// no "revived" event, so a med pen shows only as health rising again (a respawn as well).
-fn downed_after(prev: Option<f32>, f: &Frame) -> Option<f32> {
-    let health = pages::actor(f).and_then(|a| a.vitals.as_ref()?.health.as_ref()).map(pages::ratio);
-    let mut downed = prev;
-    for e in f.events.iter().flat_map(|e| &e.events) {
-        match e.r#type() {
-            GameEventType::ActorDowned => downed = Some(health.unwrap_or(0.0)),
-            GameEventType::ActorSpawn | GameEventType::ActorRespawn | GameEventType::ActorDead => downed = None,
-            _ => {}
-        }
-    }
-    match (downed, health) {
-        (Some(low), Some(h)) if h > low + REVIVED_BY => None,
-        (Some(low), Some(h)) => Some(low.min(h)),
-        (d, _) => d,
-    }
 }
 
 /// Where a button keeps its last trigger: (when, game's answer once it arrived).
@@ -1678,26 +1655,25 @@ mod tests {
     }
 
     #[test]
-    fn downed_ends_with_death_respawn_or_rising_health() {
-        use crate::proto::v1::{ActorFrame, ActorVitals, EventsFrame, GameEvent, Gauge};
-        let at = |health: f32, event: Option<GameEventType>| Frame {
-            actor: Some(ActorFrame {
-                vitals: Some(ActorVitals { health: Some(Gauge { current: health, max: 1.0, ..Default::default() }), ..Default::default() }),
-                ..Default::default()
-            }),
-            events: event.map(|e| EventsFrame { events: vec![GameEvent { r#type: e as i32, ..Default::default() }] }),
-            ..Default::default()
-        };
-        let down = downed_after(None, &at(0.3, Some(GameEventType::ActorDowned)));
-        assert_eq!(down, Some(0.3));
-        // bleeding out: still down, the low mark follows
-        let down = downed_after(down, &at(0.2, None));
-        assert_eq!(down, Some(0.2));
-        assert_eq!(downed_after(down, &at(0.22, None)), Some(0.2));
-        // med pen: health rises, no event
-        assert_eq!(downed_after(down, &at(0.4, None)), None);
-        assert_eq!(downed_after(down, &at(0.1, Some(GameEventType::ActorDead))), None);
-        assert_eq!(downed_after(None, &at(1.0, None)), None);
+    fn a_held_tile_stays_pressed_past_eguis_click_limit() {
+        let ctx = egui::Context::default();
+        long_presses(&ctx);
+        let pos = pos2(50.0, 50.0);
+        let mut down = false;
+        // pressed at 0.05 s, still held at 1.45 s
+        for i in 0..30 {
+            let mut input = egui::RawInput { time: Some(i as f64 * 0.05), ..Default::default() };
+            if i == 1 {
+                input.events.push(egui::Event::PointerMoved(pos));
+                input.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0));
+                down = ui.interact(r, egui::Id::unique("tile"), Sense::click()).is_pointer_button_down_on();
+            });
+            out.textures_delta.clear();
+        }
+        assert!(down, "a hold of {CONFIRM_MS} ms would be dropped");
     }
 
     #[test]

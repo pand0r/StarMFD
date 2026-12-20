@@ -35,6 +35,9 @@ pub struct Update {
     /// Outcome of an action this client triggered.
     #[prost(string, optional, tag = "9")]
     pub result: Option<String>,
+    /// The player is down and not dead yet; counted on the desktop from every frame.
+    #[prost(bool, tag = "10")]
+    pub downed: bool,
 }
 
 /// Web client → desktop.

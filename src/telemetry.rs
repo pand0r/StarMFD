@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use sc_telemetry_client::{stream, trigger_game_action, ConnectionStatus, Passphrase, Receivers};
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 
 use crate::context::Frame;
 use crate::demo::{Scenario, Sim};
-use crate::proto::v1::{TriggerGameActionStatus, TriggerableAction};
+use crate::pages;
+use crate::proto::v1::{game_event::GameEventType, TriggerGameActionStatus, TriggerableAction};
 
 /// What reading and triggering need of a session; cheap to clone, so the web server can hold one.
 #[derive(Clone)]
@@ -16,6 +18,8 @@ pub struct Link {
     pub rx: Receivers,
     /// The simulator, in demo mode.
     pub sim: Option<Arc<Mutex<Sim>>>,
+    /// The player is down and not dead yet (see `downed_after`).
+    pub downed: watch::Receiver<bool>,
 }
 
 impl Link {
@@ -58,7 +62,7 @@ impl Session {
             },
             senders,
         );
-        Self::new(rt, Link { rx, sim: None }, Some(task), None)
+        Self::new(rt, rx, None, Some(task), None)
     }
 
     pub fn demo(rt: &Handle, sim: Arc<Mutex<Sim>>) -> Self {
@@ -83,12 +87,25 @@ impl Session {
                 senders.frames.send_replace(Some(frame));
             }
         });
-        Self::new(rt, Link { rx, sim: Some(sim) }, None, Some(handle))
+        Self::new(rt, rx, Some(sim), None, Some(handle))
     }
 
-    fn new(rt: &Handle, link: Link, task: Option<stream::GameTask>, demo: Option<tokio::task::JoinHandle<()>>) -> Self {
+    fn new(rt: &Handle, rx: Receivers, sim: Option<Arc<Mutex<Sim>>>, task: Option<stream::GameTask>, demo: Option<tokio::task::JoinHandle<()>>) -> Self {
         let (results_tx, results) = mpsc::channel();
-        Self { link, rt: rt.clone(), task, demo, results_tx, results }
+        // DOWNED is counted here from every frame: the UI paints slower than frames arrive and
+        // would miss an event. The task ends by itself when the session's frame sender drops.
+        let (downed_tx, downed) = watch::channel(false);
+        let mut frames = rx.frames.clone();
+        rt.spawn(async move {
+            let mut low = None;
+            while frames.changed().await.is_ok() {
+                if let Some(f) = &*frames.borrow_and_update() {
+                    low = downed_after(low, f);
+                }
+                downed_tx.send_replace(low.is_some());
+            }
+        });
+        Self { link: Link { rx, sim, downed }, rt: rt.clone(), task, demo, results_tx, results }
     }
 
     pub fn link(&self) -> Link {
@@ -110,6 +127,10 @@ impl Session {
 
     pub fn died(&self) -> bool {
         self.link.rx.life.borrow().last == Some(sc_telemetry_client::LifeEvent::Died)
+    }
+
+    pub fn downed(&self) -> bool {
+        *self.link.downed.borrow()
     }
 
     /// Sends an action the player pressed; the outcome arrives through `take_results`.
@@ -141,6 +162,29 @@ impl Session {
             sim.scenario = scenario;
             sim.manufacturer = manufacturer;
         }
+    }
+}
+
+/// Health rise that ends DOWNED.
+// shortcut: 5 % is a guess, not checked in the game; tune it if DOWNED clears while bleeding out or stays after a med pen.
+const REVIVED_BY: f32 = 0.05;
+
+/// DOWNED after this frame: `Some(lowest health ratio since downed)`, `None` when up. The game has
+/// no "revived" event, so a med pen shows only as health rising again (a respawn as well).
+fn downed_after(prev: Option<f32>, f: &Frame) -> Option<f32> {
+    let health = pages::actor(f).and_then(|a| a.vitals.as_ref()?.health.as_ref()).map(pages::ratio);
+    let mut downed = prev;
+    for e in f.events.iter().flat_map(|e| &e.events) {
+        match e.r#type() {
+            GameEventType::ActorDowned => downed = Some(health.unwrap_or(0.0)),
+            GameEventType::ActorSpawn | GameEventType::ActorRespawn | GameEventType::ActorDead => downed = None,
+            _ => {}
+        }
+    }
+    match (downed, health) {
+        (Some(low), Some(h)) if h > low + REVIVED_BY => None,
+        (Some(low), Some(h)) => Some(low.min(h)),
+        (d, _) => d,
     }
 }
 
@@ -195,5 +239,28 @@ mod tests {
         }
         drop(session);
         mock.shutdown().await;
+    }
+
+    #[test]
+    fn downed_ends_with_death_respawn_or_rising_health() {
+        use crate::proto::v1::{ActorFrame, ActorVitals, EventsFrame, GameEvent, Gauge};
+        let at = |health: f32, event: Option<GameEventType>| Frame {
+            actor: Some(ActorFrame {
+                vitals: Some(ActorVitals { health: Some(Gauge { current: health, max: 1.0, ..Default::default() }), ..Default::default() }),
+                ..Default::default()
+            }),
+            events: event.map(|e| EventsFrame { events: vec![GameEvent { r#type: e as i32, ..Default::default() }] }),
+            ..Default::default()
+        };
+        let down = downed_after(None, &at(0.3, Some(GameEventType::ActorDowned)));
+        assert_eq!(down, Some(0.3));
+        // bleeding out: still down, the low mark follows
+        let down = downed_after(down, &at(0.2, None));
+        assert_eq!(down, Some(0.2));
+        assert_eq!(downed_after(down, &at(0.22, None)), Some(0.2));
+        // med pen: health rises, no event
+        assert_eq!(downed_after(down, &at(0.4, None)), None);
+        assert_eq!(downed_after(down, &at(0.1, Some(GameEventType::ActorDead))), None);
+        assert_eq!(downed_after(None, &at(1.0, None)), None);
     }
 }

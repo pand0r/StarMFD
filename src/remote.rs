@@ -30,12 +30,11 @@ pub enum ConnectionStatus {
 
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// The desktop app sends at least every 250 ms; silence means the socket died unnoticed
-/// (an iPad waking from standby keeps a dead socket open).
+/// (an iPad waking from standby keeps a dead socket open). Counts from the dial too, so one that never opens is retried.
 const SILENT_AFTER: Duration = Duration::from_secs(3);
 
 struct State {
     ws: Option<(WsSender, WsReceiver)>,
-    open: bool,
     last_msg: Instant,
     /// When the socket went down, for the retry.
     down_since: Option<Instant>,
@@ -64,7 +63,6 @@ impl Session {
             ctx: ctx.clone(),
             state: RefCell::new(State {
                 ws: None,
-                open: false,
                 last_msg: Instant::now(),
                 down_since: None,
                 update: None,
@@ -78,7 +76,6 @@ impl Session {
     fn dial(&self) {
         let ctx = self.ctx.clone();
         let mut st = self.state.borrow_mut();
-        st.open = false;
         st.last_msg = Instant::now();
         st.ws = ewebsock::connect_with_wakeup(ws_url(), ewebsock::Options::default(), move || ctx.request_repaint()).ok();
         st.down_since = st.ws.is_none().then(Instant::now);
@@ -90,7 +87,7 @@ impl Session {
             let mut st = self.state.borrow_mut();
             while let Some(event) = st.ws.as_ref().and_then(|(_, rx)| rx.try_recv()) {
                 match event {
-                    WsEvent::Opened => st.open = true,
+                    WsEvent::Opened => {}
                     WsEvent::Message(WsMessage::Binary(bytes)) => {
                         if let Ok(u) = Update::decode(bytes.as_slice()) {
                             st.last_msg = Instant::now();
@@ -102,13 +99,12 @@ impl Session {
                     WsEvent::Error(_) | WsEvent::Closed => st.ws = None,
                 }
             }
-            if st.ws.is_some() && st.open && st.last_msg.elapsed() > SILENT_AFTER {
+            if st.ws.is_some() && st.last_msg.elapsed() > SILENT_AFTER {
                 st.ws = None;
             }
             if st.ws.is_none() {
                 // show "not reachable" instead of frozen values
                 st.update = None;
-                st.open = false;
                 st.down_since.get_or_insert_with(Instant::now);
             }
             st.down_since.is_some_and(|t| t.elapsed() > RETRY_AFTER)
@@ -152,6 +148,10 @@ impl Session {
     pub fn action(&self, name: &str) -> Option<TriggerableAction> {
         let st = self.state.borrow();
         st.update.as_ref()?.actions.iter().find(|a| a.action_name == name).cloned()
+    }
+
+    pub fn downed(&self) -> bool {
+        self.state.borrow().update.as_ref().is_some_and(|u| u.downed)
     }
 
     pub fn died(&self) -> bool {

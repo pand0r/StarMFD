@@ -222,6 +222,7 @@ fn snapshot(link: &Link, result: Option<String>) -> Update {
         status,
         error,
         died: link.rx.life.borrow().last == Some(LifeEvent::Died),
+        downed: *link.downed.borrow(),
         demo: link.sim.is_some(),
         scenario,
         manufacturer,
