@@ -7,7 +7,8 @@ use self_update::backends::github::Update;
 #[derive(Clone, PartialEq, Debug)]
 pub enum State {
     Idle,
-    Available(String),
+    /// Version and its release notes (see `bullets`).
+    Available(String, String),
     Installing,
     Ready,
     Failed(String),
@@ -15,6 +16,27 @@ pub enum State {
 
 #[derive(Clone)]
 pub struct Updater(Arc<Mutex<State>>);
+
+const CHANGELOG: &str = include_str!("../CHANGELOG.md");
+
+/// The `- ` lines of a changelog entry or of release notes, without the dash: the German ones
+/// under `### Deutsch` if asked for and present, otherwise the English ones above it.
+pub fn bullets(text: &str, german: bool) -> Vec<String> {
+    let list = |t: &str| t.lines().filter_map(|l| l.trim().strip_prefix("- ")).map(str::to_string).collect::<Vec<_>>();
+    let (en, de) = text.split_once("### Deutsch").unwrap_or((text, ""));
+    let de = list(de);
+    if german && !de.is_empty() { de } else { list(en) }
+}
+
+/// The part under `## <version>` in a changelog.
+fn entry<'a>(log: &'a str, version: &str) -> &'a str {
+    log.split("\n## ").find(|e| e.lines().next().is_some_and(|h| h.trim() == version)).unwrap_or_default()
+}
+
+/// The changelog entry of the running version.
+pub fn whats_new() -> &'static str {
+    entry(CHANGELOG, self_update::cargo_crate_version!())
+}
 
 fn updater() -> self_update::errors::Result<Update> {
     Update::configure()
@@ -51,7 +73,7 @@ impl Updater {
         std::thread::spawn(move || {
             let Ok(rels) = updater().and_then(|u| u.get_latest_release()) else { return };
             if let (Ok(true), Some(r)) = (rels.is_update_available(), rels.latest()) {
-                me.set(State::Available(r.version().to_string()));
+                me.set(State::Available(r.version().to_string(), r.body().unwrap_or_default().to_string()));
             }
         });
     }
@@ -65,6 +87,58 @@ impl Updater {
                 Err(e) => State::Failed(e.to_string()),
             });
         });
+    }
+}
+
+/// A file `self-replace` leaves next to the exe: its helper copy of the old exe loses a race
+/// against its own deletion now and then, and nothing removes it later.
+fn leftover(name: &str) -> bool {
+    name.starts_with('.') && (name.ends_with(".__selfdelete__.exe") || name.ends_with(".__relocated__.exe"))
+}
+
+/// Removes the leftovers of earlier updates. One that is still running (the helper right after
+/// a restart) refuses to go and is caught at the next start.
+pub fn sweep() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(Ok(dir)) = exe.parent().map(std::fs::read_dir) else { return };
+    for f in dir.flatten() {
+        if f.file_name().to_str().is_some_and(leftover) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_update_leftovers_are_swept() {
+        assert!(super::leftover(".starmfd.flwhgecmrmkhfkrwdeiqwzalcsxnvkrc.__selfdelete__.exe"));
+        assert!(super::leftover(".starmfd.abc.__relocated__.exe"));
+        assert!(!super::leftover("starmfd.exe"));
+        assert!(!super::leftover(".starmfd.abc.__temp__.exe")); // an update in progress
+    }
+
+    #[test]
+    fn changelog_entry_by_version_and_language() {
+        let log = "# Changelog\nintro - not a bullet\n\n## 1.10.0\n- a\n- b\n\n### Deutsch\n- x\n- y\n\n## 1.1.0\n- c\n";
+        let new = super::entry(log, "1.10.0");
+        assert_eq!(super::bullets(new, false), ["a", "b"]);
+        assert_eq!(super::bullets(new, true), ["x", "y"]);
+        // no German part: English
+        assert_eq!(super::bullets(super::entry(log, "1.1.0"), true), ["c"]);
+        assert!(super::entry(log, "1.1").is_empty());
+        // release notes as the workflow publishes them: the entry plus GitHub's generated tail
+        let notes = "- a\r\n\r\n### Deutsch\r\n- x\r\n\r\n**Full Changelog**: https://x/compare/v1...v2";
+        assert_eq!(super::bullets(notes, false), ["a"]);
+        assert_eq!(super::bullets(notes, true), ["x"]);
+    }
+
+    /// A release without its changelog entry fails here (the workflow runs the tests first).
+    #[test]
+    fn this_version_has_a_changelog_entry_in_both_languages() {
+        let (en, de) = (super::bullets(super::whats_new(), false), super::bullets(super::whats_new(), true));
+        assert!((1..=7).contains(&en.len()), "CHANGELOG.md needs 1 to 7 lines under this version's heading");
+        assert!(en.len() == de.len() && en != de, "CHANGELOG.md needs the same lines under ### Deutsch");
     }
 }
 

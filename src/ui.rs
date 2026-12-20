@@ -121,6 +121,7 @@ impl Host {
             .expect("tokio runtime");
         let check_updates = get("updates").as_deref() != Some("0");
         let updater = Updater::new();
+        update::sweep();
         if check_updates {
             updater.check();
         }
@@ -515,7 +516,7 @@ impl App {
         }
         let updater = &self.host.updater;
         let label = match updater.state() {
-            update::State::Available(v) => Some((format!("UPDATE v{v}"), String::new())),
+            update::State::Available(v, _) => Some((format!("UPDATE v{v}"), String::new())),
             update::State::Installing => Some((tr("UPDATE …").to_string(), String::new())),
             update::State::Ready => Some((tr("RESTART").to_string(), String::new())),
             update::State::Failed(e) => Some((tr("UPDATE FAILED").to_string(), e)),
@@ -530,7 +531,7 @@ impl App {
                     return;
                 }
                 match updater.state() {
-                    update::State::Available(_) | update::State::Failed(_) => updater.install(),
+                    update::State::Available(..) | update::State::Failed(_) => updater.install(),
                     update::State::Ready => match update::restart() {
                         Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
                         Err(e) => self.message = Some((e.to_string(), now)),
@@ -696,8 +697,8 @@ impl App {
         let f = frame.unwrap_or(&empty);
         let tiles: Vec<Tile> = pages::tiles(page)
             .into_iter()
-            .filter(|t| has_value(t, f) || !t.needs_value && t.current(f).1.is_some_and(|a| self.session.action(a).is_some()))
             .filter(|t| pages::fits(t, f))
+            .filter(|t| has_value(t, f) || !t.needs_value && t.current(f).1.is_some_and(|a| self.session.action(a).is_some()))
             .collect();
         if tiles.is_empty() {
             if page == PageId::Debug {
@@ -1217,6 +1218,21 @@ impl App {
                             section(ui, th, "Updates");
                             if toggle(ui, th, &mut h.check_updates, tr("check at startup"), None) && h.check_updates {
                                 h.updater.check();
+                            }
+                            // the waiting update's notes, otherwise those of the running version
+                            let (version, news) = match h.updater.state() {
+                                update::State::Available(v, notes) => (v, update::bullets(&notes, crate::i18n::is_german())),
+                                _ => (String::new(), Vec::new()),
+                            };
+                            let (version, news) = if news.is_empty() {
+                                (env!("CARGO_PKG_VERSION").to_string(), update::bullets(update::whats_new(), crate::i18n::is_german()))
+                            } else {
+                                (version, news)
+                            };
+                            ui.add_space(8.0);
+                            caption(ui, th, &format!("{} v{version}", tr("New in")));
+                            for line in &news {
+                                caption(ui, th, &format!("›  {line}"));
                             }
                             ui.add_space(12.0);
                             caption(ui, th, tr("Several windows: start StarMFD again with --profile <name>."));

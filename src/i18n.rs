@@ -250,6 +250,7 @@ fn german(en: &str) -> Option<&'static str> {
         "RESTART" => "NEU STARTEN",
         "UPDATE FAILED" => "UPDATE FEHLGESCHLAGEN",
         "check at startup" => "beim Start suchen",
+        "New in" => "Neu in",
         "HOLD 1 S" => "1 S HALTEN",
         "HOLD …" => "HALTEN …",
         "RELEASE" => "LOSLASSEN",
