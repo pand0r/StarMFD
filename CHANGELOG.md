@@ -5,6 +5,14 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
 for a waiting update.
 
+## 0.3.1
+- Updates install in a way virus scanners accept: Bitdefender had moved the app into quarantine during an update
+- This takes effect from the next update on; the update to this version still runs the old way
+
+### Deutsch
+- Updates installieren sich so, dass Virenscanner sie durchlassen: Bitdefender hatte die App beim Update in die Quarantäne verschoben
+- Das greift ab dem nächsten Update; das Update auf diese Version läuft noch auf die alte Art
+
 ## 0.3.0
 - New CONTRACT page while you track a contract: title, objective, client, time left and objectives done
 - New LOG page: time in game, deaths, earnings per hour and a log of what happened
