@@ -5,6 +5,24 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
 for a waiting update.
 
+## 0.3.0
+- New CONTRACT page while you track a contract: title, objective, client, time left and objectives done
+- New LOG page: time in game, deaths, earnings per hour and a log of what happened
+- Fuel shows how long hydrogen and quantum fuel last at the current burn
+- Alerts on every page: stall, empty boost, low oxygen, overdose; a notice when armistice, jurisdiction or CrimeStat change
+- 14 more emotes with their own icons; hold an emote for a second to make it a favourite, favourites come first
+- Flight instrument shows LANDED, STALL and air density; new tiles for pressure and intoxication
+- DEAD ends after a hospital respawn; pages dim while the pause menu is open
+
+### Deutsch
+- Neue Seite AUFTRAG, solange ein Auftrag verfolgt wird: Titel, Ziel, Auftraggeber, Restzeit und erledigte Ziele
+- Neue Seite LOGBUCH: Zeit im Spiel, Tode, Verdienst pro Stunde und ein Protokoll der Ereignisse
+- Treibstoff zeigt, wie lange Wasserstoff und Quantum-Treibstoff beim aktuellen Verbrauch reichen
+- Warnungen auf jeder Seite: Strömungsabriss, leerer Boost, wenig Sauerstoff, Überdosis; ein Hinweis, wenn sich Waffenruhe, Gerichtsbarkeit oder CrimeStat ändern
+- 14 weitere Emotes mit eigenen Icons; ein Emote eine Sekunde halten macht es zum Favoriten, Favoriten stehen vorn
+- Fluginstrument zeigt GELANDET, STALL und Luftdichte; neue Kacheln für Druck und Rausch
+- TOT endet nach dem Respawn im Krankenhaus; Seiten dunkeln ab, solange das Pausenmenü offen ist
+
 ## 0.2.2
 - Installer for Windows next to the portable ZIP
 - The settings list what is new in a release
