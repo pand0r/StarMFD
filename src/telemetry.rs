@@ -19,8 +19,10 @@ pub struct Link {
     pub rx: Receivers,
     /// The simulator, in demo mode.
     pub sim: Option<Arc<Mutex<Sim>>>,
-    /// The player is down and not dead yet (see `downed_after`).
+    /// The player is down and not dead yet (see `fallen_after`).
     pub downed: watch::Receiver<bool>,
+    /// The player is dead and not back yet (see `fallen_after`).
+    pub died: watch::Receiver<bool>,
     /// What the session added up so far (`stats::Tracker`).
     pub stats: watch::Receiver<Stats>,
 }
@@ -96,26 +98,29 @@ impl Session {
 
     fn new(rt: &Handle, rx: Receivers, sim: Option<Arc<Mutex<Sim>>>, task: Option<stream::GameTask>, demo: Option<tokio::task::JoinHandle<()>>) -> Self {
         let (results_tx, results) = mpsc::channel();
-        // DOWNED and the session's stats are counted here from every frame: the UI paints slower
+        // DOWNED, DEAD and the session's stats are counted here from every frame: the UI paints slower
         // than frames arrive and would miss an event. The task ends by itself when the session's
         // frame sender drops.
         let (downed_tx, downed) = watch::channel(false);
+        let (died_tx, died) = watch::channel(false);
         let (stats_tx, stats) = watch::channel(Stats::default());
         let (mut frames, contract) = (rx.frames.clone(), rx.contract.clone());
         rt.spawn(async move {
-            let mut low = None;
+            let (mut low, mut dead) = (None, None);
             let (mut tracker, start) = (Tracker::default(), std::time::Instant::now());
             while frames.changed().await.is_ok() {
                 if let Some(f) = &*frames.borrow_and_update() {
-                    low = downed_after(low, f);
+                    low = fallen_after(low, f, GameEventType::ActorDowned);
+                    dead = fallen_after(dead, f, GameEventType::ActorDead);
                     let mut s = tracker.absorb(f, start.elapsed().as_secs_f64()).clone();
                     s.contract = contract.borrow().current().and_then(|c| c.details.as_deref().cloned());
                     stats_tx.send_replace(s);
                 }
                 downed_tx.send_replace(low.is_some());
+                died_tx.send_replace(dead.is_some());
             }
         });
-        Self { link: Link { rx, sim, downed, stats }, rt: rt.clone(), task, demo, results_tx, results }
+        Self { link: Link { rx, sim, downed, died, stats }, rt: rt.clone(), task, demo, results_tx, results }
     }
 
     pub fn link(&self) -> Link {
@@ -136,7 +141,7 @@ impl Session {
     }
 
     pub fn died(&self) -> bool {
-        self.link.rx.life.borrow().last == Some(sc_telemetry_client::LifeEvent::Died)
+        *self.link.died.borrow()
     }
 
     pub fn downed(&self) -> bool {
@@ -179,19 +184,22 @@ impl Session {
     }
 }
 
-/// Health rise that ends DOWNED.
+/// Health rise that ends DOWNED and DEAD.
 // shortcut: 5 % is a guess, not checked in the game; tune it if DOWNED clears while bleeding out or stays after a med pen.
 const REVIVED_BY: f32 = 0.05;
 
-/// DOWNED after this frame: `Some(lowest health ratio since downed)`, `None` when up. The game has
-/// no "revived" event, so a med pen shows only as health rising again (a respawn as well).
-fn downed_after(prev: Option<f32>, f: &Frame) -> Option<f32> {
+/// DOWNED or DEAD (`by`: the event that starts it) after this frame: `Some(lowest health ratio
+/// since then)`, `None` when up. Any other life event ends it. So does health rising again: the
+/// game has no "revived" event for a med pen and sent no respawn event from a hospital bed (seen
+/// in the game, 5.0.4), so the SDK's `LifeEvents` kept saying dead.
+fn fallen_after(prev: Option<f32>, f: &Frame, by: GameEventType) -> Option<f32> {
+    use GameEventType::{ActorDead, ActorDowned, ActorRespawn, ActorSpawn};
     let health = pages::actor(f).and_then(|a| a.vitals.as_ref()?.health.as_ref()).map(pages::ratio);
     let mut downed = prev;
     for e in f.events.iter().flat_map(|e| &e.events) {
         match e.r#type() {
-            GameEventType::ActorDowned => downed = Some(health.unwrap_or(0.0)),
-            GameEventType::ActorSpawn | GameEventType::ActorRespawn | GameEventType::ActorDead => downed = None,
+            t if t == by => downed = Some(health.unwrap_or(0.0)),
+            ActorDowned | ActorSpawn | ActorRespawn | ActorDead => downed = None,
             _ => {}
         }
     }
@@ -266,6 +274,7 @@ mod tests {
             events: event.map(|e| EventsFrame { events: vec![GameEvent { r#type: e as i32, ..Default::default() }] }),
             ..Default::default()
         };
+        let downed_after = |prev, f: &Frame| fallen_after(prev, f, GameEventType::ActorDowned);
         let down = downed_after(None, &at(0.3, Some(GameEventType::ActorDowned)));
         assert_eq!(down, Some(0.3));
         // bleeding out: still down, the low mark follows
@@ -276,5 +285,26 @@ mod tests {
         assert_eq!(downed_after(down, &at(0.4, None)), None);
         assert_eq!(downed_after(down, &at(0.1, Some(GameEventType::ActorDead))), None);
         assert_eq!(downed_after(None, &at(1.0, None)), None);
+    }
+
+    #[test]
+    fn dead_ends_with_respawn_or_a_living_character() {
+        use crate::proto::v1::{ActorFrame, ActorVitals, EventsFrame, GameEvent, Gauge};
+        let at = |health: f32, event: Option<GameEventType>| Frame {
+            actor: Some(ActorFrame {
+                vitals: Some(ActorVitals { health: Some(Gauge { current: health, max: 1.0, ..Default::default() }), ..Default::default() }),
+                ..Default::default()
+            }),
+            events: event.map(|e| EventsFrame { events: vec![GameEvent { r#type: e as i32, ..Default::default() }] }),
+            ..Default::default()
+        };
+        let dead_after = |prev, f: &Frame| fallen_after(prev, f, GameEventType::ActorDead);
+        let dead = dead_after(None, &at(0.0, Some(GameEventType::ActorDead)));
+        assert_eq!(dead, Some(0.0));
+        assert_eq!(dead_after(dead, &at(0.0, None)), Some(0.0));
+        assert_eq!(dead_after(dead, &Frame::default()), Some(0.0));
+        assert_eq!(dead_after(dead, &at(0.0, Some(GameEventType::ActorRespawn))), None);
+        // hospital bed: full health, no event
+        assert_eq!(dead_after(dead, &at(1.0, None)), None);
     }
 }

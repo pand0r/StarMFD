@@ -16,7 +16,7 @@ use axum::serve::ListenerExt;
 use axum::Router;
 use eframe::egui;
 use prost::Message as _;
-use sc_telemetry_client::{ConnectionStatus, LifeEvent};
+use sc_telemetry_client::ConnectionStatus;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc as tmpsc, watch};
 
@@ -238,7 +238,7 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
         has_actions: with_actions,
         status,
         error,
-        died: link.rx.life.borrow().last == Some(LifeEvent::Died),
+        died: *link.died.borrow(),
         downed: *link.downed.borrow(),
         demo: link.sim.is_some(),
         scenario,
