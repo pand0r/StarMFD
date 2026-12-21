@@ -1,0 +1,328 @@
+//! What a session adds up over time and no single frame says: time in game, earnings, how long
+//! the fuel lasts, a log of what happened. Counted on the desktop from every frame (`Tracker`)
+//! and sent to the iPad in `wire::Update`; tiles and widgets read the newest through `with`.
+
+use std::cell::RefCell;
+
+use crate::context::Frame;
+use crate::i18n::tr;
+use crate::proto::v1::ContractDetails;
+
+/// One line of the log.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Entry {
+    /// `Stats::in_game_s` when it happened.
+    #[prost(uint32, tag = "1")]
+    pub at_s: u32,
+    /// What happened, as an English key for `tr`.
+    #[prost(string, tag = "2")]
+    pub what: String,
+    /// A name from the game that goes with it (place, ship, jurisdiction); may be empty.
+    #[prost(string, tag = "3")]
+    pub name: String,
+    /// The law around the player changed: shown over the panels for a moment.
+    #[prost(bool, tag = "4")]
+    pub notice: bool,
+}
+
+impl Entry {
+    pub fn text(&self) -> String {
+        format!("{} {}", tr(&self.what), self.name).trim_end().to_string()
+    }
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Stats {
+    /// Details of the tracked contract. The game sends them once per change, the SDK keeps them.
+    #[prost(message, optional, tag = "1")]
+    pub contract: Option<ContractDetails>,
+    /// aUEC gained since the first balance of this session.
+    #[prost(int64, tag = "2")]
+    pub earned: i64,
+    /// Seconds with a character in the game.
+    #[prost(uint32, tag = "3")]
+    pub in_game_s: u32,
+    /// Seconds of those seated in a vehicle.
+    #[prost(uint32, tag = "4")]
+    pub seated_s: u32,
+    #[prost(uint32, tag = "5")]
+    pub deaths: u32,
+    /// Seconds until the hydrogen runs out at the rate of the last minute.
+    #[prost(float, optional, tag = "6")]
+    pub h2_left_s: Option<f32>,
+    /// The same for quantum fuel; it only burns while travelling.
+    #[prost(float, optional, tag = "7")]
+    pub qt_left_s: Option<f32>,
+    /// Oldest first, at most `LOG_MAX`.
+    #[prost(message, repeated, tag = "8")]
+    pub log: Vec<Entry>,
+    /// Counts every entry ever added.
+    #[prost(uint32, tag = "9")]
+    pub log_rev: u32,
+    /// On the wire: `log` is the current one; without it the last one stays (like the action list).
+    #[prost(bool, tag = "10")]
+    pub has_log: bool,
+}
+
+impl Stats {
+    /// Puts the kept contract details into a frame that carries only the contract's revision.
+    pub fn fill(&self, f: &mut Frame) {
+        let contract = f.actor.as_mut().and_then(|a| a.state.as_mut()?.tracked_contract.as_mut());
+        if let Some(c) = contract.filter(|c| c.details.is_none()) {
+            c.details = self.contract.clone();
+        }
+    }
+}
+
+thread_local! {
+    static CURRENT: RefCell<Stats> = RefCell::default();
+}
+
+/// The UI sets the newest stats once per frame, before it draws.
+pub fn set(s: Stats) {
+    CURRENT.with(|c| *c.borrow_mut() = s);
+}
+
+pub fn with<R>(read: impl FnOnce(&Stats) -> R) -> R {
+    CURRENT.with(|c| read(&c.borrow()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use tracker::Tracker;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod tracker {
+    use std::collections::VecDeque;
+
+    use super::{Entry, Stats};
+    use crate::context::{context, Context, Frame};
+    use crate::pages;
+    use crate::proto::v1::{game_event::GameEventType, ActorLocomotionState};
+
+    const LOG_MAX: usize = 30;
+
+    // shortcut: window and minimum are guesses, not tuned in the game; widen them if the time left jumps.
+    /// A fuel sample every `SAMPLE_S`, kept for `WINDOW_S`; no estimate before `MIN_S` of them.
+    const SAMPLE_S: f64 = 5.0;
+    const WINDOW_S: f64 = 60.0;
+    const MIN_S: f64 = 20.0;
+
+    /// A fuel level over the last minute, to tell how long it lasts at that rate.
+    #[derive(Default)]
+    struct Burn(VecDeque<(f64, f32)>);
+
+    impl Burn {
+        fn left(&mut self, level: Option<f32>, t: f64) -> Option<f32> {
+            let Some(level) = level else {
+                self.0.clear();
+                return None;
+            };
+            // refuelled: start over
+            if self.0.back().is_some_and(|(_, last)| level > last + 0.002) {
+                self.0.clear();
+            }
+            if self.0.back().is_none_or(|(at, _)| t - at >= SAMPLE_S) {
+                self.0.push_back((t, level));
+            }
+            while self.0.len() > 1 && t - self.0[1].0 >= WINDOW_S {
+                self.0.pop_front();
+            }
+            let (at, from) = *self.0.front()?;
+            let rate = (from - level) as f64 / (t - at);
+            // idling for days is no reading
+            (t - at >= MIN_S && rate > 0.0).then(|| (level as f64 / rate) as f32).filter(|s| *s < 100.0 * 3600.0)
+        }
+    }
+
+    #[derive(PartialEq)]
+    struct Zone {
+        place: String,
+        law: String,
+        armistice: bool,
+        crime: u32,
+    }
+
+    /// Adds up `Stats` from every frame of one session.
+    #[derive(Default)]
+    pub struct Tracker {
+        stats: Stats,
+        last_t: Option<f64>,
+        in_game: f64,
+        seated: f64,
+        // shortcut: one baseline per session; a second character or game mode with its own balance
+        // shows the difference as earnings. Reset it on `player_name` if that turns out to happen.
+        balance0: Option<i64>,
+        burn: [Burn; 2],
+        vehicle: Option<String>,
+        zone: Option<Zone>,
+    }
+
+    impl Tracker {
+        fn log(&mut self, what: &str, name: &str, notice: bool) {
+            let s = &mut self.stats;
+            s.log.push(Entry { at_s: s.in_game_s, what: what.into(), name: name.into(), notice });
+            if s.log.len() > LOG_MAX {
+                s.log.remove(0);
+            }
+            s.log_rev += 1;
+        }
+
+        /// Takes in one frame; `t` is the time it arrived, in seconds.
+        pub fn absorb(&mut self, f: &Frame, t: f64) -> &Stats {
+            for e in f.events.iter().flat_map(|e| &e.events) {
+                match e.r#type() {
+                    GameEventType::ActorDead => {
+                        self.stats.deaths += 1;
+                        self.log("DIED", "", false);
+                    }
+                    GameEventType::ActorDowned => self.log("DOWNED", "", false),
+                    GameEventType::ActorRespawn => self.log("RESPAWNED", "", false),
+                    _ => {}
+                }
+            }
+            let in_game = !matches!(context(Some(f)), Context::Offline | Context::Menu);
+            let Some(state) = pages::actor(f).and_then(|a| a.state.as_ref()).filter(|_| in_game) else {
+                self.last_t = None;
+                return &self.stats;
+            };
+            // a gap (menu, lost connection) is not time in the game
+            let dt = self.last_t.map_or(0.0, |last| (t - last).clamp(0.0, 1.0));
+            self.last_t = Some(t);
+            self.in_game += dt;
+            let seated = state.locomotion() == ActorLocomotionState::Seated;
+            let vehicle = pages::veh(f).filter(|_| seated).map(|v| v.name.clone());
+            if vehicle.is_some() {
+                self.seated += dt;
+            }
+            self.stats.in_game_s = self.in_game as u32;
+            self.stats.seated_s = self.seated as u32;
+            if vehicle != self.vehicle {
+                let left = self.vehicle.take().unwrap_or_default();
+                match &vehicle {
+                    Some(name) => self.log("BOARDED", name, false),
+                    None => self.log("LEFT", &left, false),
+                }
+                self.vehicle = vehicle;
+                self.burn = Default::default();
+            }
+
+            // 0 until the server sends the balance
+            if state.uec_balance != 0 {
+                self.stats.earned = state.uec_balance - *self.balance0.get_or_insert(state.uec_balance);
+            }
+
+            let instr = pages::instr(f).filter(|_| self.vehicle.is_some());
+            self.stats.h2_left_s = self.burn[0].left(instr.map(|i| i.hydrogen_fuel), t);
+            self.stats.qt_left_s = self.burn[1].left(instr.and_then(|i| i.quantum_fuel), t);
+
+            // an unknown location is no change of place
+            if let Some(loc) = state.location.as_ref().filter(|l| !l.hierarchy.is_empty()) {
+                let now = Zone {
+                    place: loc.hierarchy.last().map(|l| l.display_name.clone()).unwrap_or_default(),
+                    law: loc.jurisdiction.as_ref().map(|j| j.display_name.clone()).unwrap_or_default(),
+                    armistice: loc.armistice_zone,
+                    crime: state.crime_stat,
+                };
+                if let Some(was) = self.zone.as_ref().filter(|was| **was != now) {
+                    let (place, law, armistice, crime) =
+                        (was.place != now.place, was.law != now.law, was.armistice != now.armistice, was.crime != now.crime);
+                    if place {
+                        self.log("ARRIVED", &now.place, false);
+                    }
+                    if armistice {
+                        self.log(if now.armistice { "ARMISTICE" } else { "LEFT ARMISTICE" }, "", true);
+                    }
+                    if law {
+                        self.log(if now.law.is_empty() { "NO JURISDICTION" } else { "JURISDICTION" }, &now.law, true);
+                    }
+                    if crime {
+                        self.log("CRIMESTAT", &now.crime.to_string(), true);
+                    }
+                }
+                self.zone = Some(now);
+            }
+            &self.stats
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::context::tests::frame;
+        use crate::proto::v1::{
+            ActorCrewRole, ActorLocation, EventsFrame, GameEvent, LocationName, VehicleFlight, VehicleFlightInstruments, VehicleType,
+        };
+
+        fn on_foot() -> Frame {
+            frame(ActorLocomotionState::OnFoot, ActorCrewRole::Unspecified, None)
+        }
+
+        fn state(f: &mut Frame) -> &mut crate::proto::v1::ActorState {
+            f.actor.as_mut().unwrap().state.as_mut().unwrap()
+        }
+
+        #[test]
+        fn counts_time_in_game_earnings_and_deaths() {
+            let mut tr = Tracker::default();
+            let mut f = on_foot();
+            state(&mut f).uec_balance = 1_000;
+            tr.absorb(&f, 0.0);
+            state(&mut f).uec_balance = 1_500;
+            tr.absorb(&f, 0.5);
+            // a gap counts as one second at most
+            f.events = Some(EventsFrame { events: vec![GameEvent { r#type: GameEventType::ActorDead as i32 }] });
+            let s = tr.absorb(&f, 60.0);
+            assert_eq!((s.earned, s.in_game_s, s.seated_s, s.deaths), (500, 1, 0, 1));
+            assert_eq!(s.log.last().unwrap().what, "DIED");
+            // the main menu is not time in the game
+            let s = tr.absorb(&Frame::default(), 61.0).clone();
+            assert_eq!(tr.absorb(&f, 62.0).in_game_s, s.in_game_s);
+        }
+
+        #[test]
+        fn fuel_lasts_as_long_as_the_last_minute_says() {
+            let mut tr = Tracker::default();
+            let mut f = frame(ActorLocomotionState::Seated, ActorCrewRole::Pilot, Some(VehicleType::Spaceship));
+            let mut at = |t: f64, h2: f32| {
+                f.vehicle.as_mut().unwrap().state.as_mut().unwrap().flight =
+                    Some(VehicleFlight { instruments: Some(VehicleFlightInstruments { hydrogen_fuel: h2, ..Default::default() }), ..Default::default() });
+                tr.absorb(&f, t).h2_left_s
+            };
+            // 0.1 % per second
+            assert_eq!(at(0.0, 0.8), None);
+            assert_eq!(at(10.0, 0.79), None, "too early to tell");
+            let left = at(30.0, 0.77).unwrap();
+            assert!((left - 770.0).abs() < 1.0, "{left}");
+            // refuelled: the old rate is gone
+            assert_eq!(at(31.0, 1.0), None);
+            assert_eq!(at(60.0, 1.0), None, "a level that holds never runs out");
+        }
+
+        #[test]
+        fn a_change_of_law_is_a_notice() {
+            let mut tr = Tracker::default();
+            let name = |n: &str| LocationName { id: n.into(), display_name: n.into() };
+            let mut f = on_foot();
+            let mut at = |place: &str, law: Option<&str>, armistice: bool, crime: u32| {
+                let s = state(&mut f);
+                s.location = Some(ActorLocation { hierarchy: vec![name("Stanton"), name(place)], jurisdiction: law.map(name), armistice_zone: armistice });
+                s.crime_stat = crime;
+                tr.absorb(&f, 0.0).log.iter().map(|e| (format!("{} {}", e.what, e.name), e.notice)).collect::<Vec<_>>()
+            };
+            // where the session starts is no news
+            assert_eq!(at("Lorville", Some("Hurston"), true, 0), []);
+            assert_eq!(at("Lorville", Some("Hurston"), false, 0), [("LEFT ARMISTICE ".to_string(), true)]);
+            let log = at("Space", None, false, 2);
+            assert_eq!(log[1..], [("ARRIVED Space".to_string(), false), ("NO JURISDICTION ".to_string(), true), ("CRIMESTAT 2".to_string(), true)]);
+        }
+
+        #[test]
+        fn the_log_keeps_only_the_newest() {
+            let mut tr = Tracker::default();
+            for _ in 0..LOG_MAX + 5 {
+                tr.log("DOWNED", "", false);
+            }
+            assert_eq!((tr.stats.log.len(), tr.stats.log_rev as usize), (LOG_MAX, LOG_MAX + 5));
+        }
+    }
+}

@@ -44,6 +44,9 @@ impl Scenario {
     }
 }
 
+/// Where the demo's clocks start, in UTC milliseconds.
+const DEMO_EPOCH_MS: i64 = 1_900_000_000_000;
+
 pub struct Sim {
     pub scenario: Scenario,
     /// Manufacturer name sent in the vehicle frame.
@@ -175,7 +178,7 @@ impl Sim {
                 bits_per_second_out: 45_000,
             }),
             server: Some(server),
-            universe_time_unix_ms: 1_900_000_000_000 + self.seq as i64 * 50,
+            universe_time_unix_ms: DEMO_EPOCH_MS + self.seq as i64 * 50,
             shard_id: Some("pub_euw1b_11218823_190".into()),
             shard_name: Some("EU Shard 190".into()),
         }
@@ -231,14 +234,15 @@ impl Sim {
                 body_temperature: gauge(36.8, 42.0),
                 heart_rate: if s == Scenario::Eva { 130.0 } else { 72.0 } + 6.0 * wave(90.0),
                 gravity: if s == Scenario::Eva { 0.0 } else { 0.98 },
-                pressure: 1.0,
+                pressure: if s == Scenario::Eva { 0.0 } else { 1.0 },
                 intoxication_level: 0,
             }),
             state: Some(ActorState {
                 locomotion: loco as i32,
                 crew_role: role as i32,
                 seat_name: if seated { "Seat_Pilot".into() } else { String::new() },
-                uec_balance: 1_284_310,
+                // a sale every ten seconds, so the session shows earnings
+                uec_balance: 1_284_310 + (self.seq / 200) as i64 * 1_500,
                 operator_mode: mode.map(|m| m as i32),
                 location: Some(ActorLocation {
                     hierarchy: vec![name("Stanton"), name("Hurston"), name("Lorville")],
@@ -248,11 +252,14 @@ impl Sim {
                 tracked_contract: Some(ActorContract {
                     revision: 1,
                     details: Some(ContractDetails {
+                        contract_id: String::new(),
                         title: "Cargo delivery to Everus Harbor".into(),
+                        giver_name: "Covalex Shipping".into(),
                         current_objective: Some(ContractObjective { text: "Pick up cargo".into() }),
                         objectives_total: 3,
                         objectives_completed: 1,
-                        ..Default::default()
+                        // 20 minutes on the clock, starting over when they are up
+                        ends_at_unix_ms: Some(DEMO_EPOCH_MS + (self.seq as i64 * 50 / 1_200_000 + 1) * 1_200_000),
                     }),
                 }),
                 crime_stat: 0,
@@ -337,7 +344,8 @@ impl Sim {
                     }),
                     instruments: Some(VehicleFlightInstruments {
                         speed,
-                        hydrogen_fuel: 0.55 + 0.4 * wave(90.0),
+                        // burns down in ten minutes, then the tank is full again
+                        hydrogen_fuel: 0.95 - 0.4 * (t / 600.0).fract(),
                         quantum_fuel: (!ground).then_some(0.73),
                         g_meter: gauge(1.0 + 2.0 * wave(5.0), 4.2),
                         boost: Some(VehicleThrusterBoost { engaged: false, output: 0.0, reserves: 0.4 + 0.6 * wave(15.0), critical: false }),
@@ -407,7 +415,7 @@ impl Sim {
         });
 
         TelemetryStreamResponse {
-            header: Some(FrameHeader { sequence: self.seq, game_time_unix_ms: 0 }),
+            header: Some(FrameHeader { sequence: self.seq, game_time_unix_ms: DEMO_EPOCH_MS + self.seq as i64 * 50 }),
             vehicle,
             weapons,
             events: (!events.is_empty()).then_some(EventsFrame { events }),

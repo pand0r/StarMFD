@@ -9,7 +9,8 @@ use crate::proto::v1::{
 use crate::context::Frame;
 use crate::debug::{Health, Level, Monitor};
 use crate::i18n::tr;
-use crate::pages::{actor, debug_info, distance, in_space, instr, ratio, veh};
+use crate::pages::{actor, clock, contract, debug_info, distance, game_time_ms, in_space, instr, ratio, span, stall, veh};
+use crate::stats;
 use crate::theme::{GaugeStyle, Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub enum Widget {
     Vitals,
     Pulse,
     Power,
+    Mission,
+    Log,
     Fps,
     ServerFps,
     Network,
@@ -40,6 +43,8 @@ pub fn has_data(w: Widget, f: &Frame) -> bool {
         Widget::Weapons => f.weapons.is_some(),
         Widget::Vitals | Widget::Pulse => actor(f).is_some_and(|a| a.vitals.is_some()),
         Widget::Power => veh(f).is_some_and(|v| v.power.is_some()),
+        Widget::Mission => contract(f).is_some(),
+        Widget::Log => true,
         Widget::Fps | Widget::FrameTimes | Widget::ServerHealth => debug_info(f).is_some(),
         Widget::ServerFps => debug_info(f).is_some_and(|d| d.server.is_some()),
         Widget::Network => debug_info(f).is_some_and(|d| d.network.is_some()),
@@ -65,6 +70,8 @@ pub fn draw(w: Widget, p: &Painter, body: Rect, f: &Frame, th: &Theme, unit: f32
         Widget::Vitals => vitals(p, body, f, th, &s),
         Widget::Pulse => pulse(p, body, f, th, &s, now),
         Widget::Power => power(p, body, f, th, &s, unit, now, keys),
+        Widget::Mission => mission(p, body, f, th, &s),
+        Widget::Log => log(p, body, th, &s),
         Widget::Fps => fps(p, body, f, th, &s, mon),
         Widget::ServerFps => server_fps(p, body, f, th, &s, mon),
         Widget::Network => network(p, body, f, th, &s, mon),
@@ -264,7 +271,8 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         p.line_segment([c + Vec2::angled(a) * r0, c + Vec2::angled(a) * r1], Stroke::new(1.0, th.primary.gamma_multiply(0.6)));
     }
     if let Some(b) = &i.boost {
-        let col = if b.engaged { th.warn } else { th.accent };
+        // critical: the boost cut out and stays locked until it has recharged
+        let col = if b.critical { th.alert } else if b.engaged { th.warn } else { th.accent };
         let rb = r - width * 2.4;
         arc(p, c, rb, 135.0, 405.0, Stroke::new(width * 0.45, track(th)));
         if b.reserves > 0.0 {
@@ -288,6 +296,14 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
             p.text(at, Align2::CENTER_CENTER, &value, display(speed_size), th.text.gamma_multiply(alpha));
             p.text(at + vec2(0.0, speed_size * 0.8), Align2::CENTER_CENTER, unit, unit_font.clone(), th.primary.gamma_multiply(alpha));
         }
+    }
+    // one word above the speed: STALL while the stick shaker runs, LANDED on the ground
+    let landed = !ground && veh(f).and_then(|v| v.flight.as_ref()?.state.as_ref()).is_some_and(|s| s.is_landed);
+    let blink = ((p.ctx().input(|i| i.time) * 4.0).sin() * 0.5 + 0.5) as f32;
+    let word = if stall(f) { Some(("STALL", th.alert.gamma_multiply(0.55 + 0.45 * blink))) } else { landed.then_some(("LANDED", th.primary)) };
+    if let Some((word, col)) = word.filter(|_| e < 0.01) {
+        let size = s.small.min(rad * 0.2).max(MIN_TEXT);
+        text_in(p, c - vec2(0.0, speed_size * 0.6 + size * 0.7), Align2::CENTER_CENTER, tr(word), size, rad * 1.1, font, col);
     }
     if e > 0.01 {
         let size = Vec2::splat((rad * 0.3).round());
@@ -325,13 +341,15 @@ fn flight(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         // in space the game sends f32::MAX (no terrain below, seen in 5.0.4)
         ("RADAR", (i.radar_altitude < 1e9).then(|| distance(i.radar_altitude as f64))),
         ("V/S", Some(format!("{:+.0} m/s", i.vertical_speed_indicator))),
+        // air density: thick air means drag, heat and wings that work
+        ("ATMO", (i.atmospheric_density > 0.0).then(|| format!("{:.2} kg/m³", i.atmospheric_density))),
     ];
     let row_h = col.height() / rows.len() as f32;
     let label = (row_h * 0.26).clamp(MIN_TEXT, s.small);
     let value = (row_h * 0.5).min(s.big * 0.75);
     for (k, (name, text)) in rows.iter().enumerate() {
         // staggered top to bottom: each row slides off to the right and fades, a scan bar wipes it
-        let out = ease((h * 1.6 - k as f32 * 0.3).clamp(0.0, 1.0));
+        let out = ease((h * 1.6 - k as f32 * 0.6 / (rows.len() - 1) as f32).clamp(0.0, 1.0));
         if out > 0.999 {
             continue;
         }
@@ -428,24 +446,34 @@ fn location(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, k: f32) {
 
 fn fuel(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let Some(i) = instr(f) else { return };
-    let rows: Vec<(&str, f32)> = [
-        ("H2", Some(i.hydrogen_fuel)),
-        ("QT", i.quantum_fuel),
-        ("BOOST", i.boost.as_ref().map(|b| b.reserves)),
+    // how long each fuel lasts at the rate of the last minute (`stats`), `None` while it holds
+    let (h2_left, qt_left) = stats::with(|st| (st.h2_left_s, st.qt_left_s));
+    let boost = i.boost.as_ref();
+    let rows: Vec<(&str, f32, String, Color32)> = [
+        ("H2", Some(i.hydrogen_fuel), h2_left, None),
+        ("QT", i.quantum_fuel, qt_left, None),
+        // critical: the boost cut out and stays locked until it has recharged
+        ("BOOST", boost.map(|b| b.reserves), None, boost.filter(|b| b.critical).map(|_| th.alert)),
     ]
     .into_iter()
-    .filter_map(|(l, v)| v.map(|v| (l, v)))
+    .filter_map(|(l, v, left, col)| {
+        let v = v?;
+        let text = format!("{:.0}%", v * 100.0) + &left.map(|s| format!(" · {}", span(s))).unwrap_or_default();
+        Some((l, v, text, col.unwrap_or(level_col(th, v))))
+    })
     .collect();
     let row_h = body.height() / rows.len().max(1) as f32;
     let label_w = s.small * 4.0;
-    let pct_w = s.small * 3.2;
-    for (k, (label, v)) in rows.iter().enumerate() {
+    // one column for all readings, as wide as the longest needs
+    let wide = |t: &str| p.layout_no_wrap(steady(t), display(s.small), Color32::WHITE).size().x;
+    let pct_w = rows.iter().map(|r| wide(&r.2) + 6.0).fold(s.small * 3.2, f32::max);
+    for (k, (label, v, text, col)) in rows.iter().enumerate() {
         let y = body.top() + k as f32 * row_h + row_h / 2.0;
         p.text(pos2(body.left(), y), Align2::LEFT_CENTER, *label, font(s.small), th.primary);
-        p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", v * 100.0), display(s.small), th.text);
+        p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, text, display(s.small), th.text);
         let h = (row_h * 0.38).clamp(5.0, 14.0);
         let r = Rect::from_min_max(pos2(body.left() + label_w, y - h / 2.0), pos2(body.right() - pct_w, y + h / 2.0));
-        bar(p, r, *v, level_col(th, *v), th);
+        bar(p, r, *v, *col, th);
     }
 }
 
@@ -679,6 +707,83 @@ fn vitals(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
         let num = if *val < 0.5 { level_col(th, *val) } else { th.text };
         p.text(pos2(legend.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", val * 100.0), display(s.small * 1.2), num);
     }
+}
+
+/// `text` wrapped into `width` at whole words and cut with "…" after `rows` lines.
+fn lines(p: &Painter, text: &str, size: f32, col: Color32, width: f32, rows: usize) -> std::sync::Arc<eframe::egui::Galley> {
+    let mut job = eframe::egui::text::LayoutJob::simple(text.to_owned(), font(size), col, width);
+    job.wrap.max_rows = rows.max(1);
+    p.layout_job(job)
+}
+
+/// Time left below which the mission's countdown turns amber, then red.
+const MISSION_SOON_S: i64 = 900;
+const MISSION_URGENT_S: i64 = 300;
+
+/// The tracked contract: title and current objective on the left, time left and objectives done on
+/// the right, a progress bar along the bottom.
+fn mission(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
+    let Some(d) = contract(f) else { return };
+    let done = (d.objectives_total > 0).then(|| format!("{}/{}", d.objectives_completed, d.objectives_total));
+    // against the game's own clock, so a wrong PC clock does not matter
+    let left = d.ends_at_unix_ms.zip(game_time_ms(f)).map(|(end, now)| (end - now) / 1000);
+
+    let bar_h = if done.is_some() { (body.height() * 0.08).clamp(3.0, 6.0) } else { 0.0 };
+    let area = Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - bar_h - 3.0));
+    let time = (s.big * 0.8).min(area.height() * 0.55);
+    let wide = |t: &str, f: FontId| p.layout_no_wrap(steady(t), f, Color32::WHITE).size().x;
+    let right_w = (left.map_or(0.0, |l| wide(&clock(l), display(time))))
+        .max(done.as_ref().map_or(0.0, |d| wide(d, font(s.small * 1.1))))
+        .min(area.width() * 0.4);
+    let mut y = area.top();
+    if let Some(l) = left {
+        let col = if l < MISSION_URGENT_S { th.alert } else if l < MISSION_SOON_S { th.warn } else { th.accent };
+        text_in(p, pos2(area.right(), y), Align2::RIGHT_TOP, &clock(l), time, right_w, display, col);
+        y += time * 1.15;
+    }
+    if let Some(done) = done.as_ref().filter(|_| y + s.small <= area.bottom() + 1.0) {
+        p.text(pos2(area.right(), y), Align2::RIGHT_TOP, done, font(s.small * 1.1), th.text);
+    }
+
+    // most important first; what does not fit in readable type is left out
+    let text_w = area.width() - if right_w > 0.0 { right_w + 10.0 } else { 0.0 };
+    let title = (s.small * 1.35).min(area.height() * 0.45).max(MIN_TEXT);
+    let small = s.small.max(MIN_TEXT);
+    let objective = d.current_objective.as_ref().map(|o| o.text.as_str()).unwrap_or_default();
+    let mut y = area.top();
+    for (text, size, col) in [(d.title.as_str(), title, th.text), (objective, small, th.primary), (d.giver_name.as_str(), small, th.text.gamma_multiply(0.6))] {
+        let rows = ((area.bottom() + 1.0 - y) / (size * 1.25)) as usize;
+        if text.is_empty() || rows == 0 {
+            continue;
+        }
+        // a title may take a second line only where the objective still fits under it
+        let g = lines(p, text, size, col, text_w, if size > small { rows.saturating_sub(1).clamp(1, 2) } else { rows.min(2) });
+        y += g.size().y + 2.0;
+        p.galley(pos2(area.left(), y - g.size().y - 2.0), g, col);
+    }
+    if let Some(total) = (d.objectives_total > 0).then_some(d.objectives_total as f32) {
+        let r = Rect::from_min_max(pos2(body.left(), body.bottom() - bar_h), body.max);
+        bar(p, r, d.objectives_completed as f32 / total, th.accent, th);
+    }
+}
+
+/// The session's log, newest first: how long ago, and what happened. Changes of the law in accent.
+fn log(p: &Painter, body: Rect, th: &Theme, s: &Sizes) {
+    stats::with(|st| {
+        let size = (s.small * 1.1).max(MIN_TEXT);
+        if st.log.is_empty() {
+            p.text(body.left_top(), Align2::LEFT_TOP, "—", font(size), th.text.gamma_multiply(0.5));
+        }
+        let row = size * 1.6;
+        let ago_w = p.layout_no_wrap("888 min".into(), font(size), Color32::WHITE).size().x + 10.0;
+        for (k, e) in st.log.iter().rev().take((body.height() / row) as usize).enumerate() {
+            let y = body.top() + k as f32 * row + row / 2.0;
+            let ago = span(st.in_game_s.saturating_sub(e.at_s) as f32);
+            p.text(pos2(body.left(), y), Align2::LEFT_CENTER, ago, font(size), th.primary);
+            let col = if e.notice { th.accent } else { th.text };
+            text_in(p, pos2(body.left() + ago_w, y), Align2::LEFT_CENTER, &e.text(), size, body.width() - ago_w, font, col);
+        }
+    });
 }
 
 /// Calm pulse wave, `phase` in 0..1: one soft hump and a shallow dip, deliberately not an ECG.
@@ -973,23 +1078,27 @@ fn sparkline(p: &Painter, r: Rect, values: &[f32], max: f32, col: Color32) {
     p.add(Shape::line(pts, Stroke::new(1.5, col)));
 }
 
-/// Big value on the left, detail lines under it, sparkline filling the right part.
+/// Big value on the left, detail lines under it, sparkline filling the right part. Returns the
+/// chart and each detail line's slot, so a caller can draw into a line it left empty.
 #[allow(clippy::too_many_arguments)]
-fn stat(p: &Painter, body: Rect, th: &Theme, s: &Sizes, value: String, col: Color32, details: &[String], history: &[f32], max: f32) {
+fn stat(p: &Painter, body: Rect, th: &Theme, s: &Sizes, value: String, col: Color32, details: &[String], history: &[f32], max: f32) -> (Rect, Vec<Rect>) {
     let text_w = (body.width() * 0.45).min(body.width() - 30.0);
     let big = (s.big * 1.1).min(body.height() * 0.45);
     text_in(p, body.left_top(), Align2::LEFT_TOP, &value, big, text_w - 6.0, display, col);
     let small = s.small.min((body.height() - big * 1.15) / details.len().max(1) as f32 - 2.0).max(MIN_TEXT);
+    let mut slots = Vec::new();
     for (k, line) in details.iter().enumerate() {
         let y = body.top() + big * 1.15 + k as f32 * (small + 2.0);
         if y + small > body.bottom() + 2.0 {
             break;
         }
+        slots.push(Rect::from_min_size(pos2(body.left(), y), vec2(text_w - 6.0, small)));
         text_in(p, pos2(body.left(), y), Align2::LEFT_TOP, line, small, text_w - 6.0, font, th.text.gamma_multiply(0.8));
     }
     let chart = Rect::from_min_max(pos2(body.left() + text_w, body.top() + 2.0), body.right_bottom());
     p.rect_stroke(chart, 2.0, Stroke::new(1.0, track(th)), eframe::egui::StrokeKind::Inside);
     sparkline(p, chart.shrink(3.0), history, max, col);
+    (chart, slots)
 }
 
 fn scale(values: &[f32], floor: f32) -> f32 {
@@ -1012,12 +1121,60 @@ fn fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor)
 fn server_fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &Monitor) {
     let Some(sv) = debug_info(f).and_then(|d| d.server.as_ref()) else { return };
     let col = if sv.fps < 1.5 { th.alert } else if sv.fps < 6.0 { th.warn } else { th.primary };
-    let details = [
-        format!("{:.0}–{:.0} ms", sv.min_frame_time_ms, sv.max_frame_time_ms),
-        format!("{} {}", sv.hitch_count, tr("hitches")),
-    ];
+    // the hitch line stays empty here: `hitch_window` draws it with its chip
+    let details = [format!("{:.0}–{:.0} ms", sv.min_frame_time_ms, sv.max_frame_time_ms), String::new()];
     let hist: Vec<f32> = mon.samples.iter().filter_map(|x| x.server_fps).collect();
-    stat(p, body, th, s, format!("{:.1}", sv.fps), col, &details, &hist, scale(&hist, 30.0));
+    let (chart, slots) = stat(p, body, th, s, format!("{:.1}", sv.fps), col, &details, &hist, scale(&hist, 30.0));
+    let k: usize = p.ctx().data(|d| d.get_temp(hitch_window_id())).unwrap_or(0);
+    hitch_window(p, chart, slots.get(1).copied(), th, sv.hitch_count, mon, HITCH_WINDOWS[k % HITCH_WINDOWS.len()]);
+}
+
+/// Windows for the new-hitches readout; a tap on the server tile steps through them (`ui.rs`).
+pub const HITCH_WINDOWS: [u32; 3] = [30, 60, 120];
+
+pub fn hitch_window_id() -> eframe::egui::Id {
+    eframe::egui::Id::unique("hitch_window")
+}
+
+/// "61 hitches" in `line`, followed by a chip with the new hitches in the last `secs` (Σ, count,
+/// window), amber at the rate the health heuristic calls "many". The window is shaded on the
+/// sparkline (one sample a second).
+#[allow(clippy::too_many_arguments)]
+fn hitch_window(p: &Painter, chart: Rect, line: Option<Rect>, th: &Theme, total: u32, mon: &Monitor, secs: u32) {
+    let n = mon.hitches_in(secs as f64);
+    let many = n * 30 >= crate::debug::HITCHES_PER_30S * secs;
+    let inner = chart.shrink(3.0);
+    let span = mon.samples.len().saturating_sub(1).max(1) as f32;
+    let x = inner.right() - inner.width() * (secs as f32 / span).min(1.0);
+    p.rect_filled(Rect::from_min_max(pos2(x, inner.top()), inner.max), 0.0, th.primary.gamma_multiply(0.07));
+    p.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], Stroke::new(1.0, th.primary.gamma_multiply(0.3)));
+
+    let Some(line) = line else { return };
+    let (edge, val) = if many { (th.warn, th.warn) } else { (th.primary.gamma_multiply(0.5), th.text) };
+    let label = format!("{total} {}", tr("hitches"));
+    let chip_text = format!("+{n} / {secs} S");
+    // label, gap, chip (padding, Σ, its gap, text) shrink together to fit the line
+    let natural = |size: f32| {
+        let w = |t: &str| p.layout_no_wrap(steady(t), font(size), Color32::WHITE).size().x;
+        w(&label) + size * 0.5 + size * 0.4 * 2.0 + size * 0.6 + size * 0.3 + w(&chip_text)
+    };
+    let size = line.height() * (line.width() / natural(line.height())).min(1.0);
+    let text_col = th.text.gamma_multiply(0.8);
+    let lr = p.text(line.left_center(), Align2::LEFT_CENTER, label, font(size), text_col);
+    // the chip stays within the line's height, so it never touches the line above
+    let g = p.layout_no_wrap(chip_text, font(size * 0.78), val);
+    let pad = size * 0.4;
+    let sigma = size * 0.5;
+    let chip = Rect::from_min_size(
+        pos2(lr.right() + size * 0.5, line.center().y - size / 2.0),
+        vec2(pad + sigma + size * 0.3 + g.size().x + pad, size),
+    );
+    p.rect(chip, 2.0, th.panel.gamma_multiply(0.9), Stroke::new(1.0, edge), eframe::egui::StrokeKind::Inside);
+    // Σ drawn as lines: the display font has no Greek
+    let (l, t, h) = (chip.left() + pad, chip.center().y - sigma * 0.55, sigma * 1.1);
+    let pts = [pos2(l + sigma, t), pos2(l, t), pos2(l + sigma * 0.55, t + h / 2.0), pos2(l, t + h), pos2(l + sigma, t + h)];
+    p.add(Shape::line(pts.to_vec(), Stroke::new((size * 0.11).max(1.2), val)));
+    p.galley(pos2(l + sigma + size * 0.3, chip.center().y - g.size().y / 2.0), g, val);
 }
 
 fn kbit(bits: u32) -> String {

@@ -155,6 +155,10 @@ impl Session {
         self.state.borrow().update.as_ref().is_some_and(|u| u.downed)
     }
 
+    pub fn stats(&self) -> crate::stats::Stats {
+        self.state.borrow().update.as_ref().and_then(|u| u.stats.clone()).unwrap_or_default()
+    }
+
     pub fn died(&self) -> bool {
         self.state.borrow().update.as_ref().is_some_and(|u| u.died)
     }

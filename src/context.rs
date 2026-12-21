@@ -80,7 +80,7 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
     use PageId::*;
     let mut pages = match context(frame) {
         Context::Offline | Context::Menu => vec![Status],
-        Context::OnFoot | Context::Eva => vec![SelfPage, Social],
+        Context::OnFoot | Context::Eva => vec![SelfPage, Social, Log],
         Context::Pilot => vec![Pilot, Ship, Weapons, Ifcs],
         Context::Driver => vec![Drive, Ship],
         Context::Gunner => vec![Weapons, Ship],
@@ -156,8 +156,8 @@ pub mod tests {
     #[test]
     fn each_seat_gets_its_pages() {
         let cases = [
-            (frame(L::OnFoot, R::Unspecified, None), vec![SelfPage, Social]),
-            (frame(L::Eva, R::Unspecified, None), vec![SelfPage, Social]),
+            (frame(L::OnFoot, R::Unspecified, None), vec![SelfPage, Social, Log]),
+            (frame(L::Eva, R::Unspecified, None), vec![SelfPage, Social, Log]),
             (
                 frame(L::Seated, R::Pilot, Some(VehicleType::Spaceship)),
                 vec![Pilot, Ship, Weapons, Ifcs],
@@ -166,7 +166,7 @@ pub mod tests {
             (frame(L::Seated, R::Gunner, Some(VehicleType::Spaceship)), vec![Weapons, Ship]),
             (frame(L::Seated, R::Crew, Some(VehicleType::Spaceship)), vec![Ship]),
             // Role not reported yet while sitting down: stay on foot.
-            (frame(L::Seated, R::Unspecified, Some(VehicleType::Spaceship)), vec![SelfPage, Social]),
+            (frame(L::Seated, R::Unspecified, Some(VehicleType::Spaceship)), vec![SelfPage, Social, Log]),
         ];
         for (f, want) in cases {
             assert_eq!(pages(Some(&f)), want, "{:?}", context(Some(&f)));

@@ -11,6 +11,7 @@ use crate::context::Frame;
 use crate::demo::{Scenario, Sim};
 use crate::pages;
 use crate::proto::v1::{game_event::GameEventType, TriggerGameActionStatus, TriggerableAction};
+use crate::stats::{Stats, Tracker};
 
 /// What reading and triggering need of a session; cheap to clone, so the web server can hold one.
 #[derive(Clone)]
@@ -20,6 +21,8 @@ pub struct Link {
     pub sim: Option<Arc<Mutex<Sim>>>,
     /// The player is down and not dead yet (see `downed_after`).
     pub downed: watch::Receiver<bool>,
+    /// What the session added up so far (`stats::Tracker`).
+    pub stats: watch::Receiver<Stats>,
 }
 
 impl Link {
@@ -84,6 +87,7 @@ impl Session {
                 tick.tick().await;
                 let frame = sim2.lock().unwrap().frame();
                 senders.life.send_if_modified(|l| l.absorb(&frame));
+                senders.contract.send_if_modified(|c| c.absorb(&frame));
                 senders.frames.send_replace(Some(frame));
             }
         });
@@ -92,20 +96,26 @@ impl Session {
 
     fn new(rt: &Handle, rx: Receivers, sim: Option<Arc<Mutex<Sim>>>, task: Option<stream::GameTask>, demo: Option<tokio::task::JoinHandle<()>>) -> Self {
         let (results_tx, results) = mpsc::channel();
-        // DOWNED is counted here from every frame: the UI paints slower than frames arrive and
-        // would miss an event. The task ends by itself when the session's frame sender drops.
+        // DOWNED and the session's stats are counted here from every frame: the UI paints slower
+        // than frames arrive and would miss an event. The task ends by itself when the session's
+        // frame sender drops.
         let (downed_tx, downed) = watch::channel(false);
-        let mut frames = rx.frames.clone();
+        let (stats_tx, stats) = watch::channel(Stats::default());
+        let (mut frames, contract) = (rx.frames.clone(), rx.contract.clone());
         rt.spawn(async move {
             let mut low = None;
+            let (mut tracker, start) = (Tracker::default(), std::time::Instant::now());
             while frames.changed().await.is_ok() {
                 if let Some(f) = &*frames.borrow_and_update() {
                     low = downed_after(low, f);
+                    let mut s = tracker.absorb(f, start.elapsed().as_secs_f64()).clone();
+                    s.contract = contract.borrow().current().and_then(|c| c.details.as_deref().cloned());
+                    stats_tx.send_replace(s);
                 }
                 downed_tx.send_replace(low.is_some());
             }
         });
-        Self { link: Link { rx, sim, downed }, rt: rt.clone(), task, demo, results_tx, results }
+        Self { link: Link { rx, sim, downed, stats }, rt: rt.clone(), task, demo, results_tx, results }
     }
 
     pub fn link(&self) -> Link {
@@ -131,6 +141,10 @@ impl Session {
 
     pub fn downed(&self) -> bool {
         *self.link.downed.borrow()
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.link.stats.borrow().clone()
     }
 
     /// Sends an action the player pressed; the outcome arrives through `take_results`.

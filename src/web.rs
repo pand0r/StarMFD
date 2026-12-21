@@ -169,6 +169,8 @@ async fn client(mut socket: WebSocket, s: Shared) {
     actions.mark_changed();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let (results_tx, mut results) = tmpsc::unbounded_channel();
+    // like the action list, the log goes out only when it changed
+    let mut sent_log = None;
     loop {
         let mut result = None;
         tokio::select! {
@@ -182,6 +184,7 @@ async fn client(mut socket: WebSocket, s: Shared) {
                 frames = link.rx.frames.clone();
                 actions = link.rx.actions.clone();
                 actions.mark_changed();
+                sent_log = None;
             }
             _ = tick.tick() => {}
             Some(r) = results.recv() => result = Some(r),
@@ -205,13 +208,19 @@ async fn client(mut socket: WebSocket, s: Shared) {
         frames.borrow_and_update();
         let with_actions = actions.has_changed().unwrap_or(false);
         actions.borrow_and_update();
-        if socket.send(Message::Binary(snapshot(&link, result, with_actions).encode_to_vec().into())).await.is_err() {
+        if socket.send(Message::Binary(snapshot(&link, result, with_actions, &mut sent_log).encode_to_vec().into())).await.is_err() {
             return;
         }
     }
 }
 
-fn snapshot(link: &Link, result: Option<String>, with_actions: bool) -> Update {
+/// `sent_log` is the log revision this client has; a newer log goes along and is noted there.
+fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &mut Option<u32>) -> Update {
+    let mut stats = link.stats.borrow().clone();
+    stats.has_log = sent_log.replace(stats.log_rev) != Some(stats.log_rev);
+    if !stats.has_log {
+        stats.log.clear();
+    }
     let (status, error) = match &*link.rx.status.borrow() {
         ConnectionStatus::Disconnected { last_error } => (wire::DISCONNECTED, last_error.clone().unwrap_or_default()),
         ConnectionStatus::Connecting => (wire::CONNECTING, String::new()),
@@ -235,6 +244,7 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool) -> Update {
         scenario,
         manufacturer,
         result,
+        stats: Some(stats),
     }
 }
 
@@ -332,9 +342,12 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_action_list_is_sent_only_on_request() {
         let (_addr, _link, session) = serve().await;
-        let with = snapshot(&session.link(), None, true);
+        let with = snapshot(&session.link(), None, true, &mut None);
         assert!(with.has_actions && !with.actions.is_empty());
-        let without = snapshot(&session.link(), None, false);
+        let mut sent = None;
+        assert!(snapshot(&session.link(), None, false, &mut sent).stats.unwrap().has_log);
+        let without = snapshot(&session.link(), None, false, &mut sent);
+        assert!(!without.stats.as_ref().unwrap().has_log, "the log went out twice");
         assert!(!without.has_actions && without.actions.is_empty());
     }
 

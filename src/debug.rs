@@ -36,7 +36,7 @@ const RX_LOW_FOR: f64 = 5.0;
 const PING_HIGH: f32 = 300.0;
 const LOSS_HIGH: f32 = 5.0;
 const LOSS_DEAD: f32 = 25.0;
-const HITCHES_PER_30S: u32 = 5;
+pub const HITCHES_PER_30S: u32 = 5;
 const LONG_FRAME_MS: f32 = 1_000.0;
 /// Seconds kept for the sparklines (one sample a second).
 const HISTORY: usize = 120;
@@ -91,7 +91,8 @@ impl Monitor {
             if self.hitches.back().is_none_or(|(_, h)| *h != s.hitch_count) {
                 self.hitches.push_back((t, s.hitch_count));
             }
-            while self.hitches.front().is_some_and(|(at, _)| t - at > 30.0) {
+            // keep one entry older than the longest window as its baseline
+            while self.hitches.get(1).is_some_and(|(at, _)| t - at >= HISTORY as f64) {
                 self.hitches.pop_front();
             }
         }
@@ -125,6 +126,14 @@ impl Monitor {
             }
         }
         self.latest = Some(d.clone());
+    }
+
+    /// New server hitches in the last `secs` seconds (at most `HISTORY`), read as the growth of the
+    /// game's counter. Covers less while the monitor is younger than `secs`.
+    pub fn hitches_in(&self, secs: f64) -> u32 {
+        let (Some(now), Some((_, last))) = (self.last_seen, self.hitches.back()) else { return 0 };
+        let base = self.hitches.iter().rev().find(|(at, _)| now - at >= secs).or(self.hitches.front());
+        base.map_or(0, |(_, h)| last.saturating_sub(*h))
     }
 
     /// `None` while there is nothing to judge (no debug info, not in game, data too old).
@@ -170,10 +179,8 @@ impl Monitor {
                 strained.push("Very long server frames");
             }
         }
-        if let (Some((_, first)), Some((_, last))) = (self.hitches.front(), self.hitches.back()) {
-            if last.saturating_sub(*first) >= HITCHES_PER_30S {
-                strained.push("Many server hitches");
-            }
+        if self.hitches_in(30.0) >= HITCHES_PER_30S {
+            strained.push("Many server hitches");
         }
         Some(if !critical.is_empty() {
             Health { level: Level::Critical, reasons: critical }
@@ -236,6 +243,19 @@ mod tests {
             m.update(Some(&info(30.0 + k as f32, k * 1000, 100)), true, k as f64);
         }
         assert_eq!(m.health(6.0).unwrap().level, Level::Critical);
+    }
+
+    #[test]
+    fn hitches_count_per_window() {
+        let mut m = Monitor::default();
+        for k in 0..=150 {
+            let mut d = info(30.0, k * 1000, 200_000);
+            d.server.as_mut().unwrap().hitch_count = 100 + k as u32 / 10;
+            m.update(Some(&d), true, k as f64);
+        }
+        // counter is 115 at 150 s, 112 at 120 s, 109 at 90 s, 103 at 30 s
+        assert_eq!((m.hitches_in(30.0), m.hitches_in(60.0), m.hitches_in(120.0)), (3, 6, 12));
+        assert_eq!(m.health(150.0).unwrap().level, Level::Ok);
     }
 
     #[test]

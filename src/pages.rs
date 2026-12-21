@@ -7,6 +7,7 @@ use crate::proto::v1::{
 };
 
 use crate::context::Frame;
+use crate::stats;
 use crate::widgets::Widget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,6 +23,7 @@ pub enum PageId {
     Mining,
     Salvage,
     Scanning,
+    Log,
     Debug,
 }
 
@@ -39,6 +41,7 @@ impl PageId {
             PageId::Mining => "MINING",
             PageId::Salvage => "SALVAGE",
             PageId::Scanning => "SCAN",
+            PageId::Log => "LOG",
             PageId::Debug => "DEBUG",
         }
     }
@@ -184,6 +187,49 @@ pub fn in_space(f: &Frame) -> bool {
 fn weapons(f: &Frame) -> Option<&WeaponsFrame> {
     f.weapons.as_ref()
 }
+/// The stick shaker runs: the ship is about to stall.
+// shortcut: threshold is a guess, untested in the game; raise it if STALL shows in normal flight.
+pub fn stall(f: &Frame) -> bool {
+    f.force_feedback.as_ref().is_some_and(|x| x.stick_shaker > 0.1)
+}
+
+/// Blood oxygen below this ratio is a warning.
+// shortcut: a guess, untested in the game.
+const LOW_O2: f32 = 0.75;
+
+/// Dangers worth a word on every page, most urgent first (status bar). The game reports no helmet
+/// state, so missing air shows only once the blood oxygen drops.
+pub fn alerts(f: &Frame) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if stall(f) {
+        v.push("STALL");
+    }
+    if instr(f).and_then(|i| i.boost.as_ref()).is_some_and(|b| b.critical) {
+        v.push("BOOST EMPTY");
+    }
+    if let Some(vitals) = actor(f).and_then(|a| a.vitals.as_ref()) {
+        // an unset gauge (max 0) is no reading
+        if vitals.oxygen.as_ref().is_some_and(|o| o.max > 0.0 && ratio(o) < LOW_O2) {
+            v.push("O2 LOW");
+        }
+        if vitals.intoxication_level >= 3 {
+            v.push("OVERDOSE");
+        }
+    }
+    v
+}
+
+/// The tracked contract's details. The game sends them once per change; the UI puts the kept ones
+/// back into every frame (`Stats::fill`).
+pub fn contract(f: &Frame) -> Option<&crate::proto::v1::ContractDetails> {
+    actor(f)?.state.as_ref()?.tracked_contract.as_ref()?.details.as_ref()
+}
+
+/// The game's clock in UTC milliseconds, `None` when the frame carries none.
+pub fn game_time_ms(f: &Frame) -> Option<i64> {
+    f.header.as_ref().map(|h| h.game_time_unix_ms).filter(|t| *t > 0)
+}
+
 pub fn ratio(g: &Gauge) -> f32 {
     if g.max > 0.0 { (g.current / g.max).clamp(0.0, 1.0) } else { 0.0 }
 }
@@ -226,6 +272,28 @@ pub fn distance(m: f64) -> String {
     } else {
         format!("{m:.0} m")
     }
+}
+
+/// A time span in its natural unit: "45 s", "18 min", "3.2 h".
+pub fn span(secs: f32) -> String {
+    if secs < 59.5 {
+        format!("{secs:.0} s")
+    } else if secs < 5970.0 {
+        format!("{:.0} min", secs / 60.0)
+    } else {
+        format!("{:.1} h", secs / 3600.0)
+    }
+}
+
+/// Seconds as a running clock: "12:40", "1:02:03". Past zero it stays at "0:00".
+pub fn clock(secs: i64) -> String {
+    let s = secs.max(0);
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// `compact` with a plus sign for gains.
+fn gain(n: i64) -> String {
+    format!("{}{}", if n > 0 { "+" } else { "" }, compact(n, crate::i18n::is_german()))
 }
 
 /// Rounds to three significant digits with a unit: 1_284_310 → "1.28 M" ("1,28 Mio" in German).
@@ -431,6 +499,17 @@ fn self_page() -> Vec<Tile> {
         text("Radiation", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.2}", e.ambient_radiation_rate))),
         flag("Breathable", |f| actor(f)?.environment.as_ref().map(|e| e.breathable_atmosphere)).says("NO", "YES"),
         text("Gravity", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} G", v.gravity))),
+        text("Pressure", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} atm", v.pressure))),
+        // only while intoxicated
+        text("Intoxication", |f| {
+            Some(match actor(f)?.vitals.as_ref()?.intoxication_level {
+                1 => "MILD",
+                2 => "INTOXICATED",
+                3.. => "OVERDOSE",
+                _ => return None,
+            }
+            .into())
+        }),
         wide("Location", |f| {
             let loc = actor(f)?.state.as_ref()?.location.as_ref()?;
             let names: Vec<&str> = loc.hierarchy.iter().map(|l| l.display_name.as_str()).collect();
@@ -440,16 +519,16 @@ fn self_page() -> Vec<Tile> {
             }
             Some(s)
         }),
-        text("aUEC", |f| actor(f)?.state.as_ref().map(|s| compact(s.uec_balance, crate::i18n::is_german()))),
-        text("CrimeStat", |f| actor(f)?.state.as_ref().map(|s| s.crime_stat.to_string())),
-        wide("Mission", |f| {
-            let d = actor(f)?.state.as_ref()?.tracked_contract.as_ref()?.details.as_ref()?;
-            let mut s = d.title.clone();
-            if let Some(o) = &d.current_objective {
-                s += &format!("\n{}", o.text);
-            }
-            Some(s)
+        // the balance, and under it what this session brought in
+        text("aUEC", |f| {
+            let balance = compact(actor(f)?.state.as_ref()?.uec_balance, crate::i18n::is_german());
+            Some(match stats::with(|s| s.earned) {
+                0 => balance,
+                earned => format!("{balance}\n{}", gain(earned)),
+            })
         }),
+        text("CrimeStat", |f| actor(f)?.state.as_ref().map(|s| s.crime_stat.to_string())),
+        widget("Mission", Widget::Mission, 2, 1),
         button("mobiGlas", "mobiglas"),
         button("Starmap", "v_starmap"),
         button("Flashlight", "toggle_flashlight"),
@@ -476,6 +555,25 @@ fn social() -> Vec<Tile> {
         ("Attention", "emote_attention"),
         ("Whistle", "emote_whistle"),
         ("Flex", "emote_flex"),
+        // Candidates from CIG's action list, to be tested in the game; the ones that play get icons.
+        ("Angry", "emote_angry"),
+        ("Blah", "emote_blah"),
+        ("Bored", "emote_bored"),
+        ("Bow", "emote_bow"),
+        ("Burp", "emote_burp"),
+        ("Chicken", "emote_chicken"),
+        ("Cry", "emote_cry"),
+        ("Dance", "emote_dance"),
+        ("Failure", "emote_failure"),
+        ("Flirt", "emote_flirt"),
+        ("Gasp", "emote_gasp"),
+        ("Gloat", "emote_gloat"),
+        ("Launch", "emote_launch"),
+        ("Rude", "emote_rude"),
+        ("Sleep", "emote_sleep"),
+        ("Smell", "emote_smell"),
+        ("Taunt", "emote_taunt"),
+        ("Threaten", "emote_threaten"),
     ]
     .into_iter()
     .map(|(l, a)| button(l, a))
@@ -523,6 +621,25 @@ fn scanning() -> Vec<Tile> {
     ]
 }
 
+/// Earnings per hour are shown once the session is this long; before, a single sale reads as millions per hour.
+const RATE_AFTER_S: u32 = 600;
+
+/// What this session added up (`stats`), and its log.
+fn log_page() -> Vec<Tile> {
+    vec![
+        text("In game", |_| Some(clock(stats::with(|s| s.in_game_s) as i64))),
+        text("In vehicle", |_| Some(clock(stats::with(|s| s.seated_s) as i64))),
+        text("Deaths", |_| Some(stats::with(|s| s.deaths).to_string())),
+        text("Earned", |_| {
+            stats::with(|s| {
+                let per_hour = s.earned * 3600 / s.in_game_s.max(1) as i64;
+                Some(if s.in_game_s < RATE_AFTER_S { gain(s.earned) } else { format!("{}\n{}/h", gain(s.earned), gain(per_hour)) })
+            })
+        }),
+        widget("Log", Widget::Log, 4, 3),
+    ]
+}
+
 pub fn debug_info(f: &Frame) -> Option<&crate::proto::v1::GameDebugInfo> {
     f.game.as_ref()?.debug.as_ref()
 }
@@ -562,6 +679,7 @@ pub fn tiles(page: PageId) -> Vec<Tile> {
         PageId::Mining => mining(),
         PageId::Salvage => salvage(),
         PageId::Scanning => scanning(),
+        PageId::Log => log_page(),
         PageId::Debug => debug_page(),
     }
 }
@@ -660,6 +778,23 @@ mod tests {
         assert_eq!(a(true, false), Some(false));
         assert_eq!(a(false, false), Some(false));
         assert_eq!(avail(None), None);
+    }
+
+    #[test]
+    fn alerts_name_what_is_dangerous_now() {
+        use crate::proto::v1::{ActorVitals, ForceFeedbackFrame};
+        let mut f = Frame { actor: Some(ActorFrame { vitals: Some(ActorVitals::default()), ..Default::default() }), ..Default::default() };
+        assert!(alerts(&f).is_empty(), "an unset oxygen gauge is no alarm");
+        let v = f.actor.as_mut().unwrap().vitals.as_mut().unwrap();
+        (v.oxygen, v.intoxication_level) = (Some(Gauge { current: 60.0, max: 100.0 }), 3);
+        f.force_feedback = Some(ForceFeedbackFrame { stick_shaker: 0.6, ..Default::default() });
+        assert_eq!(alerts(&f), ["STALL", "O2 LOW", "OVERDOSE"]);
+    }
+
+    #[test]
+    fn spans_and_clocks_read_naturally() {
+        assert_eq!((span(45.0), span(1080.0), span(11_520.0)), ("45 s".into(), "18 min".into(), "3.2 h".into()));
+        assert_eq!((clock(760), clock(3723), clock(-5)), ("12:40".into(), "1:02:03".into(), "0:00".into()));
     }
 
     #[test]

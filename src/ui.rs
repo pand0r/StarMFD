@@ -20,6 +20,7 @@ use crate::demo::Scenario;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::demo::Sim;
 use crate::pages::{self, Kind, PageId, Switch, Tile};
+use crate::stats;
 // The desktop app talks to the game; the web client (iPad) to the desktop app.
 #[cfg(not(target_arch = "wasm32"))]
 use crate::telemetry::Session;
@@ -47,6 +48,8 @@ const REBOOT_TIME: f32 = 0.9;
 const REBOOT_STAGGER: f32 = 0.12;
 /// Seconds without a new frame before the data counts as stale.
 const STALE_AFTER: f64 = 5.0;
+/// Seconds a change of the law stays over the panels.
+const TOAST_TIME: f64 = 4.0;
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Options {
@@ -77,6 +80,10 @@ pub struct App {
     message: Option<(String, f64)>,
     /// Detail text of a status-bar warning, opened by a tap: (text, left edge, when).
     notice: Option<(String, f32, f64)>,
+    /// A change of the law around the player, shown over the panels: (text, a caution, when).
+    toast: Option<(String, bool, f64)>,
+    /// Log revision already looked at for `toast`; `None` until the first stats arrive.
+    seen_log: Option<u32>,
     /// When a flick last turned a page; the release that ends it must not press a tile.
     flick_at: f64,
     /// Newest frame sequence number and when it changed, for STALE.
@@ -85,6 +92,8 @@ pub struct App {
     monitor: Monitor,
     /// Current context, front page and when they began, for the panels' reboot animation.
     switch: (Context, PageId, f64),
+    /// Favourite emotes (action names) in the order they were starred; they lead the SOCIAL page.
+    favs: std::cell::RefCell<Vec<String>>,
 }
 
 /// Desktop only: game connection, demo simulator, self-update and the web server for the iPad.
@@ -207,6 +216,8 @@ impl App {
             applied: None,
             message: None,
             notice: None,
+            toast: None,
+            seen_log: None,
             flick_at: f64::NEG_INFINITY,
             seq: (None, 0.0),
             show_debug: get("debug").as_deref() == Some("1") || crate::demo::shot("DEBUG").is_some(),
@@ -216,7 +227,24 @@ impl App {
                 m
             },
             switch: (Context::Offline, PageId::Status, f64::NEG_INFINITY),
+            favs: get("fav_emotes").map(|s| s.split(',').filter(|a| !a.is_empty()).map(String::from).collect::<Vec<_>>()).unwrap_or_default().into(),
         }
+    }
+
+    /// Stars or unstars an emote and says so on its tile.
+    fn toggle_fav(&self, ui: &Ui, name: &str, now: f64) {
+        let mut favs = self.favs.borrow_mut();
+        let status = match favs.iter().position(|a| a == name) {
+            Some(i) => {
+                favs.remove(i);
+                "UNFAV"
+            }
+            None => {
+                favs.push(name.into());
+                "FAV"
+            }
+        };
+        ui.data_mut(|d| d.insert_temp(ack_id(name), (now, Some(status.to_string()))));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -276,6 +304,7 @@ impl eframe::App for App {
         storage.set_string("lang", if i18n::is_german() { "de" } else { "en" }.into());
         storage.set_string("debug", flag(self.show_debug));
         storage.set_string("smooth", flag(self.monitor.smooth));
+        storage.set_string("fav_emotes", self.favs.borrow().join(","));
         #[cfg(not(target_arch = "wasm32"))]
         {
             let h = &self.host;
@@ -304,7 +333,20 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
-        let frame = self.session.frame();
+        let mut frame = self.session.frame();
+        let stats = self.session.stats();
+        if let Some(f) = &mut frame {
+            stats.fill(f);
+        }
+        // new log entries about the law become a toast; what was logged before this window joined is old news
+        let new = self.seen_log.map_or(0, |seen| stats.log_rev.saturating_sub(seen)) as usize;
+        let fresh: Vec<&stats::Entry> = stats.log.iter().rev().take(new).rev().filter(|e| e.notice).collect();
+        if !fresh.is_empty() {
+            let caution = fresh.iter().any(|e| matches!(e.what.as_str(), "LEFT ARMISTICE" | "CRIMESTAT"));
+            self.toast = Some((fresh.iter().map(|e| e.text()).collect::<Vec<_>>().join(" · "), caution, now));
+        }
+        self.seen_log = Some(stats.log_rev);
+        stats::set(stats);
         let seq = frame.as_ref().and_then(|f| f.header.as_ref()).map(|h| h.sequence);
         if seq != self.seq.0 {
             self.seq = (seq, now);
@@ -412,6 +454,18 @@ impl eframe::App for App {
                 }
                 ui.allocate_rect(area, Sense::hover());
 
+                if let Some((text, caution, at)) = self.toast.as_ref().filter(|t| now - t.2 < TOAST_TIME) {
+                    let age = (now - at) as f32;
+                    let a = (age / 0.2).min(1.0) * ((TOAST_TIME as f32 - age) / 0.5).clamp(0.0, 1.0);
+                    let col = if *caution { th.warn } else { th.accent };
+                    // long names shrink to the window
+                    let size = (area.width() / 30.0).clamp(14.0, 26.0);
+                    let wide = ui.painter().layout_no_wrap(text.clone(), display(size), col).size().x;
+                    let size = size * (area.width() * 0.8 / wide).min(1.0);
+                    plate(ui.painter(), pos2(area.center().x, area.top() + 40.0 + size * 1.5), text, size, col, col, th.bg, a);
+                    ctx.request_repaint();
+                }
+
                 let dead = self.session.died() || self.session.downed();
                 if dead && frame.is_some() {
                     if self.session.downed() && !self.session.died() {
@@ -478,6 +532,14 @@ impl App {
                         if resp.clicked() {
                             self.notice = Some((format!("{}\n{ACTIONS_CFG}", tr(ACTIONS_HINT)), resp.rect.left(), now));
                         }
+                    }
+                    // dangers show on every page; a stale frame warns of nothing
+                    let alerts = frame.filter(|_| !stale).map(pages::alerts).unwrap_or_default();
+                    if !alerts.is_empty() {
+                        ui.separator();
+                        let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
+                        let text = alerts.iter().map(|a| tr(a)).collect::<Vec<_>>().join(" · ");
+                        ui.label(egui::RichText::new(text).strong().color(th.alert.gamma_multiply(0.55 + 0.45 * blink)));
                     }
                     if let Some(d) = self.monitor.latest().filter(|_| self.show_debug) {
                         ui.separator();
@@ -611,7 +673,9 @@ impl App {
         ui.painter().rect_filled(bar.expand(2.0), 2.0, th.accent.gamma_multiply(0.25));
         ui.painter().rect_filled(bar, 1.0, th.accent);
 
-        let dim = stale || frame.is_none();
+        // the pause menu is open: the game takes no actions, so the page steps back like a stale one
+        let paused = frame.and_then(|f| f.game.as_ref()).is_some_and(|g| g.menu_open);
+        let dim = stale || paused || frame.is_none();
         let mut start_demo = false;
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
             if page == PageId::Status {
@@ -649,14 +713,22 @@ impl App {
                     _ => "In main menu",
                 })));
             }
-            ConnectionStatus::Disconnected { last_error } => {
-                ui.label(h(tr("No connection to the game")));
-                if let Some(e) = last_error {
-                    ui.label(t(&e));
+            // retries flip between both states every few seconds: one steady layout with a spinner,
+            // the last error kept through the retry so the height never jumps
+            status => {
+                let id = egui::Id::unique("last_conn_error");
+                if let ConnectionStatus::Disconnected { last_error } = status {
+                    ui.data_mut(|d| d.insert_temp(id, last_error.unwrap_or_default()));
                 }
-            }
-            _ => {
-                ui.label(h(tr("Connecting …")));
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                    let a = (ui.input(|i| i.time) * 300.0 % 360.0) as f32;
+                    widgets::glow_arc(ui.painter(), r.center(), 9.0, a, a + 270.0, 2.5, th.primary);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                    ui.label(h(tr("No connection to the game")));
+                });
+                let e = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+                ui.label(t(if e.is_empty() { " " } else { &e }));
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -695,11 +767,14 @@ impl App {
     fn grid(&self, ui: &mut Ui, page: PageId, th: &Theme, frame: Option<&Frame>, dim: bool, now: f64, avail_h: f32) {
         let empty = Frame::default();
         let f = frame.unwrap_or(&empty);
-        let tiles: Vec<Tile> = pages::tiles(page)
+        let mut tiles: Vec<Tile> = pages::tiles(page)
             .into_iter()
             .filter(|t| pages::fits(t, f))
             .filter(|t| has_value(t, f) || !t.needs_value && t.current(f).1.is_some_and(|a| self.session.action(a).is_some()))
             .collect();
+        if page == PageId::Social {
+            favs_first(&mut tiles, &self.favs.borrow());
+        }
         if tiles.is_empty() {
             if page == PageId::Debug {
                 ui.add_space(12.0);
@@ -724,7 +799,6 @@ impl App {
             let cell_h = ((avail_h - th.gap * (rows - 1) as f32) / rows as f32).clamp(TILE_MIN_H, TILE_MAX_H);
             (cells, rows, cell_h)
         };
-        let mut tiles = tiles;
         let (mut cells, mut rows, mut cell_h) = layout(&tiles);
         // Two rows of warning lamps in one low cell leave no room for readable names: on a cramped
         // page the warnings tile takes a second row (the page scrolls there anyway).
@@ -771,8 +845,14 @@ impl App {
             // Only a release now counts. A press left over from when the tile vanished mid-press
             // (page switch, iPad offline) would otherwise fire on its own when the tile returns.
             // ... and not the one that ends a flick to the next page.
-            if ui.input(|i| i.pointer.any_released()) && self.flick_at != now {
+            // ... and not a right click: that opens the favourites menu of an emote.
+            let right = ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
+            if ui.input(|i| i.pointer.any_released()) && self.flick_at != now && !right {
                 let held_ms = ((now - started) * 1000.0) as u32;
+                if stars(name, held_ms, resp.clicked()) {
+                    self.toggle_fav(ui, name, now);
+                    return false;
+                }
                 let confirm = pages::HOLD_TO_SEND.contains(&name);
                 match press(holdable, confirm, held_ms, resp.clicked()) {
                     Some(hold) => {
@@ -824,6 +904,16 @@ impl App {
             && !matches!(t.kind, Kind::Ignition(_))
         {
             self.press_zone(ui, id, &resp, name, a.holdable, now);
+        }
+        let emote = cur_action.filter(|a| action.is_some() && is_emote(a));
+        let fav = emote.is_some_and(|name| self.favs.borrow().iter().any(|a| a == name));
+        if let Some(name) = emote {
+            resp.context_menu(|ui| {
+                if ui.button(tr(if fav { "Remove from favourites" } else { "Add to favourites" })).clicked() {
+                    self.toggle_fav(ui, name, now);
+                    ui.close();
+                }
+            });
         }
 
         // aUEC is the game's spelling of the currency, never uppercased
@@ -879,10 +969,12 @@ impl App {
             _ => None,
         };
         // hold-to-send: how far the hold has come, 0..1
+        // ... or the long press that stars an emote; that one shows late, so a tap does not flicker
         let holding: Option<f32> = cur_action
-            .filter(|a| pressed && pages::HOLD_TO_SEND.contains(a))
+            .filter(|a| pressed && (pages::HOLD_TO_SEND.contains(a) || emote.is_some()))
             .and_then(|_| ui.data(|d| d.get_temp::<f64>(id.with("pressed_at"))))
-            .map(|at| ((now - at) as f32 * 1000.0 / CONFIRM_MS as f32).min(1.0));
+            .map(|at| ((now - at) as f32 * 1000.0 / CONFIRM_MS as f32).min(1.0))
+            .filter(|k| emote.is_none() || *k > 0.3);
         let busy = busy || ignition.is_some() || pending;
         let busy_col = if matches!(ignition, Some((_, true))) { th.accent } else { th.warn };
         let switchy = matches!(t.kind, Kind::Flag(_) | Kind::Switch(_));
@@ -982,6 +1074,10 @@ impl App {
         let inner = rect.shrink(pad);
         let small = FontId::proportional((h * 0.15).clamp(11.0, 18.0));
         let icon = icons::for_tile(t, cur_action, f);
+        if fav {
+            let r = small.size * 0.5;
+            star(&p, pos2(inner.right() - r, inner.top() + r), r, fade(th.accent));
+        }
         let icon_col = fade(if busy {
             busy_col
         } else if powered {
@@ -994,6 +1090,16 @@ impl App {
             Kind::Widget(w) => {
                 p.text(inner.left_top(), Align2::LEFT_TOP, &label, small.clone(), fade(th.primary));
                 let body = Rect::from_min_max(pos2(inner.left(), inner.top() + small.size + 4.0), inner.max);
+                if w == widgets::Widget::ServerFps
+                    && ui.interact(body, id.with("hitch_window"), Sense::click()).clicked()
+                    && self.flick_at != now
+                {
+                    let key = widgets::hitch_window_id();
+                    ui.data_mut(|d| {
+                        let k = d.get_temp::<usize>(key).unwrap_or(0);
+                        d.insert_temp(key, (k + 1) % widgets::HITCH_WINDOWS.len());
+                    });
+                }
                 let keys = if w == widgets::Widget::Power { self.power_keys(ui, id, body, unit, now) } else { Default::default() };
                 widgets::draw(w, &p, body, f, &faded(th, dim), unit, now, &self.monitor, &keys);
             }
@@ -1001,7 +1107,7 @@ impl App {
                 let size = (h * 0.2).clamp(12.0, 24.0);
                 let (label, text_col) = match (ignition, holding, ack_text) {
                     (Some((_, to_on)), ..) => (tr(if to_on { "STARTING …" } else { "SHUTTING DOWN …" }).to_string(), th.text),
-                    (None, Some(k), _) if k < 1.0 => (tr("HOLD …").to_string(), th.warn),
+                    (None, Some(k), _) if k < 1.0 => (tr(if emote.is_some() { "FAVOURITE …" } else { "HOLD …" }).to_string(), th.warn),
                     (None, Some(_), _) => (tr("RELEASE").to_string(), th.accent),
                     (None, None, Some((text, ok))) => (tr(text).to_string(), if ok { th.accent } else { th.warn }),
                     (None, None, None) => (label, th.text),
@@ -1498,6 +1604,33 @@ fn press(holdable: bool, confirm: bool, held_ms: u32, clicked: bool) -> Option<O
     (clicked || hold.is_some_and(|ms| ms >= 250)).then_some(hold)
 }
 
+fn is_emote(action: &str) -> bool {
+    action.starts_with("emote_")
+}
+
+/// A long press on an emote stars it instead of sending it. Only a press that stayed in place
+/// counts (`clicked`): a drag that scrolls the page must not star the tile it began on.
+fn stars(action: &str, held_ms: u32, clicked: bool) -> bool {
+    is_emote(action) && clicked && held_ms >= CONFIRM_MS
+}
+
+/// Favourites first, in the order they were starred; the rest keeps its order.
+fn favs_first(tiles: &mut [Tile], favs: &[String]) {
+    tiles.sort_by_key(|t| t.action.and_then(|a| favs.iter().position(|f| f == a)).unwrap_or(usize::MAX));
+}
+
+/// A five-pointed star as a fan around its centre (egui fills only convex polygons).
+fn star(p: &egui::Painter, c: egui::Pos2, r: f32, col: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(c, col);
+    for k in 0..10u32 {
+        let a = std::f32::consts::TAU * k as f32 / 10.0 - std::f32::consts::FRAC_PI_2;
+        mesh.colored_vertex(c + vec2(a.cos(), a.sin()) * if k % 2 == 0 { r } else { r * 0.42 }, col);
+        mesh.add_triangle(0, 1 + k, 1 + (k + 1) % 10);
+    }
+    p.add(Shape::mesh(mesh));
+}
+
 /// Where a button keeps its last trigger: (when, game's answer once it arrived).
 fn ack_id(action: &str) -> egui::Id {
     egui::Id::unique(("ack", action))
@@ -1511,6 +1644,8 @@ fn ack_label(status: &str) -> (&'static str, bool) {
         "RATE_LIMITED" => ("TOO FAST", false),
         "MAP_INACTIVE" => ("NOT ACTIVE", false),
         "HOLD" => ("HOLD 1 S", false),
+        "FAV" => ("FAVOURITE", true),
+        "UNFAV" => ("REMOVED", false),
         _ => ("ERROR", false),
     }
 }
@@ -1977,6 +2112,21 @@ mod tests {
             out.textures_delta.clear();
         }
         assert!(down, "a hold of {CONFIRM_MS} ms would be dropped");
+    }
+
+    #[test]
+    fn a_long_press_stars_an_emote_and_favourites_lead() {
+        assert!(stars("emote_wave", CONFIRM_MS, true));
+        assert!(!stars("emote_wave", CONFIRM_MS - 1, true));
+        assert!(!stars("emote_wave", 3_000, false), "a scroll drag");
+        assert!(!stars("mobiglas", 3_000, true));
+        assert_eq!(ack_label("FAV"), ("FAVOURITE", true));
+
+        let mut tiles = pages::tiles(PageId::Social);
+        let first = tiles[0].action;
+        favs_first(&mut tiles, &["emote_sit".into(), "emote_gone".into(), "emote_clap".into()]);
+        let got: Vec<_> = tiles.iter().take(3).map(|t| t.action).collect();
+        assert_eq!(got, [Some("emote_sit"), Some("emote_clap"), first]);
     }
 
     #[test]

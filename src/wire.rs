@@ -41,14 +41,21 @@ pub struct Update {
     /// `actions` is the current list (which may be empty); without it the last one stays.
     #[prost(bool, tag = "11")]
     pub has_actions: bool,
+    /// What the session added up, counted on the desktop. Its log comes only with `Stats::has_log`.
+    #[prost(message, optional, tag = "12")]
+    pub stats: Option<crate::stats::Stats>,
 }
 
 impl Update {
-    /// Carries the action list over from the update before, when this one came without.
+    /// Carries the action list and the log over from the update before, when this one came without.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // the desktop app only sends
     pub fn keep_actions(&mut self, prev: Option<Update>) {
-        if let Some(prev) = prev.filter(|_| !self.has_actions) {
+        let Some(prev) = prev else { return };
+        if !self.has_actions {
             self.actions = prev.actions;
+        }
+        if let (Some(s), Some(p)) = (self.stats.as_mut().filter(|s| !s.has_log), prev.stats) {
+            s.log = p.log;
         }
     }
 }
@@ -84,5 +91,12 @@ mod tests {
         let mut cleared = Update { has_actions: true, ..Default::default() };
         cleared.keep_actions(Some(next));
         assert!(cleared.actions.is_empty());
+        // the same for the log
+        use crate::stats::{Entry, Stats};
+        let first = Update { stats: Some(Stats { log: vec![Entry::default()], has_log: true, ..Default::default() }), ..Default::default() };
+        let mut next = Update { stats: Some(Stats { in_game_s: 5, ..Default::default() }), ..Default::default() };
+        next.keep_actions(Some(first));
+        let s = next.stats.unwrap();
+        assert_eq!((s.log.len(), s.in_game_s), (1, 5));
     }
 }
