@@ -54,3 +54,5 @@ Filename: "{app}\starmfd.exe"; Description: "{cm:LaunchProgram,StarMFD}"; Flags:
 [UninstallDelete]
 ; what a self-update may have left behind (see update::sweep)
 Type: files; Name: "{app}\.starmfd.*.exe"
+Type: files; Name: "{app}\starmfd.old.exe"
+Type: files; Name: "{app}\starmfd.new.exe"

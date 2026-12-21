@@ -1,5 +1,6 @@
 //! Self-update from the GitHub releases of pand0r/StarMFD. Checks once at start, installs on click.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use self_update::backends::github::Update;
@@ -38,9 +39,13 @@ pub fn whats_new() -> &'static str {
     entry(CHANGELOG, self_update::cargo_crate_version!())
 }
 
-fn updater() -> self_update::errors::Result<Update> {
-    Update::configure()
-        .repo_owner("pand0r")
+/// `dest`: where an update puts the new exe (not needed for a check).
+fn updater(dest: Option<&Path>) -> self_update::errors::Result<Update> {
+    let mut b = Update::configure();
+    if let Some(dest) = dest {
+        b.bin_install_path(dest);
+    }
+    b.repo_owner("pand0r")
         .repo_name("StarMFD")
         .bin_name("starmfd")
         .current_version(self_update::cargo_crate_version!())
@@ -71,7 +76,7 @@ impl Updater {
         }
         let me = self.clone();
         std::thread::spawn(move || {
-            let Ok(rels) = updater().and_then(|u| u.get_latest_release()) else { return };
+            let Ok(rels) = updater(None).and_then(|u| u.get_latest_release()) else { return };
             if let (Ok(true), Some(r)) = (rels.is_update_available(), rels.latest()) {
                 me.set(State::Available(r.version().to_string(), r.body().unwrap_or_default().to_string()));
             }
@@ -82,24 +87,47 @@ impl Updater {
         self.set(State::Installing);
         let me = self.clone();
         std::thread::spawn(move || {
-            me.set(match updater().and_then(|u| u.update()) {
-                Ok(_) => State::Ready,
-                Err(e) => State::Failed(e.to_string()),
+            me.set(match download_and_swap() {
+                Ok(()) => State::Ready,
+                Err(e) => State::Failed(e),
             });
         });
     }
 }
 
-/// A file `self-replace` leaves next to the exe: its helper copy of the old exe loses a race
-/// against its own deletion now and then, and nothing removes it later.
+/// The new exe is downloaded next to the running one and the two are swapped by renaming.
+/// `self_update` would do this through `self-replace`, whose helper (a copy of the exe under a
+/// random name that deletes itself) looks like malware to behaviour monitors: Bitdefender
+/// quarantined the whole app for it (`Atc4.Detection`, seen with 0.3.0).
+fn download_and_swap() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let (new, old) = (exe.with_extension("new.exe"), exe.with_extension("old.exe"));
+    updater(Some(&new)).and_then(|u| u.update()).map_err(|e| e.to_string())?;
+    swap(&exe, &new, &old).map_err(|e| e.to_string())
+}
+
+/// Parks `exe` as `old` and puts `new` in its place: Windows lets a running exe be renamed but
+/// not overwritten or deleted. `sweep` removes `old` at a later start.
+fn swap(exe: &Path, new: &Path, old: &Path) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(old);
+    std::fs::rename(exe, old)?;
+    std::fs::rename(new, exe).inspect_err(|_| {
+        let _ = std::fs::rename(old, exe);
+    })
+}
+
+/// A file `self-replace` left next to the exe (updates up to 0.3.0): its helper copy of the old
+/// exe lost a race against its own deletion now and then, and nothing removed it later.
 fn leftover(name: &str) -> bool {
     name.starts_with('.') && (name.ends_with(".__selfdelete__.exe") || name.ends_with(".__relocated__.exe"))
 }
 
-/// Removes the leftovers of earlier updates. One that is still running (the helper right after
+/// Removes the leftovers of earlier updates. One that is still running (the old exe right after
 /// a restart) refuses to go and is caught at the next start.
 pub fn sweep() {
     let Ok(exe) = std::env::current_exe() else { return };
+    let _ = std::fs::remove_file(exe.with_extension("old.exe"));
+    let _ = std::fs::remove_file(exe.with_extension("new.exe")); // an update that failed half way
     let Some(Ok(dir)) = exe.parent().map(std::fs::read_dir) else { return };
     for f in dir.flatten() {
         if f.file_name().to_str().is_some_and(leftover) {
@@ -116,6 +144,26 @@ mod tests {
         assert!(super::leftover(".starmfd.abc.__relocated__.exe"));
         assert!(!super::leftover("starmfd.exe"));
         assert!(!super::leftover(".starmfd.abc.__temp__.exe")); // an update in progress
+    }
+
+    #[test]
+    fn swap_parks_the_old_exe_and_rolls_back() {
+        let dir = std::env::temp_dir().join(format!("starmfd-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, new, old) = (dir.join("a.exe"), dir.join("a.new.exe"), dir.join("a.old.exe"));
+        assert_eq!(exe.with_extension("new.exe"), new);
+        std::fs::write(&exe, "1").unwrap();
+        // nothing downloaded: the exe stays where it was
+        assert!(super::swap(&exe, &new, &old).is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "1");
+        // a stale parked exe from the update before does not block the next one
+        std::fs::write(&old, "0").unwrap();
+        std::fs::write(&new, "2").unwrap();
+        super::swap(&exe, &new, &old).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "2");
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "1");
+        assert!(!new.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
