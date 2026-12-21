@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+<path fill-rule="evenodd" fill="#FFFFFF" stroke-width="1.2" d="M20.48 6.00 L27.52 6.00 L29.40 8.22 L29.40 13.46 L27.72 16.83 L26.17 18.20 L21.83 18.20 L20.28 16.83 L18.60 13.46 L18.60 8.22 Z M18.90 8.80 L29.10 8.80 L29.10 12.12 L27.28 14.30 L20.72 14.30 L18.90 12.12 Z"/>
+<path d="M21.20 38.30 L16.00 48.00 L8.50 58.10" stroke-width="5.2" stroke-linecap="butt"/>
+<path d="M10.40 59.40 L4.79 59.40 L6.35 56.00 L10.40 56.00 Z" fill="#FFFFFF" stroke-width="1.4"/>
+<path d="M26.80 38.30 L33.50 46.50 L32.50 58.10" stroke-width="5.2" stroke-linecap="butt"/>
+<path d="M30.60 59.40 L36.21 59.40 L34.65 56.00 L30.60 56.00 Z" fill="#FFFFFF" stroke-width="1.4"/>
+<path d="M19.06 22.60 L28.94 22.60 L29.95 24.33 L28.84 28.93 L27.49 31.80 L20.51 31.80 L19.16 28.93 L18.05 24.33 Z" fill="#FFFFFF" stroke-width="1.6"/>
+<path d="M20.42 36.10 L27.58 36.10 L28.70 38.18 L28.70 39.70 L19.30 39.70 L19.30 38.18 Z" fill="#FFFFFF" stroke-width="1.4"/>
+<path d="M14.80 23.70 L10.50 30.00 L7.50 37.50" stroke-width="4.6" stroke-linecap="round"/>
+<circle cx="7.50" cy="37.50" r="2.75" fill="#FFFFFF" stroke="none"/>
+<path d="M16.23 26.86 L11.55 25.42 L10.26 22.82 L10.88 20.81 L13.58 19.87 L17.94 21.32 Z" fill="#FFFFFF" stroke-width="1.4"/>
+<path d="M33.20 23.70 L38.00 23.20 L44.00 23.20" stroke-width="4.6" stroke-linecap="round"/>
+<circle cx="44.00" cy="23.20" r="2.75" fill="#FFFFFF" stroke="none"/>
+<path d="M33.59 27.15 L36.87 23.51 L36.65 20.62 L35.09 19.21 L32.29 19.78 L29.28 23.27 Z" fill="#FFFFFF" stroke-width="1.4"/>
+<path d="M49 16.7 l5.5 6.5 l-5.5 6.5 M56 16.7 l5.5 6.5 l-5.5 6.5" stroke-width="4"/>
+</svg>

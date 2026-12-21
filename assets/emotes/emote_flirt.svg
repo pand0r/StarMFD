@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+<mask id="m_flirt"><rect width="64" height="64" fill="white"/><g fill="black" stroke="black" stroke-linecap="round" stroke-linejoin="round"><path fill="none" stroke-width="4" d="M11.5 34.5 q4.5 -5.5 9 0"/><circle stroke="none" cx="30.5" cy="33" r="3.2"/><path stroke="none" d="M13 42 C18 52 32 52 37 42 C31 46.5 19 46.5 13 42 Z"/><path fill="none" stroke-width="2.2" d="M13 42 C18 52 32 52 37 42 C31 46.5 19 46.5 13 42 Z"/></g></mask>
+<circle cx="25" cy="38" r="19.5" fill="#FFFFFF" stroke="none" mask="url(#m_flirt)"/>
+<path d="M52 26.5 C42 18 43 7.5 48.3 7.5 C51 7.5 52 10.5 52 12 C52 10.5 53 7.5 55.7 7.5 C61 7.5 62 18 52 26.5 Z" fill="#FFFFFF" stroke="none"/>
+</svg>

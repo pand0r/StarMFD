@@ -27,9 +27,11 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
 ## Emote icons (`emotes/`)
 
 - Our own drawings, MIT like the code; no CIG material. They live outside `icons/` so the CIG licence file there does not seem to cover them, and the other way round.
-- Reason: the official set has three emote icons (hand, heart, figure) for sixteen emotes.
+- Reason: the official set has three emote icons (hand, heart, figure) for thirty emotes.
 - One file per action (`emote_wave.svg` …), 64 × 64, white, like the official icons. Add a match arm in `src/icons.rs` (`emote!`) for a new one; a test checks that every emote tile has an icon of its own.
 - Figures are a stylised character in generic armour, with no detail (requested by the user; stick figures were too plain, round shoulders and a ball helmet looked like another game's heroine): angular helmet with a wide visor cut out, chest plate tapering to the waist, hip plate, angular shoulder plates that taper into the arm and turn only halfway with it, fists, boots widening to the ground. Limbs are one continuous stroke each (arms 4.6, legs 5.2, round joints), so elbows and knees have no seams; plates are polygons with slightly rounded corners (0.6 to 0.8). Hard corners where two parts meet look unfinished at large sizes. The parts read through their gaps (helmet / chest, chest / hip, arm / body, between the legs): keep each gap at 1.6 units or more, smaller ones vanish at tile size. Side views (bow, sit) move the visor to the facing side. Thumbs, hands and faces are plain filled shapes.
+- Faces (laugh, angry, cry, whistle …) are solid discs with the features cut out through an SVG `<mask>` (resvg draws it); the first outline circles looked cheap next to the solid hands and figures (user feedback). The small ones (whistle, burp, flirt, smell) carry their sign at the top right. Give every mask its own id.
+- Sit is on the ground with the knees drawn up, as the game plays it, and drawn 1.2 times as large because the crouched figure fills only half the grid.
 - Paired meanings share a form: agree / disagree (thumb up / down), point / come (arrow away from / towards the figure).
 
 ## Salvage icons (`salvage/`)

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+<mask id="m_smell"><rect width="64" height="64" fill="white"/><g fill="black" stroke="black" stroke-linecap="round" stroke-linejoin="round"><path fill="none" stroke-width="3.5" d="M11.5 29.5 l7.5 3.5 l-7.5 3.5 M35 29.5 l-7.5 3.5 l7.5 3.5"/><path fill="none" stroke-width="3.5" d="M13.5 46.5 q2.5 -4.5 5 0 t5 0 t5 0 t5 0"/></g></mask>
+<circle cx="25" cy="38" r="19.5" fill="#FFFFFF" stroke="none" mask="url(#m_smell)"/>
+<path d="M49 28 q-4 -6 0 -12 t0 -12 M58.5 28 q-4 -6 0 -12 t0 -12" stroke-width="3.5"/>
+</svg>

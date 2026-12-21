@@ -24,6 +24,7 @@ pub enum PageId {
     Salvage,
     Scanning,
     Log,
+    Mission,
     Debug,
 }
 
@@ -42,6 +43,7 @@ impl PageId {
             PageId::Salvage => "SALVAGE",
             PageId::Scanning => "SCAN",
             PageId::Log => "LOG",
+            PageId::Mission => "CONTRACT",
             PageId::Debug => "DEBUG",
         }
     }
@@ -528,7 +530,7 @@ fn self_page() -> Vec<Tile> {
             })
         }),
         text("CrimeStat", |f| actor(f)?.state.as_ref().map(|s| s.crime_stat.to_string())),
-        widget("Mission", Widget::Mission, 2, 1),
+        widget("Contract", Widget::Mission, 2, 1),
         button("mobiGlas", "mobiglas"),
         button("Starmap", "v_starmap"),
         button("Flashlight", "toggle_flashlight"),
@@ -555,24 +557,20 @@ fn social() -> Vec<Tile> {
         ("Attention", "emote_attention"),
         ("Whistle", "emote_whistle"),
         ("Flex", "emote_flex"),
-        // Candidates from CIG's action list, to be tested in the game; the ones that play get icons.
+        // CIG's action list also has bow, dance, sleep and taunt: they do nothing in the game (5.0.4).
         ("Angry", "emote_angry"),
         ("Blah", "emote_blah"),
         ("Bored", "emote_bored"),
-        ("Bow", "emote_bow"),
         ("Burp", "emote_burp"),
         ("Chicken", "emote_chicken"),
         ("Cry", "emote_cry"),
-        ("Dance", "emote_dance"),
         ("Failure", "emote_failure"),
         ("Flirt", "emote_flirt"),
         ("Gasp", "emote_gasp"),
         ("Gloat", "emote_gloat"),
         ("Launch", "emote_launch"),
         ("Rude", "emote_rude"),
-        ("Sleep", "emote_sleep"),
         ("Smell", "emote_smell"),
-        ("Taunt", "emote_taunt"),
         ("Threaten", "emote_threaten"),
     ]
     .into_iter()
@@ -640,6 +638,21 @@ fn log_page() -> Vec<Tile> {
     ]
 }
 
+/// Everything the game tells about the tracked contract, each text with room for its full length.
+fn mission_page() -> Vec<Tile> {
+    fn some(s: &str) -> Option<String> {
+        Some(s.to_string()).filter(|s| !s.is_empty())
+    }
+    vec![
+        Tile { w: 4, ..wide("Contract", |f| some(&contract(f)?.title)) },
+        Tile { w: 4, ..wide("Objective", |f| some(&contract(f)?.current_objective.as_ref()?.text)) },
+        wide("Client", |f| some(&contract(f)?.giver_name)),
+        // against the game's own clock, like the mission tile
+        text("Time left", |f| Some(clock((contract(f)?.ends_at_unix_ms? - game_time_ms(f)?) / 1000))),
+        text("Objectives", |f| contract(f).filter(|d| d.objectives_total > 0).map(|d| format!("{}/{}", d.objectives_completed, d.objectives_total))),
+    ]
+}
+
 pub fn debug_info(f: &Frame) -> Option<&crate::proto::v1::GameDebugInfo> {
     f.game.as_ref()?.debug.as_ref()
 }
@@ -680,6 +693,7 @@ pub fn tiles(page: PageId) -> Vec<Tile> {
         PageId::Salvage => salvage(),
         PageId::Scanning => scanning(),
         PageId::Log => log_page(),
+        PageId::Mission => mission_page(),
         PageId::Debug => debug_page(),
     }
 }

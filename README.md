@@ -27,11 +27,11 @@
 
 |  |  |
 |---|---|
-| **🧭 Knows where you are** | On foot, EVA, pilot, driver, gunner, crew, mining, salvage or scanning – StarMFD detects the situation and brings up the matching pages: SELF, SOCIAL, LOG, PILOT, DRIVE, SHIP, WEAPONS, IFCS, MINING, SALVAGE, SCAN. |
-| **👆 Touch to act** | Landing gear, power, lights, quantum, IFCS, doors, emotes … one tap sends the action to the game. Only actions the game allows are shown, and only when *you* press them. Self-destruct and eject are never offered. |
+| **🧭 Knows where you are** | On foot, EVA, pilot, driver, gunner, crew, mining, salvage or scanning – StarMFD detects the situation and brings up the matching pages: SELF, SOCIAL, LOG, PILOT, DRIVE, SHIP, WEAPONS, IFCS, MINING, SALVAGE, SCAN. While you track a contract, a CONTRACT page joins them with its title, objective, client and time left. |
+| **👆 Touch to act** | Landing gear, power, lights, quantum, IFCS, doors, emotes … one tap sends the action to the game. Hold an emote for a second (or right-click it) to make it a favourite; favourites come first. Only actions the game allows are shown, and only when *you* press them. Self-destruct and eject are never offered. |
 | **🎨 Looks like your ship** | The colours and shapes follow the manufacturer of the vehicle you are sitting in – Aegis, Drake, Anvil, Origin, MISC, Argo and many more. On foot you get a neutral HUD look. |
 | **📟 Real instruments** | Shield faces, speed and altitude, compass, fuel bars, warning lamps, quantum spool, vitals rings and a calm heart-rate line – drawn live, not just numbers. |
-| **⏱️ Keeps count** | The tracked mission with its countdown and progress, what you earned this session and per hour, how long the fuel lasts at the current burn, and a log of where you went and what happened. Stall, empty boost, low oxygen and an overdose blink in the status bar; leaving an armistice zone or a new CrimeStat pops up over the panels. |
+| **⏱️ Keeps count** | The tracked contract with its countdown and progress, what you earned this session and per hour, how long the fuel lasts at the current burn, and a log of where you went and what happened. Stall, empty boost, low oxygen and an overdose blink in the status bar; leaving an armistice zone or a new CrimeStat pops up over the panels. |
 | **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Switch pages with the tabs or a sideways swipe. Run several windows with their own profile on several monitors. |
 | **🛰️ Server watch** | Optional debug page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
 | **📱 iPad as MFD** | Use an iPad (or any tablet browser) as a touch MFD: StarMFD serves the very same display over your local network. Scan the QR code, add it to the home screen, and taps go straight to the game. |

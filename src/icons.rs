@@ -12,7 +12,7 @@ macro_rules! icon {
     };
 }
 
-/// Our own drawings: the game's set has three emote icons for sixteen emotes.
+/// Our own drawings: the game's set has three emote icons for thirty emotes.
 macro_rules! emote {
     ($name:literal) => {
         include_image!(concat!("../assets/emotes/", $name, ".svg"))
@@ -131,6 +131,20 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         "emote_attention" => emote!("emote_attention"),
         "emote_whistle" => emote!("emote_whistle"),
         "emote_flex" => emote!("emote_flex"),
+        "emote_angry" => emote!("emote_angry"),
+        "emote_blah" => emote!("emote_blah"),
+        "emote_bored" => emote!("emote_bored"),
+        "emote_burp" => emote!("emote_burp"),
+        "emote_chicken" => emote!("emote_chicken"),
+        "emote_cry" => emote!("emote_cry"),
+        "emote_failure" => emote!("emote_failure"),
+        "emote_flirt" => emote!("emote_flirt"),
+        "emote_gasp" => emote!("emote_gasp"),
+        "emote_gloat" => emote!("emote_gloat"),
+        "emote_launch" => emote!("emote_launch"),
+        "emote_rude" => emote!("emote_rude"),
+        "emote_smell" => emote!("emote_smell"),
+        "emote_threaten" => emote!("emote_threaten"),
         // read-only tiles, keyed by their label
         "Body" => icon!("temperature"),
         "Radiation" => icon!("radiation"),

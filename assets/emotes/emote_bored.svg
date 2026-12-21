@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+<mask id="m_bored"><rect width="64" height="64" fill="white"/><g fill="black" stroke="black" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M15.5 26 h13 a6.5 6.5 0 0 1 -13 0 Z M35.5 26 h13 a6.5 6.5 0 0 1 -13 0 Z"/><path fill="none" stroke-width="3" d="M14 21 H30 M34 21 H50"/><path fill="none" stroke-width="4.5" d="M24 45 H42"/></g></mask>
+<circle cx="32" cy="32" r="27" fill="#FFFFFF" stroke="none" mask="url(#m_bored)"/>
+</svg>

@@ -635,7 +635,12 @@ fn weapon_name(raw: &str) -> String {
 
 fn weapons(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes) {
     let Some(w) = f.weapons.as_ref() else { return };
-    p.text(body.left_top(), Align2::LEFT_TOP, format!("{} · {}", w.preset_index + 1, w.preset_name), font(s.small * 1.2), th.accent);
+    // The game may send no preset name; a bare number says nothing, so it is named as the group.
+    let mut head = format!("{} {}", tr("GROUP"), w.preset_index + 1);
+    if !w.preset_name.is_empty() {
+        head = format!("{head} · {}", w.preset_name);
+    }
+    text_in(p, body.left_top(), Align2::LEFT_TOP, &head, s.small * 1.2, body.width(), font, th.accent);
     let cm_h = if w.countermeasures.is_empty() { 0.0 } else { s.small * 2.2 };
     let list = Rect::from_min_max(pos2(body.left(), body.top() + s.small * 1.8), pos2(body.right(), body.bottom() - cm_h));
     let row_h = (list.height() / w.weapons.len().max(1) as f32).min(s.big * 1.2);
@@ -1124,9 +1129,9 @@ fn server_fps(p: &Painter, body: Rect, f: &Frame, th: &Theme, s: &Sizes, mon: &M
     // the hitch line stays empty here: `hitch_window` draws it with its chip
     let details = [format!("{:.0}–{:.0} ms", sv.min_frame_time_ms, sv.max_frame_time_ms), String::new()];
     let hist: Vec<f32> = mon.samples.iter().filter_map(|x| x.server_fps).collect();
-    let (chart, slots) = stat(p, body, th, s, format!("{:.1}", sv.fps), col, &details, &hist, scale(&hist, 30.0));
+    let (_, slots) = stat(p, body, th, s, format!("{:.1}", sv.fps), col, &details, &hist, scale(&hist, 30.0));
     let k: usize = p.ctx().data(|d| d.get_temp(hitch_window_id())).unwrap_or(0);
-    hitch_window(p, chart, slots.get(1).copied(), th, sv.hitch_count, mon, HITCH_WINDOWS[k % HITCH_WINDOWS.len()]);
+    hitch_window(p, slots.get(1).copied(), th, sv.hitch_count, mon, HITCH_WINDOWS[k % HITCH_WINDOWS.len()]);
 }
 
 /// Windows for the new-hitches readout; a tap on the server tile steps through them (`ui.rs`).
@@ -1137,22 +1142,14 @@ pub fn hitch_window_id() -> eframe::egui::Id {
 }
 
 /// "61 hitches" in `line`, followed by a chip with the new hitches in the last `secs` (Σ, count,
-/// window), amber at the rate the health heuristic calls "many". The window is shaded on the
-/// sparkline (one sample a second).
-#[allow(clippy::too_many_arguments)]
-fn hitch_window(p: &Painter, chart: Rect, line: Option<Rect>, th: &Theme, total: u32, mon: &Monitor, secs: u32) {
+/// window), amber at the rate the health heuristic calls "many".
+fn hitch_window(p: &Painter, line: Option<Rect>, th: &Theme, total: u32, mon: &Monitor, secs: u32) {
     let n = mon.hitches_in(secs as f64);
     let many = n * 30 >= crate::debug::HITCHES_PER_30S * secs;
-    let inner = chart.shrink(3.0);
-    let span = mon.samples.len().saturating_sub(1).max(1) as f32;
-    let x = inner.right() - inner.width() * (secs as f32 / span).min(1.0);
-    p.rect_filled(Rect::from_min_max(pos2(x, inner.top()), inner.max), 0.0, th.primary.gamma_multiply(0.07));
-    p.line_segment([pos2(x, inner.top()), pos2(x, inner.bottom())], Stroke::new(1.0, th.primary.gamma_multiply(0.3)));
-
     let Some(line) = line else { return };
     let (edge, val) = if many { (th.warn, th.warn) } else { (th.primary.gamma_multiply(0.5), th.text) };
     let label = format!("{total} {}", tr("hitches"));
-    let chip_text = format!("+{n} / {secs} S");
+    let chip_text = format!("{n} / {secs} S");
     // label, gap, chip (padding, Σ, its gap, text) shrink together to fit the line
     let natural = |size: f32| {
         let w = |t: &str| p.layout_no_wrap(steady(t), font(size), Color32::WHITE).size().x;

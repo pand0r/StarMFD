@@ -100,6 +100,11 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
         pages.retain(|p| *p != page);
         pages.insert(0, page);
     }
+    // a tracked contract adds its page behind the others, in every seat
+    let tracked = frame.and_then(|f| f.actor.as_ref()?.state.as_ref()?.tracked_contract.as_ref()).is_some();
+    if tracked && pages != [Status] {
+        pages.push(Mission);
+    }
     pages
 }
 
@@ -189,5 +194,15 @@ pub mod tests {
         let state = f.actor.as_mut().unwrap().state.as_mut().unwrap();
         state.operator_mode = Some(ActorOperatorMode::Flight as i32);
         assert_eq!(pages(Some(&f))[0], Pilot);
+    }
+
+    #[test]
+    fn tracked_contract_adds_the_mission_page() {
+        let mut f = frame(L::Seated, R::Crew, Some(VehicleType::Spaceship));
+        f.actor.as_mut().unwrap().state.as_mut().unwrap().tracked_contract = Some(Default::default());
+        assert_eq!(pages(Some(&f)), vec![Ship, Mission]);
+        // not in the menu
+        f.game.as_mut().unwrap().state = GameState::Loading as i32;
+        assert_eq!(pages(Some(&f)), vec![Status]);
     }
 }
