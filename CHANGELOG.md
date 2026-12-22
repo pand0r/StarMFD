@@ -5,6 +5,24 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
 for a waiting update.
 
+## 0.4.0
+- Five new themes next to the HUD in ⚙ › Display: Glass cockpit, Switch panel, Livery, and Manual by day and by night
+- Settings and favourite emotes are the same on the PC and every iPad: change them on one, and all follow
+- Ground vehicles are no ships any more: a VEHICLE page with a rover or a hover bike in the picture
+- New icons for all 30 emotes: a marine in armour doing the gesture
+- Every seat in a vehicle wears the maker's colours, a passenger's too
+- No mode button any more on the PILOT, SHIP and DRIVE pages, where it had no use
+- iPad: memory no longer grows, a lost picture comes back by itself, and the page reloads after an update
+
+### Deutsch
+- Fünf neue Themes neben dem HUD unter ⚙ › Anzeige: Glascockpit, Schaltpult, Lackierung und Handbuch bei Tag und bei Nacht
+- Einstellungen und Lieblings-Emotes sind auf dem PC und jedem iPad gleich: auf einem Gerät ändern, alle ziehen nach
+- Bodenfahrzeuge sind keine Schiffe mehr: eine Seite FAHRZEUG mit Rover oder Schwebebike im Bild
+- Neue Icons für alle 30 Emotes: ein Marine in Rüstung macht die Geste vor
+- Jeder Sitz im Fahrzeug trägt die Farben des Herstellers, auch der des Beifahrers
+- Keine Modus-Taste mehr auf den Seiten PILOT, SCHIFF und FAHRT, dort war sie nutzlos
+- iPad: der Speicher wächst nicht mehr, ein verlorenes Bild kommt von selbst zurück, und die Seite lädt nach einem Update neu
+
 ## 0.3.1
 - Updates install in a way virus scanners accept: Bitdefender had moved the app into quarantine during an update
 - This takes effect from the next update on; the update to this version still runs the old way
