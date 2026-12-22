@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use sc_telemetry_client::{ConnectionStatus, Passphrase, PASSPHRASE_HINT};
-use crate::proto::v1::GameState;
+use crate::proto::v1::{ActorLocomotionState, GameState};
 
 use crate::context::{self, Context, Frame};
 use crate::debug::{Level, Monitor};
@@ -267,10 +267,10 @@ impl App {
     }
 
     fn theme_for(frame: Option<&Frame>) -> Theme {
-        let seated = matches!(
-            context::context(frame),
-            Context::Pilot | Context::Driver | Context::Gunner | Context::Crew
-        );
+        // by the seat, not by `context`: a passenger has no crew role and counts as on foot there
+        let seated = frame
+            .and_then(|f| pages::actor(f)?.state.as_ref())
+            .is_some_and(|s| s.locomotion() == ActorLocomotionState::Seated);
         match frame.and_then(|f| f.vehicle.as_ref()).and_then(|v| v.state.as_ref()) {
             Some(v) if seated => theme::for_vehicle(&v.manufacturer, &v.class_name),
             _ => theme::NEUTRAL,
@@ -2101,6 +2101,20 @@ mod tests {
         assert_eq!(ack_label("FILTERED"), ("BLOCKED", false));
         assert_eq!(ack_label("RATE_LIMITED"), ("TOO FAST", false));
         assert_eq!(ack_label("not connected"), ("ERROR", false));
+    }
+
+    #[test]
+    fn every_seat_in_a_vehicle_has_the_makers_theme() {
+        use crate::proto::v1::{ActorCrewRole as Role, VehicleType};
+        for vehicle in [VehicleType::Ground, VehicleType::Gravlev, VehicleType::Spaceship] {
+            for role in [Role::Pilot, Role::Gunner, Role::Crew, Role::Unspecified] {
+                let mut f = context::tests::frame(ActorLocomotionState::Seated, role, Some(vehicle));
+                f.vehicle.as_mut().unwrap().state.as_mut().unwrap().manufacturer = "Tumbril Land Systems".into();
+                assert_eq!(App::theme_for(Some(&f)).name, "Tumbril", "{vehicle:?} {role:?}");
+                f.actor.as_mut().unwrap().state.as_mut().unwrap().locomotion = ActorLocomotionState::OnFoot as i32;
+                assert_eq!(App::theme_for(Some(&f)).name, theme::NEUTRAL.name);
+            }
+        }
     }
 
     #[test]

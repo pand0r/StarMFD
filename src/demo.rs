@@ -288,14 +288,14 @@ impl Sim {
             state: Some(VehicleState {
                 // the mining and salvage mode buttons go by the ship's name (`pages::fits`)
                 name: match s {
-                    _ if ground => "Cyclone",
+                    _ if ground => "Demo vehicle",
                     Scenario::Mining => "Demo Prospector",
                     Scenario::Salvage => "Demo Vulture",
                     _ => "Demo ship",
                 }
                 .into(),
                 class_name: String::new(),
-                manufacturer: if ground { "Tumbril".into() } else { self.manufacturer.clone() },
+                manufacturer: self.manufacturer.clone(),
                 r#type: if ground { VehicleType::Ground } else { VehicleType::Spaceship } as i32,
                 lights_enabled: self.lights,
                 doors: Some(VehicleDoorState {
