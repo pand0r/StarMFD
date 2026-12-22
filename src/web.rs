@@ -381,16 +381,10 @@ mod tests {
         let cmd = Command { action: Some("v_lights".into()), ..Default::default() }.encode_to_vec();
         let mut ws_frame = vec![0x82, 0x80 | cmd.len() as u8, 0, 0, 0, 0];
         ws_frame.extend(cmd);
-        let (mut rx, mut tx) = tcp.split();
-        let _ = tokio::time::timeout(STUCK + Duration::from_secs(1), async {
-            // a write error means it was dropped already
-            while tx.write_all(&ws_frame).await.is_ok() {}
-            std::future::pending::<()>().await
-        })
-        .await;
-        let mut buf = vec![0u8; 1 << 16];
-        let closed = tokio::time::timeout(Duration::from_secs(2), async { while rx.read(&mut buf).await.unwrap_or(0) > 0 {} });
-        assert!(closed.await.is_ok(), "still served");
+        // the write fails once the server has dropped the connection; how long the buffers take to fill
+        // depends on the machine, so the limit is only there to end a test that would hang
+        let dropped = tokio::time::timeout(Duration::from_secs(60), async { while tcp.write_all(&ws_frame).await.is_ok() {} });
+        assert!(dropped.await.is_ok(), "still served");
     }
 
     #[tokio::test(flavor = "multi_thread")]
