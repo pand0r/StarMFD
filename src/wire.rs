@@ -82,9 +82,36 @@ pub struct Command {
     pub manufacturer: Option<String>,
 }
 
+impl Command {
+    /// As hex text, because the web client must not send binary: `ewebsock` 0.8 then switches its
+    /// receiving side to blobs, and every message after that leaks a `FileReader`.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // the desktop app only receives
+    pub fn to_text(&self) -> String {
+        prost::Message::encode_to_vec(self).iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+/// The bytes of `Command::to_text`; `None` when it is not hex.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the web client only sends
+pub fn from_text(text: &str) -> Option<Vec<u8>> {
+    let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    rest.is_empty().then(|| pairs.iter().map(|[a, b]| Some(digit(*a)? << 4 | digit(*b)?)).collect())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_survives_the_way_as_text() {
+        use prost::Message;
+        let cmd = Command { action: Some("v_lights".into()), hold_ms: Some(10_000), demo: Some(false), ..Default::default() };
+        assert_eq!(Command::decode(from_text(&cmd.to_text()).unwrap().as_slice()).unwrap(), cmd);
+        for bad in ["0", "zz", "+1", "0ä", "ä"] {
+            assert_eq!(from_text(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn the_action_list_stays_until_a_new_one_comes() {

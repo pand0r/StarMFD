@@ -92,8 +92,9 @@ impl Session {
         st.down_since = st.ws.is_none().then(Instant::now);
     }
 
-    /// Takes in what arrived since the last UI frame and redials a lost connection.
-    fn poll(&self) {
+    /// Takes in what arrived since the last call and redials a lost connection. Call it from
+    /// `App::logic`: that also runs while the page is hidden, where messages would pile up otherwise.
+    pub fn poll(&self) {
         let redial = {
             let mut st = self.state.borrow_mut();
             while let Some(event) = st.ws.as_ref().and_then(|(_, rx)| rx.try_recv()) {
@@ -132,16 +133,15 @@ impl Session {
     fn send(&self, cmd: Command) -> bool {
         match self.state.borrow_mut().ws.as_mut() {
             Some((tx, _)) => {
-                tx.send(WsMessage::Binary(cmd.encode_to_vec()));
+                tx.send(WsMessage::Text(cmd.to_text()));
                 true
             }
             None => false,
         }
     }
 
-    /// The newest frame. Call once per UI frame: this also reads the socket.
+    /// The newest frame `poll` took in.
     pub fn frame(&self) -> Option<Frame> {
-        self.poll();
         self.state.borrow().update.as_ref().and_then(|u| u.frame.clone())
     }
 

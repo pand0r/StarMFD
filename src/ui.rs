@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui, UiBuilder,
-    pos2, vec2,
+    emath::GuiRounding as _, pos2, vec2,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use sc_telemetry_client::{ConnectionStatus, Passphrase, PASSPHRASE_HINT};
@@ -82,7 +82,7 @@ pub struct App {
     notice: Option<(String, f32, f64)>,
     /// A change of the law around the player, shown over the panels: (text, a caution, when).
     toast: Option<(String, bool, f64)>,
-    /// Log revision already looked at for `toast`; `None` until the first stats arrive.
+    /// Log revision already looked at for `toast`; `None` while no frames arrive (see `news`).
     seen_log: Option<u32>,
     /// When a flick last turned a page; the release that ends it must not press a tile.
     flick_at: f64,
@@ -321,8 +321,15 @@ impl eframe::App for App {
 
     /// Runs before every `ui()` and also while the window is minimized (then without `ui()`),
     /// so the iPad can switch demo mode while the server window sits in the taskbar.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// The web client reads its socket here, so a hidden page takes messages in too.
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.session.poll();
+            // a dead socket wakes nobody: keep checking, also hidden, so it is redialled
+            _ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(on) = self.host.web.as_ref().and_then(|w| w.take_demo_request()) {
             if on != self.host.demo {
                 self.set_demo(on);
@@ -339,13 +346,11 @@ impl eframe::App for App {
             stats.fill(f);
         }
         // new log entries about the law become a toast; what was logged before this window joined is old news
-        let new = self.seen_log.map_or(0, |seen| stats.log_rev.saturating_sub(seen)) as usize;
-        let fresh: Vec<&stats::Entry> = stats.log.iter().rev().take(new).rev().filter(|e| e.notice).collect();
+        let fresh = news(&mut self.seen_log, frame.is_some(), &stats);
         if !fresh.is_empty() {
             let caution = fresh.iter().any(|e| matches!(e.what.as_str(), "LEFT ARMISTICE" | "CRIMESTAT"));
             self.toast = Some((fresh.iter().map(|e| e.text()).collect::<Vec<_>>().join(" · "), caution, now));
         }
-        self.seen_log = Some(stats.log_rev);
         stats::set(stats);
         let seq = frame.as_ref().and_then(|f| f.header.as_ref()).map(|h| h.sequence);
         if seq != self.seq.0 {
@@ -610,7 +615,7 @@ impl App {
         !self.session.is_demo()
             && matches!(self.session.status(), ConnectionStatus::Connected)
             && !matches!(context::context(frame), Context::Offline | Context::Menu)
-            && !pages::all_actions().into_iter().any(|a| self.session.action(a).is_some())
+            && !pages::all_actions().iter().any(|a| self.session.action(a).is_some())
     }
 
     /// Detail text of a status-bar warning in a box above the bar. Opened by a tap, because hover
@@ -1114,7 +1119,7 @@ impl App {
                 };
                 match icon {
                     Some(src) if inner.height() > 56.0 => {
-                        let side = (inner.height() * 0.5).min(inner.width() * 0.4) * (1.0 - 0.08 * t_press);
+                        let side = (inner.height() * 0.5).min(inner.width() * 0.4);
                         let text_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - size * 1.3), inner.max);
                         let icon_rect = Rect::from_center_size(
                             pos2(inner.center().x, (inner.top() + text_rect.top()) / 2.0),
@@ -1124,7 +1129,10 @@ impl App {
                             self.ignition_ring(&p, icon_rect, th, ignition, powered, since, now);
                         }
                         let icon_rect = if matches!(t.kind, Kind::Ignition(_)) { icon_rect.shrink(side * 0.2) } else { icon_rect };
-                        egui::Image::new(src).tint(icon_col.lerp_to_gamma(th.accent, t_press)).paint_at(ui, icon_rect);
+                        // sinks a little while pressed; one texture size for all steps
+                        let icon_rect = icon_rect.round_to_pixels(ctx.pixels_per_point());
+                        let at = Rect::from_center_size(icon_rect.center(), icon_rect.size() * (1.0 - 0.08 * t_press));
+                        widgets::icon(&p, src, icon_rect.size(), at, icon_col.lerp_to_gamma(th.accent, t_press));
                         let g = fit(&p, label, size, text_rect, fade(text_col), false);
                         p.galley(pos2(inner.center().x - g.size().x / 2.0, text_rect.top()), g, th.text);
                     }
@@ -1400,7 +1408,7 @@ impl App {
                     ui.label(egui::RichText::new(tr("No local network found. Connect this PC to the iPad's network, then switch the server off and on.")).color(th.warn));
                 }
             }
-            ui.label(format!("{}: {}", tr("iPads connected"), w.clients()));
+            ui.label(format!("{}: {}", tr("Devices connected"), w.clients()));
             let b = egui::Button::new(egui::RichText::new(tr("New address")).color(th.text))
                 .fill(th.primary.gamma_multiply(0.15))
                 .stroke(Stroke::new(1.0, th.primary.gamma_multiply(0.6)));
@@ -1636,6 +1644,14 @@ fn star(p: &egui::Painter, c: egui::Pos2, r: f32, col: Color32) {
     p.add(Shape::mesh(mesh));
 }
 
+/// Notices logged since the last call. Nothing is news while no frames arrive or right after they
+/// start: the iPad gets the whole log again on every connect.
+fn news<'a>(seen: &mut Option<u32>, live: bool, stats: &'a stats::Stats) -> Vec<&'a stats::Entry> {
+    let new = seen.map_or(0, |seen| stats.log_rev.saturating_sub(seen)) as usize;
+    *seen = live.then_some(stats.log_rev);
+    stats.log.iter().rev().take(new).rev().filter(|e| e.notice).collect()
+}
+
 /// Where a button keeps its last trigger: (when, game's answer once it arrived).
 fn ack_id(action: &str) -> egui::Id {
     egui::Id::unique(("ack", action))
@@ -1690,7 +1706,8 @@ fn reboot(p: &egui::Painter, r: Rect, th: &Theme, label: &str, k: f32) {
     // context name: fades in while dark, out as the page settles
     let a = (k / 0.15).min(1.0) * ((1.0 - k) / 0.3).clamp(0.0, 1.0);
     if a > 0.0 {
-        let size = (r.width() / 9.0).clamp(22.0, 52.0) * (0.92 + 0.08 * ease(k));
+        // never animate a font size: each one stays in egui's font atlas, which grew past 100 MB that way
+        let size = (r.width() / 9.0).clamp(22.0, 52.0);
         plate(&p, r.center(), label, size, th.accent, th.primary, th.bg, a);
     }
 }
@@ -2084,6 +2101,20 @@ mod tests {
         assert_eq!(ack_label("FILTERED"), ("BLOCKED", false));
         assert_eq!(ack_label("RATE_LIMITED"), ("TOO FAST", false));
         assert_eq!(ack_label("not connected"), ("ERROR", false));
+    }
+
+    #[test]
+    fn the_log_from_before_a_connect_is_no_news() {
+        let log = |n: u32| stats::Stats { log: (0..n).map(|_| stats::Entry { notice: true, ..Default::default() }).collect(), log_rev: n, ..Default::default() };
+        let mut seen = None;
+        // the web client's first UI frames, before the first message
+        assert_eq!(news(&mut seen, false, &log(0)).len(), 0);
+        assert_eq!(news(&mut seen, true, &log(9)).len(), 0);
+        assert_eq!(news(&mut seen, true, &log(11)).len(), 2);
+        assert_eq!(news(&mut seen, true, &log(11)).len(), 0);
+        // offline and back
+        assert_eq!(news(&mut seen, false, &log(0)).len(), 0);
+        assert_eq!(news(&mut seen, true, &log(11)).len(), 0);
     }
 
     #[test]

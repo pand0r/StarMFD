@@ -73,7 +73,8 @@ impl Session {
     pub fn demo(rt: &Handle, sim: Arc<Mutex<Sim>>) -> Self {
         let (senders, rx) = stream::channels();
         let actions: Arc<[TriggerableAction]> = crate::pages::all_actions()
-            .into_iter()
+            .iter()
+            .copied()
             .map(|name| TriggerableAction {
                 action_name: name.into(),
                 category: String::new(),

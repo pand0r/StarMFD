@@ -221,6 +221,12 @@ async fn client(mut socket: WebSocket, s: Shared) {
             }
             msg = socket.recv() => {
                 match msg {
+                    Some(Ok(Message::Text(t))) => {
+                        if let Some(b) = wire::from_text(&t) {
+                            command(&s, &link, &b, &results_tx);
+                        }
+                    }
+                    // pages up to 0.3.1 that are still open
                     Some(Ok(Message::Binary(b))) => command(&s, &link, &b, &results_tx),
                     Some(Ok(_)) => {}
                     _ => return,
@@ -300,7 +306,7 @@ fn command(s: &Shared, link: &Link, bytes: &[u8], results: &tmpsc::UnboundedSend
 
 /// Only actions the MFD offers itself, never self-destruct or eject, whatever a client sends.
 fn allowed_action(name: &str) -> Option<&'static str> {
-    crate::pages::all_actions().into_iter().find(|a| *a == name)
+    crate::pages::all_actions().iter().copied().find(|a| *a == name)
 }
 
 #[cfg(test)]

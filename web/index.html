@@ -70,6 +70,13 @@
 </head>
 <body>
   <canvas id="mfd"></canvas>
+  <script>
+    // The browser took the graphics context away (low memory, background): the app cannot get it
+    // back and would stay black. The pause keeps a device that loses it at once from reloading nonstop.
+    document.getElementById('mfd').addEventListener('webglcontextlost', function () {
+      setTimeout(function () { location.reload(); }, 1000);
+    });
+  </script>
   <div id="install" hidden>
     <div class="box" role="dialog" aria-modal="true" aria-labelledby="install-title">
       <h2 id="install-title"></h2>

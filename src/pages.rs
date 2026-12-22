@@ -699,14 +699,16 @@ pub fn tiles(page: PageId) -> Vec<Tile> {
 }
 
 /// Every action a page can send; the demo offers exactly these.
-// the desktop app offers these to the game; the web client only forwards presses
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub fn all_actions() -> Vec<&'static str> {
-    let buttons = crate::widgets::POWER_BUTTONS.iter().map(|b| b.1);
-    let mut v: Vec<&str> = ACTION_PAGES.into_iter().flat_map(tiles).filter_map(|t| t.action).chain([POWER_OFF]).chain(buttons).collect();
-    v.sort_unstable();
-    v.dedup();
-    v
+pub fn all_actions() -> &'static [&'static str] {
+    // built once: the status bar asks in every frame
+    static ALL: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
+        let buttons = crate::widgets::POWER_BUTTONS.iter().map(|b| b.1);
+        let mut v: Vec<&str> = ACTION_PAGES.into_iter().flat_map(tiles).filter_map(|t| t.action).chain([POWER_OFF]).chain(buttons).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    });
+    &ALL
 }
 
 /// Every page whose tiles send actions.

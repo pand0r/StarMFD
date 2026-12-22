@@ -231,7 +231,7 @@ fn german(en: &str) -> Option<&'static str> {
             "Mit der iPad-Kamera scannen, dann Teilen › Zum Home-Bildschirm."
         }
         "StarMFD on the PC is not reachable" => "StarMFD auf dem PC nicht erreichbar",
-        "iPads connected" => "iPads verbunden",
+        "Devices connected" => "Geräte verbunden",
         // server mode
         "Server mode" => "Servermodus",
         "no MFDs here, only serve the iPad" => "keine MFDs hier, nur das iPad versorgen",
