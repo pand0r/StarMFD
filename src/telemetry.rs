@@ -84,6 +84,9 @@ impl Session {
         senders.status.send_replace(ConnectionStatus::Connected);
         let sim2 = Arc::clone(&sim);
         let handle = rt.spawn(async move {
+            // moves all of them in, not only the ones used below: a dropped sender closes its channel,
+            // and the iPad would never get the action list
+            let senders = senders;
             let mut tick = tokio::time::interval(Duration::from_millis(50));
             loop {
                 tick.tick().await;

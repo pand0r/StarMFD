@@ -29,6 +29,12 @@ use crate::wire::{self, Command, Update};
 pub const PORT: u16 = 8942;
 /// A client that answered nothing (not even our pings) for this long is gone, e.g. an iPad in standby.
 const SILENCE: Duration = Duration::from_secs(5);
+/// A send stuck for this long ends the client: a sleeping iPad reads nothing, and a waiting send would
+/// also hold up the check for `SILENCE`. The client gives up and redials after the same 3 s.
+const STUCK: Duration = Duration::from_secs(3);
+/// How long a start waits for the port: the server before it (new address) or the exe before it
+/// (restart after an update) frees it a moment later.
+const PORT_WAIT: Duration = Duration::from_secs(2);
 
 /// (file name, contents, MIME type) of every file in dist/.
 const FILES: &[(&str, &[u8], &str)] = include!(concat!(env!("OUT_DIR"), "/web_files.rs"));
@@ -54,7 +60,7 @@ pub struct Server {
 impl Server {
     /// Binds the port (error: port in use) and serves in the background.
     pub fn start(rt: &Handle, token: String, link: Link, ctx: egui::Context) -> std::io::Result<Self> {
-        let listener = rt.block_on(tokio::net::TcpListener::bind(("0.0.0.0", PORT)))?;
+        let listener = rt.block_on(bind(SocketAddr::from(([0, 0, 0, 0], PORT))))?;
         // actions must not wait for Nagle's algorithm
         let listener = listener.tap_io(|tcp| {
             let _ = tcp.set_nodelay(true);
@@ -90,6 +96,19 @@ impl Drop for Server {
     /// Stops accepting; open sockets end on their own once `link` is gone (see `client`).
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+/// Binds `addr`; a port still in use gets `PORT_WAIT` to become free.
+async fn bind(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    let start = Instant::now();
+    loop {
+        match tokio::net::TcpListener::bind(addr).await {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && start.elapsed() < PORT_WAIT => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            done => return done,
+        }
     }
 }
 
@@ -148,6 +167,11 @@ async fn ws(State(s): State<Shared>, up: WebSocketUpgrade) -> Response {
     up.on_upgrade(move |socket| client(socket, s))
 }
 
+/// False when the client is gone or takes nothing any more.
+async fn send(socket: &mut WebSocket, msg: Message) -> bool {
+    matches!(tokio::time::timeout(STUCK, socket.send(msg)).await, Ok(Ok(())))
+}
+
 /// One iPad: an update with every new frame (and at least every 250 ms), commands in.
 async fn client(mut socket: WebSocket, s: Shared) {
     // counted until the task ends, whichever way it returns
@@ -190,7 +214,7 @@ async fn client(mut socket: WebSocket, s: Shared) {
             Some(r) = results.recv() => result = Some(r),
             // a sleeping iPad sends no close; browsers answer pings by themselves
             _ = ping.tick() => {
-                if heard.elapsed() > SILENCE || socket.send(Message::Ping(Default::default())).await.is_err() {
+                if heard.elapsed() > SILENCE || !send(&mut socket, Message::Ping(Default::default())).await {
                     return;
                 }
                 continue;
@@ -208,7 +232,8 @@ async fn client(mut socket: WebSocket, s: Shared) {
         frames.borrow_and_update();
         let with_actions = actions.has_changed().unwrap_or(false);
         actions.borrow_and_update();
-        if socket.send(Message::Binary(snapshot(&link, result, with_actions, &mut sent_log).encode_to_vec().into())).await.is_err() {
+        let update = snapshot(&link, result, with_actions, &mut sent_log).encode_to_vec();
+        if !send(&mut socket, Message::Binary(update.into())).await {
             return;
         }
     }
@@ -245,6 +270,7 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
         manufacturer,
         result,
         stats: Some(stats),
+        version: wire::VERSION.into(),
     }
 }
 
@@ -311,6 +337,41 @@ mod tests {
         (String::from_utf8(head).unwrap(), tcp)
     }
 
+    const UPGRADE: &str =
+        "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+
+    #[tokio::test]
+    async fn a_start_waits_for_the_port() {
+        let old = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = old.local_addr().unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(old);
+        });
+        assert!(bind(addr).await.is_ok());
+    }
+
+    /// A client that sends but never reads, like an iPad whose Wi-Fi went to sleep.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_reads_nothing_is_dropped() {
+        let (addr, _link, _session) = serve().await;
+        let (_, mut tcp) = get(addr, "/tok/ws", UPGRADE).await;
+        // every answered action is one more update: enough of them fill the socket's buffers
+        let cmd = Command { action: Some("v_lights".into()), ..Default::default() }.encode_to_vec();
+        let mut ws_frame = vec![0x82, 0x80 | cmd.len() as u8, 0, 0, 0, 0];
+        ws_frame.extend(cmd);
+        let (mut rx, mut tx) = tcp.split();
+        let _ = tokio::time::timeout(STUCK + Duration::from_secs(1), async {
+            // a write error means it was dropped already
+            while tx.write_all(&ws_frame).await.is_ok() {}
+            std::future::pending::<()>().await
+        })
+        .await;
+        let mut buf = vec![0u8; 1 << 16];
+        let closed = tokio::time::timeout(Duration::from_secs(2), async { while rx.read(&mut buf).await.unwrap_or(0) > 0 {} });
+        assert!(closed.await.is_ok(), "still served");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn every_route_needs_the_token() {
         let (addr, _link, _session) = serve().await;
@@ -326,8 +387,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn stopping_the_server_closes_open_sockets() {
         let (addr, link, _session) = serve().await;
-        let upgrade = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
-        let (head, mut tcp) = get(addr, "/tok/ws", upgrade).await;
+        let (head, mut tcp) = get(addr, "/tok/ws", UPGRADE).await;
         assert!(head.starts_with("HTTP/1.1 101"), "{head}");
         let mut buf = [0u8; 4096];
         assert!(tcp.read(&mut buf).await.unwrap() > 0, "no update while the server runs");
@@ -342,6 +402,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_action_list_is_sent_only_on_request() {
         let (_addr, _link, session) = serve().await;
+        // `client` asks this; a closed channel (its sender dropped) would never send the list
+        assert!(session.link().rx.actions.has_changed().is_ok());
         let with = snapshot(&session.link(), None, true, &mut None);
         assert!(with.has_actions && !with.actions.is_empty());
         let mut sent = None;

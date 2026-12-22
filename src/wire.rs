@@ -2,6 +2,9 @@
 
 use crate::proto::v1::{TelemetryStreamResponse, TriggerableAction};
 
+/// Both sides are built from the same source, so a different version means an old page in the browser.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Connection status of the desktop app to the game, as `Update::status`.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the web client treats every unknown code as disconnected
 pub const DISCONNECTED: u32 = 0;
@@ -44,6 +47,9 @@ pub struct Update {
     /// What the session added up, counted on the desktop. Its log comes only with `Stats::has_log`.
     #[prost(message, optional, tag = "12")]
     pub stats: Option<crate::stats::Stats>,
+    /// `VERSION` of the desktop app; the web client reloads its page when it differs from its own.
+    #[prost(string, tag = "13")]
+    pub version: String,
 }
 
 impl Update {

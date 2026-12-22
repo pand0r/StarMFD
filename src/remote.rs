@@ -57,6 +57,17 @@ fn ws_url() -> String {
     format!("{}ws", dir.replacen("http", "ws", 1))
 }
 
+/// Loads the page again after the desktop app was updated: it serves the matching client. Only once
+/// per version, so a desktop app that embeds an old client causes no endless reloading.
+fn reload_for(version: &str) {
+    const KEY: &str = "reloaded_for";
+    let Some(window) = eframe::web_sys::window() else { return };
+    let Ok(Some(storage)) = window.session_storage() else { return };
+    if storage.get_item(KEY).ok().flatten().as_deref() != Some(version) && storage.set_item(KEY, version).is_ok() {
+        let _ = window.location().reload();
+    }
+}
+
 impl Session {
     pub fn connect(ctx: &egui::Context) -> Self {
         let s = Self {
@@ -91,6 +102,9 @@ impl Session {
                     WsEvent::Message(WsMessage::Binary(bytes)) => {
                         if let Ok(mut u) = Update::decode(bytes.as_slice()) {
                             st.last_msg = Instant::now();
+                            if u.version != wire::VERSION {
+                                reload_for(&u.version);
+                            }
                             st.results.extend(u.result.clone());
                             u.keep_actions(st.update.take());
                             st.update = Some(u);

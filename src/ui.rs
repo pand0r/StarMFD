@@ -1588,9 +1588,14 @@ const TAP_MS: u32 = 100;
 const CONFIRM_MS: u32 = 1_000;
 
 /// egui forgets a press after 0.8 s ("too long for a click"); tiles are held up to 10 s
-/// (hold-to-send, holdable actions), so the press must stay alive that long.
+/// (hold-to-send, holdable actions), so the press must stay alive that long. It also drops one that
+/// moves more than 6 points, which a resting finger does.
+// shortcut: 12 points is a guess, not tried on an iPad; raise it if holds still break off, lower it if scrolling presses tiles.
 fn long_presses(ctx: &egui::Context) {
-    ctx.options_mut(|o| o.input_options.max_click_duration = 11.0);
+    ctx.options_mut(|o| {
+        o.input_options.max_click_duration = 11.0;
+        o.input_options.max_click_dist = 12.0;
+    });
 }
 
 /// What a released press sends: `None` nothing, else the trigger with its hold. A tap on a holdable
@@ -2098,12 +2103,15 @@ mod tests {
         long_presses(&ctx);
         let pos = pos2(50.0, 50.0);
         let mut down = false;
-        // pressed at 0.05 s, still held at 1.45 s
+        // pressed at 0.05 s, the finger rolls by 10 points, still held at 1.45 s
         for i in 0..30 {
             let mut input = egui::RawInput { time: Some(i as f64 * 0.05), ..Default::default() };
             if i == 1 {
                 input.events.push(egui::Event::PointerMoved(pos));
                 input.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            if i == 10 {
+                input.events.push(egui::Event::PointerMoved(pos + vec2(10.0, 0.0)));
             }
             let mut out = ctx.run_ui(input, |ui| {
                 let r = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0));
