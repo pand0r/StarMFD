@@ -30,7 +30,7 @@
 | **🧭 Knows where you are** | On foot, EVA, pilot, driver, gunner, crew, mining, salvage or scanning – StarMFD detects the situation and brings up the matching pages: SELF, SOCIAL, LOG, PILOT, DRIVE, SHIP or VEHICLE, WEAPONS, IFCS, MINING, SALVAGE, SCAN. While you track a contract, a CONTRACT page joins them with its title, objective, client and time left. |
 | **👆 Touch to act** | Landing gear, power, lights, quantum, IFCS, doors, emotes … one tap sends the action to the game. Hold an emote for a second (or right-click it) to make it a favourite; favourites come first. Only actions the game allows are shown, and only when *you* press them. Self-destruct and eject are never offered. |
 | **🎨 Looks like your ship** | The colours and shapes follow the manufacturer of the vehicle you are sitting in – Aegis, Drake, Anvil, Origin, MISC, Argo and many more. On foot you get a neutral HUD look. |
-| **🖼️ Six themes** | Pick the look you like under ⚙ › *Display*: the HUD, a glass cockpit, a panel full of switches, bold liveries, or the ship's manual by day and by night. Each one arranges every page in its own way and still wears your ship's colours. |
+| **🖼️ Six themes** | Pick the look you like under ⚙ › *Display* › *Theme*: the HUD, a glass cockpit, a panel full of switches, bold liveries, or the ship's manual by day and by night. Each one arranges every page in its own way and still wears your ship's colours. [See them all](#-themes). |
 | **📟 Real instruments** | Shield faces, speed and altitude, compass, fuel bars, warning lamps, quantum spool, vitals rings and a calm heart-rate line – drawn live, not just numbers. |
 | **⏱️ Keeps count** | The tracked contract with its countdown and progress, what you earned this session and per hour, how long the fuel lasts at the current burn, and a log of where you went and what happened. Stall, empty boost, low oxygen and an overdose blink in the status bar; leaving an armistice zone or a new CrimeStat pops up over the panels. |
 | **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Switch pages with the tabs or a sideways swipe. Run several windows with their own profile on several monitors. |
@@ -51,12 +51,15 @@
   <sub><b>Portrait touch display</b> – one MFD, large tiles</sub>
 </p>
 
-### Themes
+## ◢ Themes
+
+Switch them any time under ⚙ › *Display* › *Theme*. Every picture shows the same two pages, each in a ship of another manufacturer.
 
 | | |
 |:---:|:---:|
-| <img src="docs/screenshots/theme-glass.png" alt="Theme Glass cockpit: compass rose with speed and altitude tapes in an Aegis ship"><br><sub>**Glass cockpit**</sub> | <img src="docs/screenshots/theme-console.png" alt="Theme Switch panel: dials, toggle switches and rockers in a Drake ship"><br><sub>**Switch panel**</sub> |
-| <img src="docs/screenshots/theme-livery.png" alt="Theme Livery: huge numbers on solid colour in a Crusader ship"><br><sub>**Livery**</sub> | <img src="docs/screenshots/theme-manual.png" alt="Theme Manual: technical drawings with dimension lines in an Origin ship"><br><sub>**Manual** – also as a dark night edition</sub> |
+| <img src="docs/screenshots/theme-hud.png" alt="Theme HUD: glowing frames, round gauges and large tiles in an Anvil ship"><br><sub>**HUD** – the look StarMFD starts with (Anvil)</sub> | <img src="docs/screenshots/theme-glass.png" alt="Theme Glass cockpit: compass rose with speed and altitude tapes in an Aegis ship"><br><sub>**Glass cockpit** – compass rose, speed and altitude tapes (Aegis)</sub> |
+| <img src="docs/screenshots/theme-console.png" alt="Theme Switch panel: dials, toggle switches and rockers in a Drake ship"><br><sub>**Switch panel** – dials, toggle switches, a gear lever (Drake)</sub> | <img src="docs/screenshots/theme-livery.png" alt="Theme Livery: huge numbers on solid colour in a Crusader ship"><br><sub>**Livery** – huge numbers on your ship's colours (Crusader)</sub> |
+| <img src="docs/screenshots/theme-manual.png" alt="Theme Manual (day): technical drawings with dimension lines in an Origin ship"><br><sub>**Manual (day)** – technical drawings and checklists (Origin)</sub> | <img src="docs/screenshots/theme-night.png" alt="Theme Manual (night): the same drawings on dark paper in an Esperia ship"><br><sub>**Manual (night)** – the same handbook on dark paper (Esperia)</sub> |
 
 ## ◢ Quick start
 
@@ -78,6 +81,7 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo mode* and 
 | | |
 |---|---|
 | Fullscreen | `F11`, the *FULLSCREEN* button, or start with `--fullscreen` |
+| Theme | ⚙ › *Display* › *Theme* |
 | MFDs per window | ⚙ › *Auto (1–3)* or *1* |
 | Server mode (iPad only) | ⚙ › *Server mode* or start with `--headless`: no MFDs on the PC, only the link, the QR code and the connected iPads |
 | Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position |

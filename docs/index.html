@@ -22,6 +22,11 @@
 <style>
 @font-face { font-family: Orb; src: url(fonts/Orbitron-Medium.ttf) format("truetype"); font-display: swap; }
 @font-face { font-family: Saira; src: url(fonts/SairaCondensed-SemiBold.ttf) format("truetype"); font-display: swap; }
+/* the type of the app's themes, for the section "Six themes" */
+@font-face { font-family: B612; src: url(fonts/B612-Bold.ttf) format("truetype"); font-display: swap; }
+@font-face { font-family: Park; src: url(fonts/NationalPark.ttf) format("truetype"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: SairaX; src: url(fonts/SairaExtraCondensed-ExtraBold.ttf) format("truetype"); font-display: swap; }
+@font-face { font-family: Barlow; src: url(fonts/BarlowSemiCondensed-Bold.ttf) format("truetype"); font-display: swap; }
 
 :root {
   --bg: #050A14; --panel: #0B1422; --line: #1C2A40;
@@ -75,7 +80,7 @@ nav.top .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
 nav.top .brand { font-family: Orb; font-size: 20px; letter-spacing: .14em; color: var(--text); text-decoration: none; margin-right: auto; display: flex; align-items: center; gap: 10px; }
 nav.top a.l { color: var(--dim); text-decoration: none; font-size: 17px; text-transform: uppercase; letter-spacing: .1em; }
 nav.top a.l:hover { color: var(--text); }
-@media (max-width: 760px) { nav.top a.l { display: none; } }
+@media (max-width: 900px) { nav.top a.l { display: none; } }
 
 /* ---------- buttons ---------- */
 .btn { --c: var(--blue); display: inline-flex; align-items: center; gap: 12px; padding: 16px 28px;
@@ -93,7 +98,7 @@ nav.top a.l:hover { color: var(--text); }
 
 /* ---------- hero ---------- */
 .hero { padding: 70px 0 30px; text-align: center; position: relative; }
-.hero::before { content: ""; position: absolute; left: 50%; top: 40px; width: 900px; height: 600px; translate: -50% 0; z-index: -1;
+.hero::before { content: ""; position: absolute; left: 50%; top: 40px; width: min(900px, 100vw); height: 600px; translate: -50% 0; z-index: -1;
   background: radial-gradient(closest-side, rgba(90,169,255,.22), transparent); animation: breathe 6s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: .55; } }
 .hero h1 { font-size: clamp(46px, 9vw, 104px); margin: 14px 0 6px; letter-spacing: .12em; text-shadow: 0 0 28px rgba(90,169,255,.55); }
@@ -180,6 +185,53 @@ nav.top a.l:hover { color: var(--text); }
 .bars i.off { opacity: .12; }
 .hint { color: var(--dim); font-size: 15px; margin-top: 10px; }
 
+/* ---------- themes ----------
+   One set of values per theme: ground, ink, sign, type, texture, corners. The whole panel wears the
+   chosen set, each button of the picker its own. Colours are taken from the screenshots. */
+[data-look] { --f: Orb; --z: 1; --ls: .01em; --tt: none; --r: 0px; --k: 0px; --tx: none; }
+[data-look="hud"] { --g: #08111C; --i: #D6F4FF; --a: #36FFD0; --ls: .08em; --tt: uppercase; --k: 1;
+  --tx: linear-gradient(rgba(54,255,208,.09) 1px, transparent 1px) 0 -1px / 40px 40px, linear-gradient(90deg, rgba(54,255,208,.09) 1px, transparent 1px) -1px 0 / 40px 40px; }
+[data-look="glass"] { --g: #131C1F; --i: #E9F8FB; --a: #63F6FF; --f: B612; --z: 1.05; --r: 1;
+  --tx: linear-gradient(180deg, transparent 20%, #33575E); }
+[data-look="console"] { --g: #C67A2B; --i: #0D0904; --a: #0D0904; --f: Park; --z: 1.15;
+  --screw: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='9' fill='%2315191B'/%3E%3Ccircle cx='10' cy='10' r='7.6' fill='%23AEB8BC'/%3E%3Cpath d='M4.5 13.5 15.5 6.5' stroke='%2315191B' stroke-width='2.4'/%3E%3C/svg%3E");
+  --tx: var(--screw) left 7px top 7px / var(--sc) no-repeat, var(--screw) right 7px top 7px / var(--sc) no-repeat, var(--screw) left 7px bottom 7px / var(--sc) no-repeat, var(--screw) right 7px bottom 7px / var(--sc) no-repeat, linear-gradient(180deg, rgba(255,255,255,.14), transparent 30%, rgba(0,0,0,.1)); }
+[data-look="livery"] { --g: #0084DD; --i: #050708; --a: #050708; --f: SairaX; --z: 1.6; --tt: uppercase;
+  --tx: linear-gradient(110deg, transparent 74%, #35A5F2 74% 82%, transparent 82% 84.5%, #35A5F2 84.5% 87%, transparent 87%); }
+[data-look="manual"], [data-look="night"] { --g: #DBE0E7; --i: #19242F; --a: #3F5E8C; --f: Barlow; --z: 1.2;
+  --tx: repeating-linear-gradient(90deg, var(--i) 0 1px, transparent 1px 50px) 0 0 / 100% 9px no-repeat, repeating-linear-gradient(90deg, var(--i) 0 1px, transparent 1px 10px) 0 0 / 100% 5px no-repeat; }
+[data-look="night"] { --g: #170B0D; --i: #FFF; --a: #FF3B55; }
+
+#themes { --sc: 20px; width: min(1480px, 100% - 24px); margin: 90px auto 50px; padding: 44px 0 40px; color: var(--i); background: var(--tx), var(--g);
+  border-radius: calc(var(--r) * 32px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--i) 30%, transparent); transition: background-color .5s, color .5s;
+  clip-path: polygon(calc(var(--k) * 44px) 0, 100% 0, 100% calc(100% - var(--k) * 44px), calc(100% - var(--k) * 44px) 100%, 0 100%, 0 calc(var(--k) * 44px)); }
+#themes h2, .look { font-family: var(--f), "Segoe UI", sans-serif; font-weight: 800; letter-spacing: var(--ls); text-transform: var(--tt); }
+#themes h2 { display: flex; align-items: flex-end; height: 64px; line-height: 1; font-size: calc(clamp(26px, 4vw, 40px) * var(--z)); }
+#themes h2::before { content: "◢"; font: 26px Orb; margin-right: .5em; color: var(--a); }
+#themes .lead, #themes .hint { color: inherit; margin: 0; }
+#themes :focus-visible { outline-color: var(--on); }
+.looks { --on: var(--i); display: grid; grid-template: "shot pick" auto "text text" auto / 1fr 290px; gap: 18px 30px; margin-top: 24px; }
+.shown { grid-area: shot; align-self: start; display: grid; box-shadow: 0 0 0 1px color-mix(in srgb, var(--i) 30%, transparent); }
+.shown img { grid-area: 1 / 1; display: block; width: 100%; height: auto; visibility: hidden; transition: visibility 0s .6s; }
+.shown img.show { visibility: visible; z-index: 1; transition: none; animation: put-on .6s cubic-bezier(.3,.7,.2,1); }
+@keyframes put-on { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
+.picker { grid-area: pick; display: grid; grid-auto-rows: 1fr; gap: 10px; }
+.look { --sc: 11px; min-height: 56px; padding: 6px 28px; border: 0; cursor: pointer; text-align: left; font-size: calc(19px * var(--z)); line-height: 1; color: var(--i); background: var(--tx), var(--g);
+  border-radius: calc(var(--r) * 12px); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--i) 45%, transparent); transition: transform .25s; }
+.look:hover { transform: translateX(-6px); }
+.look[aria-pressed="true"] { transform: translateX(-14px); outline: 3px solid var(--on); outline-offset: 3px; }
+.worn { grid-area: text; display: flex; justify-content: space-between; gap: 8px 40px; min-height: 60px; margin: 0; font-size: 21px; }
+.worn span:last-child { flex: none; font-size: 17px; line-height: 1.9; }
+@media (max-width: 900px) {
+  #themes .wrap { width: auto; padding: 0 18px; }
+  .looks { grid-template: "shot" auto "pick" auto "text" auto / 1fr; }
+  .picker { grid-template-columns: 1fr 1fr; }
+  .look { padding: 6px 18px; font-size: calc(16px * var(--z)); }
+  .look:hover, .look[aria-pressed="true"] { transform: none; }
+  .look[aria-pressed="true"] { outline-offset: 2px; }
+  .worn { flex-direction: column; min-height: 150px; }
+}
+
 /* ---------- gallery ---------- */
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 30px 0 18px; }
 .tab { font: 500 14px Orb, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); background: var(--panel); border: 1px solid var(--line);
@@ -196,8 +248,8 @@ nav.top a.l:hover { color: var(--text); }
 @media (max-width: 860px) { .stage figure { grid-template-columns: 1fr; } }
 
 /* ---------- steps ---------- */
-.steps { counter-reset: s; display: grid; gap: 18px; margin-top: 40px; }
-.step { display: grid; grid-template-columns: 84px 1fr; gap: 22px; padding: 26px; align-items: start; }
+.steps { counter-reset: s; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 40px; }
+.step { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 22px; padding: 26px; align-items: start; }
 .step::before { counter-increment: s; content: "0" counter(s); font: 500 40px Orb, sans-serif; color: var(--blue); text-shadow: 0 0 18px rgba(90,169,255,.6); line-height: 1; }
 .step p { margin: 6px 0 0; color: var(--dim); }
 .step b { color: var(--text); font-weight: inherit; }
@@ -246,6 +298,7 @@ footer p { margin: 6px 0; }
     <a class="brand" href="#"><svg width="26" height="26" viewBox="0 0 1254 1254" aria-hidden="true"><g fill="none" stroke="#0087ff"><path stroke-width="61" d="M528 1114 A497 497 0 0 1 144 510 M151 482 A497 497 0 0 1 887 203 M1055 374 A497 497 0 0 1 726 1114"/></g><path fill="#ffc233" d="M1025 105L1052 216 1157 243 1052 270 1025 375 998 270 893 243 998 216Z"/><path fill="#50afff" d="M627 294L935 950 627 822 319 950Z"/><path fill="#fff" d="M627 294L681 620 627 811 573 620Z"/></svg>StarMFD</a>
     <a class="l" href="#how">How it works</a>
     <a class="l" href="#features">Features</a>
+    <a class="l" href="#themes">Themes</a>
     <a class="l" href="#examples">Examples</a>
     <a class="l" href="#start">Get started</a>
     <a class="l" href="#faq">FAQ</a>
@@ -314,7 +367,7 @@ footer p { margin: 6px 0; }
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11V5a2 2 0 0 1 4 0v5l4.5 1a2 2 0 0 1 1.5 2.3L18 20H9.5L6 15a1.6 1.6 0 0 1 2.5-2L9 14"/></svg>
       <h3>Tap to act</h3><p>Landing gear, power, lights, doors, quantum drive, emotes and more – one tap. Dangerous buttons like self-destruct are never shown.</p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.4-1-2.4s.8-1.5 2-1.5H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/></svg>
-      <h3>Looks like your ship</h3><p>Colours and shapes change with the maker of the ship you sit in – Aegis, Drake, Anvil, Origin, MISC and many more. Six themes to choose from.</p></article>
+      <h3>Looks like your ship</h3><p>Colours and shapes change with the maker of the ship you sit in – Aegis, Drake, Anvil, Origin, MISC and many more. On top of that there are <a href="#themes">six themes</a> to choose from.</p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 16a8 8 0 1 1 16 0"/><path d="m12 16 4-5"/><path d="M3 20h18"/></svg>
       <h3>Real instruments</h3><p>Shields, speed, altitude, compass, fuel and how long it lasts, warning lamps, your heart rate and the contract countdown – drawn live, not just numbers.</p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="13" height="10" rx="1"/><rect x="15" y="8" width="7" height="12" rx="1.5"/><path d="M6 19h5"/></svg>
@@ -348,6 +401,21 @@ footer p { margin: 6px 0; }
       <button class="tile" data-t="ping"><span class="lbl">Radar</span><span class="val">PING</span></button>
       <div class="tile wide"><span class="lbl">Shield strength</span><div class="bars" id="bars"></div></div>
     </div>
+  </div>
+</section>
+
+<section id="themes" data-look="console">
+  <div class="wrap">
+    <div class="rv">
+      <h2>Six themes</h2>
+      <p class="lead">Every theme arranges all the screens in its own way and takes on the colours of the ship you sit in. Pick one, and this part of the page puts it on.</p>
+    </div>
+    <div class="looks rv">
+      <div class="shown"></div>
+      <div class="picker" role="group" aria-label="Theme"></div>
+      <p class="worn" aria-live="polite"></p>
+    </div>
+    <p class="hint">In the app you find them under ⚙ › Display › Theme. Change it on the PC, and your iPad follows.</p>
   </div>
 </section>
 
@@ -442,7 +510,7 @@ server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">CO
 <footer class="wrap">
   <p>This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.<br>
   Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of Cloud Imperium Games.</p>
-  <p><a href="https://github.com/pand0r/StarMFD">Source code on GitHub</a> · <a href="https://github.com/pand0r/StarMFD/blob/main/LICENSE">MIT License</a> · <a href="https://github.com/pand0r/StarMFD/issues">Help &amp; feedback</a> · Fonts: Orbitron, Saira Condensed (<a href="fonts/OFL.txt">OFL</a>)</p>
+  <p><a href="https://github.com/pand0r/StarMFD">Source code on GitHub</a> · <a href="https://github.com/pand0r/StarMFD/blob/main/LICENSE">MIT License</a> · <a href="https://github.com/pand0r/StarMFD/issues">Help &amp; feedback</a> · Fonts: Orbitron, Saira, B612, Barlow, National Park (<a href="fonts/OFL.txt">OFL</a>)</p>
 </footer>
 
 <script>
@@ -479,10 +547,6 @@ const shots = [
   ["Mining", "mining.png", 1280, 720, "Switch to mining mode and the mining screen moves to the front by itself. The colours follow the ship maker, here Argo."],
   ["Gunner", "gunner.png", 1280, 720, "In a turret seat you only get what a gunner needs: weapons, gimbal and fire modes."],
   ["Server watch", "server.png", 1600, 800, "The optional debug page (right) shows FPS, server FPS, ping, packet loss and frame times. When the server looks like it is about to crash, it says so – also in the status bar."],
-  ["Glass cockpit", "theme-glass.png", 1280, 720, "One of six themes: compass rose, speed and altitude tapes, like in a modern airliner."],
-  ["Switch panel", "theme-console.png", 1280, 720, "The same pages as real hardware: dials, toggle switches, a gear lever and a dot-matrix display."],
-  ["Livery", "theme-livery.png", 1280, 720, "Huge numbers on the colours of your ship. You can read it from across the room."],
-  ["Manual", "theme-manual.png", 1280, 720, "Technical drawings and checklists, as if torn from the ship's handbook. There is a dark edition for the night too."],
   ["Touch screen", "touch.png", 600, 900, "On a narrow portrait screen or a tablet StarMFD shows one large screen with big buttons."],
 ];
 const tabs = document.querySelector(".tabs"), stage = document.querySelector(".stage");
@@ -506,6 +570,32 @@ function show(i, user) {
   if (!user) timer = setInterval(() => show((cur + 1) % shots.length), 6000); // auto-cycle until the visitor picks one
 }
 show(0);
+
+// Themes: picture theme-<id>.png, name as in the app, the ship it is shown in, text.
+const looks = [
+  ["hud", "HUD", "an Anvil", "The look StarMFD starts with: glowing frames, round gauges and large, plain buttons."],
+  ["glass", "Glass cockpit", "an Aegis", "A compass rose between speed and altitude tapes, calm and tidy like the screens of a modern airliner."],
+  ["console", "Switch panel", "a Drake", "Looks like real hardware: dials, toggle switches, a gear lever and a dot-matrix display. Every ship maker has its own paint."],
+  ["livery", "Livery", "a Crusader", "Huge numbers on the colours of your ship. You can read them from across the room."],
+  ["manual", "Manual (day)", "an Origin", "Technical drawings, numbered parts and checklists, as if torn from the ship's handbook. The pages turn like in a book."],
+  ["night", "Manual (night)", "an Esperia", "The same handbook on dark paper, for playing with the lights off."],
+];
+const themes = document.getElementById("themes"), shown = themes.querySelector(".shown"), picker = themes.querySelector(".picker");
+function wear(id) {
+  const [, , ship, text] = looks.find(l => l[0] === id);
+  themes.dataset.look = id;
+  shown.querySelectorAll("img").forEach(m => m.classList.toggle("show", m.dataset.id === id));
+  picker.querySelectorAll(".look").forEach(b => b.setAttribute("aria-pressed", b.dataset.look === id));
+  themes.querySelector(".worn").innerHTML = `<span>${text}</span><span>Shown in ${ship} ship</span>`;
+}
+looks.forEach(([id, name, ship]) => {
+  shown.insertAdjacentHTML("beforeend", `<img data-id="${id}" src="screenshots/theme-${id}.png" width="1280" height="720" alt="Theme ${name}: pilot and ship screen in ${ship} ship" loading="lazy">`);
+  const b = document.createElement("button");
+  b.className = "look"; b.type = "button"; b.textContent = name; b.dataset.look = id;
+  b.onclick = () => wear(id);
+  picker.append(b);
+});
+wear(themes.dataset.look);
 
 // Mini MFD demo: colours are the app's maker themes (bg, primary, accent, text, corner).
 const makers = {

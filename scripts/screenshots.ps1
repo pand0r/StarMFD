@@ -21,10 +21,12 @@ $shots = @(
     # the crash warning needs about 20 s of bad server values before it shows
     @("server.png", 1600, 800,  10,       "Drake Interplanetary", $true,  $false,    25),
     # one per theme; the last column is the skin's id
+    @("theme-hud.png",     1280, 720, 2,  "Anvil Aerospace",      $false, $false,    5, "classic"),
     @("theme-glass.png",   1280, 720, 2,  "Aegis Dynamics",       $false, $false,    5, "glass"),
     @("theme-console.png", 1280, 720, 2,  "Drake Interplanetary", $false, $false,    5, "console"),
     @("theme-livery.png",  1280, 720, 2,  "Crusader Industries",  $false, $false,    5, "livery"),
-    @("theme-manual.png",  1280, 720, 2,  "Origin Jumpworks",     $false, $false,    5, "manual")
+    @("theme-manual.png",  1280, 720, 2,  "Origin Jumpworks",     $false, $false,    5, "manual"),
+    @("theme-night.png",   1280, 720, 2,  "Esperia",              $false, $false,    5, "manual-night")
 )
 
 $root = Split-Path $PSScriptRoot -Parent
@@ -51,6 +53,7 @@ foreach ($shot in $shots) {
 
     $env:SHOT_SCENARIO = "$scenario"
     $env:SHOT_MAKER = $maker
+    $env:SHOT_FLYING = "1"
     $env:SHOT_THEME = if ($theme) { $theme } else { "classic" }
     if ($debug) { $env:SHOT_DEBUG = "1" } else { Remove-Item Env:SHOT_DEBUG -ErrorAction SilentlyContinue }
     if ($one) { $env:SHOT_ONE = "1" } else { Remove-Item Env:SHOT_ONE -ErrorAction SilentlyContinue }
@@ -87,7 +90,7 @@ foreach ($shot in $shots) {
     Stop-Process -Id $proc.Id -Force
     "saved docs/screenshots/$file"
 }
-Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE -ErrorAction SilentlyContinue
+Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_FLYING, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE -ErrorAction SilentlyContinue
 
 # The share preview embeds pilot.png.
 if ($Only.Count -eq 0 -or $Only -contains "pilot") {

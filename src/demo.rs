@@ -83,7 +83,8 @@ pub struct Sim {
 
 /// Screenshot switch `SHOT_<key>` from the environment, set by `scripts/screenshots.ps1`: start
 /// scenario (`SCENARIO`, index into `Scenario::ALL`), manufacturer (`MAKER`), theme (`THEME`, a skin's id), debug page shown
-/// and in front on the third panel (`DEBUG`), one panel (`ONE`). Debug builds only.
+/// and in front on the third panel (`DEBUG`), one panel (`ONE`), gear up so a ship flies instead of standing (`FLYING`).
+/// Debug builds only.
 pub fn shot(key: &str) -> Option<String> {
     if cfg!(debug_assertions) { std::env::var(format!("SHOT_{key}")).ok() } else { None }
 }
@@ -96,7 +97,7 @@ impl Sim {
             last_scenario: None,
             scenario_at: 0,
             seq: 0,
-            gear: true,
+            gear: shot("FLYING").is_none(),
             gear_at: 0,
             nav_at: 0,
             lights: false,

@@ -159,6 +159,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - The update does not use `self-replace` (inside `self_update`): its helper, a copy of the exe under a random name that deletes itself, made Bitdefender's behaviour monitor quarantine the whole app (`Atc4.Detection`, 0.3.0). `self_update` downloads to `starmfd.new.exe` instead (`bin_install_path`), then `update::swap` renames the running exe to `starmfd.old.exe` and the new one into place. `update::sweep` removes the parked exe at a later start, and the `.starmfd.<random>.__selfdelete__.exe` leftovers of older versions. Whether Bitdefender accepts this is untested (first real run: the update from 0.3.1).
 - The exe is not signed (SmartScreen notice on first start).
 - Website (GitHub Pages from `main` › `/docs`): `docs/index.html`, one static file for beginners, reusing `docs/screenshots/` and a copy of the OFL fonts in `docs/fonts/`. The share preview `docs/social.png` (1200 × 630) is rendered from `docs/social.html` with headless Edge (command in its header). The download buttons ask the GitHub API for the latest release (button: installer, `a.dl-zip` links: portable zip) and fall back to `/releases/latest`, so a release needs no page edit. Feature changes go into README and the page.
+  - Section "Six themes": the panel wears the theme picked in it. One set of CSS values per theme (`[data-look]`) dresses the panel and its button in the picker; a new theme needs such a set, a line in `looks`, its font in `docs/fonts/` and a `theme-<id>.png`.
 - README and website images: `docs/screenshots/` (see "Screenshots" below), banner `docs/banner.svg` (Orbitron embedded).
 
 ## Screenshots (README and website)
@@ -181,15 +182,17 @@ pwsh scripts/screenshots.ps1
 | `server.png` | 1600 × 800 | Server crash, Drake, debug page on the third panel | README gallery, website gallery |
 | `touch.png` | 600 × 900 | Pilot, Aegis, one panel, portrait | README, website gallery |
 | `ipad.png` | 768 × 1024 | On foot, one panel, iPad format | website, "Use your iPad" |
-| `theme-glass.png` | 1280 × 720 | Pilot, Aegis, theme Glass cockpit | README themes, website gallery |
-| `theme-console.png` | 1280 × 720 | Pilot, Drake, theme Switch panel | README themes, website gallery |
-| `theme-livery.png` | 1280 × 720 | Pilot, Crusader, theme Livery | README themes, website gallery |
-| `theme-manual.png` | 1280 × 720 | Pilot, Origin, theme Manual (day) | README themes, website gallery |
+| `theme-hud.png` | 1280 × 720 | Pilot, Anvil, theme HUD | README themes, website "Six themes" |
+| `theme-glass.png` | 1280 × 720 | Pilot, Aegis, theme Glass cockpit | README themes, website "Six themes" |
+| `theme-console.png` | 1280 × 720 | Pilot, Drake, theme Switch panel | README themes, website "Six themes" |
+| `theme-livery.png` | 1280 × 720 | Pilot, Crusader, theme Livery | README themes, website "Six themes" |
+| `theme-manual.png` | 1280 × 720 | Pilot, Origin, theme Manual (day) | README themes, website "Six themes" |
+| `theme-night.png` | 1280 × 720 | Pilot, Esperia, theme Manual (night) | README themes, website "Six themes" |
 
 - `docs/social.png` (share preview) embeds `pilot.png`; the script renders it again with headless Edge.
-- Keep file names and sizes: `docs/index.html` has width and height of every image in its markup (hero, iPad, gallery list `shots`).
+- Keep file names and sizes: `docs/index.html` has width and height of every image in its markup (hero, iPad, gallery list `shots`, themes list `looks`).
 - A new screenshot needs a line in the script, a row here, and its place in `README.md` and/or `docs/index.html`.
-- The script sets the state through `SHOT_*` environment switches (`demo::shot`): start scenario, manufacturer, theme, debug page shown and in front on the third panel, one panel. They exist in debug builds only. A state they cannot reach (open settings, a pressed tile) still needs a temporary change in code.
+- The script sets the state through `SHOT_*` environment switches (`demo::shot`): start scenario, manufacturer, theme, debug page shown and in front on the third panel, one panel, gear up (`SHOT_FLYING`, on in every shot: a ship with its gear down counts as landed, so all speed readouts would show 0). They exist in debug builds only. A state they cannot reach (open settings, a pressed tile) still needs a temporary change in code.
 - `ipad.png` is the desktop app in iPad format, not the web client: same UI code, but it shows the FULLSCREEN button the web client lacks.
 
 ## Workflow and pitfalls (Windows)
