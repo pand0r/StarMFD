@@ -2,7 +2,6 @@
 
 use crate::proto::v1::{
     ActorCrewRole, ActorLocomotionState, ActorOperatorMode, GameState, TelemetryStreamResponse,
-    VehicleType,
 };
 
 use crate::pages::PageId;
@@ -24,14 +23,14 @@ pub enum Context {
 impl Context {
     pub fn label(self) -> &'static str {
         match self {
-            Context::Offline => "OFFLINE",
-            Context::Menu => "MENU",
-            Context::OnFoot => "ON FOOT",
+            Context::Offline => "Offline",
+            Context::Menu => "Menu",
+            Context::OnFoot => "On foot",
             Context::Eva => "EVA",
-            Context::Pilot => "PILOT",
-            Context::Driver => "DRIVER",
-            Context::Gunner => "GUNNER",
-            Context::Crew => "CREW",
+            Context::Pilot => "Pilot",
+            Context::Driver => "Driver",
+            Context::Gunner => "Gunner",
+            Context::Crew => "Crew",
         }
     }
 }
@@ -47,23 +46,13 @@ pub fn context(frame: Option<&Frame>) -> Context {
     if !in_game {
         return Context::Menu;
     }
-    let vehicle_type = frame
-        .vehicle
-        .as_ref()
-        .and_then(|v| v.state.as_ref())
-        .map(|v| v.r#type());
     match state.locomotion() {
         ActorLocomotionState::Eva => Context::Eva,
         ActorLocomotionState::Seated => {
             if frame.turret.is_some() || state.crew_role() == ActorCrewRole::Gunner {
                 Context::Gunner
             } else if state.crew_role() == ActorCrewRole::Pilot {
-                match vehicle_type {
-                    Some(VehicleType::Ground | VehicleType::Gravlev | VehicleType::Boat) => {
-                        Context::Driver
-                    }
-                    _ => Context::Pilot,
-                }
+                if crate::pages::ground(frame) { Context::Driver } else { Context::Pilot }
             } else if state.crew_role() == ActorCrewRole::Crew {
                 Context::Crew
             } else {
@@ -112,7 +101,7 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
 pub mod tests {
     use super::*;
     use crate::proto::v1::{
-        ActorFrame, ActorState, GameFrame, TurretFrame, VehicleFrame, VehicleState,
+        ActorFrame, ActorState, GameFrame, TurretFrame, VehicleFrame, VehicleState, VehicleType,
     };
 
     pub fn frame(
@@ -175,6 +164,17 @@ pub mod tests {
         ];
         for (f, want) in cases {
             assert_eq!(pages(Some(&f)), want, "{:?}", context(Some(&f)));
+        }
+    }
+
+    #[test]
+    fn a_ground_vehicle_is_no_ship() {
+        let title = |role, kind| Ship.title(Some(&frame(L::Seated, role, Some(kind))));
+        assert_eq!(title(R::Pilot, VehicleType::Spaceship), "Ship");
+        for role in [R::Pilot, R::Gunner, R::Crew] {
+            for kind in [VehicleType::Ground, VehicleType::Gravlev, VehicleType::Boat] {
+                assert_eq!(title(role, kind), "Vehicle");
+            }
         }
     }
 

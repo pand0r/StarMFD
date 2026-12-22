@@ -1,16 +1,28 @@
 //! UI language. Texts are written in English in the code; `tr` gives the German text when
-//! German is selected. Unknown texts (names from the game, missing entries) pass through unchanged.
+//! German is selected. Texts are in natural case; a skin that writes in capitals does that itself
+//! (`Theme::word`). Unknown texts (names from the game, missing entries) pass through unchanged.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(test))]
 static GERMAN: AtomicBool = AtomicBool::new(false);
+// tests run side by side: each thread has a language of its own
+#[cfg(test)]
+thread_local!(static GERMAN: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false))));
+
+fn flag() -> &'static AtomicBool {
+    #[cfg(not(test))]
+    return &GERMAN;
+    #[cfg(test)]
+    GERMAN.with(|g| *g)
+}
 
 pub fn set_german(on: bool) {
-    GERMAN.store(on, Ordering::Relaxed);
+    flag().store(on, Ordering::Relaxed);
 }
 
 pub fn is_german() -> bool {
-    GERMAN.load(Ordering::Relaxed)
+    flag().load(Ordering::Relaxed)
 }
 
 pub fn tr(en: &str) -> &str {
@@ -23,53 +35,45 @@ pub fn tr(en: &str) -> &str {
 fn german(en: &str) -> Option<&'static str> {
     Some(match en {
         // pages and situations
-        "SOCIAL" => "SOZIAL",
-        "DRIVE" => "FAHRT",
-        "SHIP" => "SCHIFF",
-        "LOG" => "LOGBUCH",
-        "WEAPONS" => "WAFFEN",
-        "GROUP" => "GRUPPE",
-        "MENU" => "MENÜ",
-        "ON FOOT" => "ZU FUSS",
-        "DRIVER" => "FAHRER",
-        "GUNNER" => "SCHÜTZE",
+        "Social" => "Sozial",
+        "Ship" => "Schiff",
+        "Group" => "Gruppe",
+        "Menu" => "Menü",
+        "Driver" => "Fahrer",
         // values
-        "ON" => "AN",
-        "OFF" => "AUS",
-        "DEPLOYING" => "FÄHRT AUS",
-        "RETRACTING" => "FÄHRT EIN",
-        "UP" => "EINGEFAHREN",
-        "DOWN" => "AUSGEFAHREN",
-        "RETRACTED" => "EINGEFAHREN",
-        "DEPLOYED" => "AUSGEFAHREN",
-        "OPEN" => "OFFEN",
-        "CLOSED" => "ZU",
-        "LOCKED" => "VERRIEGELT",
-        "UNLOCKED" => "ENTRIEGELT",
-        "FREE" => "FREI",
-        "COUPLED" => "GEKOPPELT",
-        "DECOUPLED" => "ENTKOPPELT",
-        "YES" => "JA",
-        "NO" => "NEIN",
+        "On" => "An",
+        "Off" => "Aus",
+        "Deploying" => "Fährt aus",
+        "Retracting" => "Fährt ein",
+        "Up" => "Eingefahren",
+        "Down" => "Ausgefahren",
+        "Retracted" => "Eingefahren",
+        "Deployed" => "Ausgefahren",
+        "Open" => "Offen",
+        "Closed" => "Zu",
+        "Locked" => "Verriegelt",
+        "Unlocked" => "Entriegelt",
+        "Free" => "Frei",
+        "Coupled" => "Gekoppelt",
+        "Decoupled" => "Entkoppelt",
+        "Yes" => "Ja",
+        "No" => "Nein",
         "Power off" => "Ausschalten",
-        "STARTING …" => "ZÜNDUNG …",
-        "SHUTTING DOWN …" => "FÄHRT HERUNTER …",
-        "FLIGHT" => "FLUG",
-        "COMBAT" => "KAMPF",
-        "MISSILES" => "RAKETEN",
-        "REFUEL" => "TANKEN",
-        "READY" => "BEREIT",
-        "ALIGNING" => "AUSRICHTEN",
-        "TRAVELLING" => "SPRUNG",
-        "CAL" => "KAL",
-        "HULL" => "HÜLLE",
-        "HEALTH" => "GESUNDHEIT",
-        "THIRST" => "DURST",
-        "REACTOR" => "REAKTOR",
-        "ENGINES" => "ANTRIEB",
-        "COOLERS" => "KÜHLER",
-        "LIFE" => "LEBEN",
-        "SHIELD-G" => "SCHILD-G",
+        "Starting …" => "Zündung …",
+        "Shutting down …" => "Fährt herunter …",
+        "Combat" => "Kampf",
+        "Missiles" => "Raketen",
+        "Refuel" => "Tanken",
+        "Ready" => "Bereit",
+        "Aligning" => "Ausrichten",
+        "Travelling" => "Sprung",
+        "Cal" => "Kal",
+        "Health" => "Gesundheit",
+        "Thirst" => "Durst",
+        "Reactor" => "Reaktor",
+        "Engines" => "Antrieb",
+        "Coolers" => "Kühler",
+        "Life" => "Leben",
         "E" => "O",
         // tiles
         "Shields" => "Schilde",
@@ -87,12 +91,12 @@ fn german(en: &str) -> Option<&'static str> {
         "Thrusters" => "Triebwerke",
         "Weapons" => "Waffen",
         "Doors" => "Türen",
-        "SENT" => "GESENDET",
-        "BLOCKED" => "BLOCKIERT",
-        "TOO FAST" => "ZU SCHNELL",
-        "NOT ACTIVE" => "NICHT AKTIV",
-        "ERROR" => "FEHLER",
-        "Door lock" => "Türverriegelung",
+        "Sent" => "Gesendet",
+        "Blocked" => "Blockiert",
+        "Too fast" => "Zu schnell",
+        "Not active" => "Nicht aktiv",
+        "Error" => "Fehler",
+        "Door lock" => "Türschloss",
         "Lock ports" => "Ports sperren",
         "Night vision" => "Restlicht",
         "Staggered" => "Gestaffelt",
@@ -117,12 +121,10 @@ fn german(en: &str) -> Option<&'static str> {
         "MILD" => "LEICHT",
         "INTOXICATED" => "BERAUSCHT",
         "OVERDOSE" => "ÜBERDOSIS",
-        "LANDED" => "GELANDET",
+        "Landed" => "Gelandet",
         "BOOST EMPTY" => "BOOST LEER",
         "O2 LOW" => "O2 NIEDRIG",
-        // log page
-        // contract page
-        "CONTRACT" => "AUFTRAG",
+        // log and contract page
         "Contract" => "Auftrag",
         "Objective" => "Ziel",
         "Client" => "Auftraggeber",
@@ -191,16 +193,15 @@ fn german(en: &str) -> Option<&'static str> {
         "Tractor +" => "Traktor +",
         "Tractor -" => "Traktor -",
         "Scan mode" => "Scan-Modus",
-        "Scan" => "Scannen",
         "Focus +" => "Fokus +",
         "Focus -" => "Fokus -",
         // status bar, overlay, status page
-        "CONNECTED" => "VERBUNDEN",
-        "CONNECTING …" => "VERBINDE …",
-        "WRONG PASSPHRASE" => "PASSPHRASE FALSCH",
-        "DISCONNECTED" => "GETRENNT",
-        "FULLSCREEN" => "VOLLBILD",
-        "WINDOW" => "FENSTER",
+        "Connected" => "Verbunden",
+        "Connecting …" => "Verbinde …",
+        "Wrong passphrase" => "Passphrase falsch",
+        "Disconnected" => "Getrennt",
+        "Fullscreen" => "Vollbild",
+        "Window" => "Fenster",
         "DEAD" => "TOT",
         "DOWNED" => "BEWUSSTLOS",
         "No data" => "Keine Daten",
@@ -217,10 +218,10 @@ fn german(en: &str) -> Option<&'static str> {
             "Passphrase unter Options > Comms, FOIP, VR & Head Tracking kopieren und in StarMFD auf dem PC über ⚙ eintragen."
         }
         "Try it without the game:" => "Ohne Spiel ausprobieren:",
-        "START DEMO" => "DEMO STARTEN",
-        "COPY" => "KOPIEREN",
-        "COPIED" => "KOPIERT",
-        "ACTIONS OFF" => "AKTIONEN AUS",
+        "Start demo" => "Demo starten",
+        "Copy" => "Kopieren",
+        "Copied" => "Kopiert",
+        "Actions off" => "Aktionen aus",
         "The game offers no actions, so the buttons are hidden. Allow them in user.cfg:" => {
             "Das Spiel bietet keine Aktionen an, deshalb fehlen die Tasten. In user.cfg erlauben:"
         }
@@ -235,7 +236,6 @@ fn german(en: &str) -> Option<&'static str> {
         // server mode
         "Server mode" => "Servermodus",
         "no MFDs here, only serve the iPad" => "keine MFDs hier, nur das iPad versorgen",
-        "SERVER MODE" => "SERVERMODUS",
         "The MFDs are shown on the iPad." => "Die MFDs erscheinen auf dem iPad.",
         "Show MFDs here" => "MFDs hier zeigen",
         // settings and demo
@@ -258,8 +258,10 @@ fn german(en: &str) -> Option<&'static str> {
             "Mehrere Fenster: StarMFD mit --profile <name> erneut starten."
         }
         "On foot" => "Zu Fuß",
-        "Pilot (ship)" => "Pilot (Schiff)",
+        "Pilot (atmosphere)" => "Pilot (Atmosphäre)",
+        "Pilot (space)" => "Pilot (Weltall)",
         "Ground vehicle" => "Bodenfahrzeug",
+        "Hover bike" => "Schwebebike",
         "Gunner" => "Schütze",
         "Dead" => "Tot",
         // debug
@@ -268,10 +270,10 @@ fn german(en: &str) -> Option<&'static str> {
         "Frame times" => "Frame-Zeiten",
         "hitches" => "Hänger",
         "Loss" => "Verlust",
-        "STRAINED" => "UNTER LAST",
-        "CRASH SUSPECTED" => "CRASH-VERDACHT",
-        "SERVER: STRAINED" => "SERVER: UNTER LAST",
-        "SERVER: CRASH SUSPECTED" => "SERVER: CRASH-VERDACHT",
+        "Strained" => "Unter Last",
+        "Crash suspected" => "Crash-Verdacht",
+        "Server: strained" => "Server: unter Last",
+        "Server: crash suspected" => "Server: Crash-Verdacht",
         "Server reports no new values" => "Server meldet keine neuen Werte",
         "Server FPS near 0 for seconds" => "Server-FPS seit Sekunden nahe 0",
         "Hardly any data from the server" => "Kaum Daten vom Server",
@@ -291,18 +293,49 @@ fn german(en: &str) -> Option<&'static str> {
         "show (FPS, server, network)" => "anzeigen (FPS, Server, Netzwerk)",
         "Smooth Motion on (FPS × 2)" => "Smooth Motion aktiv (FPS × 2)",
         "Server crash" => "Server-Crash",
-        "RESTART" => "NEU STARTEN",
-        "UPDATE FAILED" => "UPDATE FEHLGESCHLAGEN",
+        "Restart" => "Neu starten",
+        "Update failed" => "Update fehlgeschlagen",
         "check at startup" => "beim Start suchen",
         "New in" => "Neu in",
-        "HOLD 1 S" => "1 S HALTEN",
-        "HOLD …" => "HALTEN …",
-        "RELEASE" => "LOSLASSEN",
-        "FAVOURITE" => "FAVORIT",
-        "FAVOURITE …" => "FAVORIT …",
-        "REMOVED" => "ENTFERNT",
+        "Hold 1 s" => "1 s halten",
+        "Hold …" => "Halten …",
+        "Release" => "Loslassen",
+        "Favourite" => "Favorit",
+        "Favourite …" => "Favorit …",
+        "Removed" => "Entfernt",
         "Add to favourites" => "Zu Favoriten hinzufügen",
         "Remove from favourites" => "Aus Favoriten entfernen",
+        // names and words only some themes show
+        "Glass cockpit" => "Glascockpit",
+        "Switch panel" => "Schaltpult",
+        "Livery" => "Lackierung",
+        "Manual (day)" => "Handbuch (Tag)",
+        "Manual (night)" => "Handbuch (Nacht)",
+        "Assistance" => "Assistenz",
+        "Speed" => "Tempo",
+        "Compensation" => "Ausgleich",
+        "Modules" => "Module",
+        "Cargo" => "Fracht",
+        "Tool" => "Werkzeug",
+        "Heads" => "Köpfe",
+        "Beam" => "Strahl",
+        "Tractor beam" => "Traktorstrahl",
+        "Front" => "Bug",
+        "Back" => "Heck",
+        "Left" => "Links",
+        "Right" => "Rechts",
+        "Hydrogen" => "Wasserstoff",
+        "Altitude" => "Höhe",
+        "Climb" => "Steigen",
+        "Air" => "Luft",
+        "Life support" => "Lebenserhaltung",
+        "Pulse, bpm" => "Puls, bpm",
+        "Loading" => "Lädt",
+        "Designation" => "Bezeichnung",
+        "State" => "Zustand",
+        "Fig." => "Abb.",
+        "Ago" => "Vor",
+        "Entry" => "Eintrag",
         "New address" => "Neue Adresse",
         "Every device with the old address loses access, home-screen icons included." => {
             "Jedes Gerät mit der alten Adresse verliert den Zugriff, auch Icons auf dem Home-Bildschirm."

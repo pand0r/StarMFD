@@ -15,9 +15,10 @@ cig-oss/sc-stardeck-plugin (tools/sc-icons), renamed and recoloured, under the
 licence in assets/icons/LICENSE.md (also LICENSES/LicenseRef-CIG-Assets.txt).
 No CIG logos or trademarks are included.
 
-assets/fonts/ contains Orbitron and Saira Condensed under the SIL Open Font
-License 1.1 (assets/fonts/OFL.txt, also LICENSES/OFL-1.1.txt). Both fonts are
-embedded in the exe and the web client.
+assets/fonts/ contains Orbitron, Saira Condensed, Saira Extra Condensed, B612,
+Barlow Semi Condensed, Doto and National Park under the SIL Open Font License
+1.1 (assets/fonts/OFL.txt, also LICENSES/OFL-1.1.txt). The fonts are embedded
+in the exe and the web client.
 
 Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of
 Cloud Imperium Games. StarMFD is unofficial and independent. It is neither

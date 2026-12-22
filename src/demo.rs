@@ -8,7 +8,9 @@ pub enum Scenario {
     OnFoot,
     Eva,
     Pilot,
+    Space,
     Ground,
+    Hover,
     Gunner,
     Mining,
     Salvage,
@@ -17,11 +19,13 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 9] = [
+    pub const ALL: [Scenario; 11] = [
         Scenario::OnFoot,
         Scenario::Eva,
         Scenario::Pilot,
+        Scenario::Space,
         Scenario::Ground,
+        Scenario::Hover,
         Scenario::Gunner,
         Scenario::Mining,
         Scenario::Salvage,
@@ -33,8 +37,10 @@ impl Scenario {
         match self {
             Scenario::OnFoot => "On foot",
             Scenario::Eva => "EVA",
-            Scenario::Pilot => "Pilot (ship)",
+            Scenario::Pilot => "Pilot (atmosphere)",
+            Scenario::Space => "Pilot (space)",
             Scenario::Ground => "Ground vehicle",
+            Scenario::Hover => "Hover bike",
             Scenario::Gunner => "Gunner",
             Scenario::Mining => "Mining",
             Scenario::Salvage => "Salvage",
@@ -63,6 +69,8 @@ pub struct Sim {
     /// Pending ship start / shutdown: (frame of the press, target state).
     power_switch: Option<(u64, bool)>,
     nav: bool,
+    /// What NAV mode adds to the speed, in m/s: it builds up once the mode is spooled.
+    dash: f32,
     coupled: bool,
     esp: bool,
     gsafe: bool,
@@ -74,7 +82,7 @@ pub struct Sim {
 }
 
 /// Screenshot switch `SHOT_<key>` from the environment, set by `scripts/screenshots.ps1`: start
-/// scenario (`SCENARIO`, index into `Scenario::ALL`), manufacturer (`MAKER`), debug page shown
+/// scenario (`SCENARIO`, index into `Scenario::ALL`), manufacturer (`MAKER`), theme (`THEME`, a skin's id), debug page shown
 /// and in front on the third panel (`DEBUG`), one panel (`ONE`). Debug builds only.
 pub fn shot(key: &str) -> Option<String> {
     if cfg!(debug_assertions) { std::env::var(format!("SHOT_{key}")).ok() } else { None }
@@ -95,6 +103,7 @@ impl Sim {
             power: [true; 4],
             power_switch: None,
             nav: false,
+            dash: 0.0,
             coupled: true,
             esp: true,
             gsafe: true,
@@ -196,6 +205,7 @@ impl Sim {
         let t = self.seq as f32 * 0.05;
         let wave = |period: f32| (t * std::f32::consts::TAU / period).sin() * 0.5 + 0.5;
         let s = self.scenario;
+        let space = s == Scenario::Space;
 
         let mut events = vec![];
         if self.last_scenario != Some(s) {
@@ -209,7 +219,7 @@ impl Sim {
             self.scenario_at = self.seq;
         }
 
-        let seated = matches!(s, Scenario::Pilot | Scenario::Ground | Scenario::Gunner | Scenario::Mining | Scenario::Salvage | Scenario::ServerCrash);
+        let seated = matches!(s, Scenario::Pilot | Scenario::Space | Scenario::Ground | Scenario::Hover | Scenario::Gunner | Scenario::Mining | Scenario::Salvage | Scenario::ServerCrash);
         let (role, mode) = match s {
             Scenario::Gunner => (ActorCrewRole::Gunner, Some(ActorOperatorMode::Turret)),
             Scenario::Mining => (ActorCrewRole::Pilot, Some(ActorOperatorMode::Mining)),
@@ -245,7 +255,7 @@ impl Sim {
                 uec_balance: 1_284_310 + (self.seq / 200) as i64 * 1_500,
                 operator_mode: mode.map(|m| m as i32),
                 location: Some(ActorLocation {
-                    hierarchy: vec![name("Stanton"), name("Hurston"), name("Lorville")],
+                    hierarchy: ["Stanton", "Hurston", "Lorville"][..if space { 2 } else { 3 }].iter().map(|n| name(n)).collect(),
                     jurisdiction: Some(name("Hurston Dynamics")),
                     armistice_zone: s == Scenario::OnFoot,
                 }),
@@ -266,7 +276,7 @@ impl Sim {
                 player_name: "Demo".into(),
             }),
             environment: Some(ActorEnvironment {
-                external_temperature: if s == Scenario::Eva { -170.0 } else { 24.0 },
+                external_temperature: if s == Scenario::Eva || space { -170.0 } else { 24.0 },
                 ambient_radiation_rate: 0.02,
                 breathable_atmosphere: s == Scenario::OnFoot,
             }),
@@ -281,14 +291,24 @@ impl Sim {
         };
         let av = |on: bool| Some(Availability { enabled: true, active: on });
         let on = |action: &str, default: bool| default != self.toggled.contains(action);
-        let ground = s == Scenario::Ground;
-        let speed = if self.gear { 0.0 } else { 180.0 + 120.0 * wave(20.0) };
+        let ground = matches!(s, Scenario::Ground | Scenario::Hover);
+        let spooled = self.nav_at == 0 || self.seq - self.nav_at >= 40;
+        // in space there is no ground to stand on, whatever the gear does
+        let landed = self.gear && !space && !ground;
+        let dash = if self.nav && spooled && !ground && !landed { 650.0 } else { 0.0 };
+        self.dash += (dash - self.dash).clamp(-7.0, 7.0);
+        let speed = match (landed, ground) {
+            (true, _) => 0.0,
+            (_, true) => 14.0 + 20.0 * wave(20.0),
+            _ => 180.0 + 120.0 * wave(20.0) + self.dash,
+        };
 
         let vehicle = seated.then(|| VehicleFrame {
             state: Some(VehicleState {
                 // the mining and salvage mode buttons go by the ship's name (`pages::fits`)
                 name: match s {
-                    _ if ground => "Demo vehicle",
+                    Scenario::Ground => "Demo vehicle",
+                    Scenario::Hover => "Demo bike",
                     Scenario::Mining => "Demo Prospector",
                     Scenario::Salvage => "Demo Vulture",
                     _ => "Demo ship",
@@ -296,7 +316,11 @@ impl Sim {
                 .into(),
                 class_name: String::new(),
                 manufacturer: self.manufacturer.clone(),
-                r#type: if ground { VehicleType::Ground } else { VehicleType::Spaceship } as i32,
+                r#type: match s {
+                    Scenario::Ground => VehicleType::Ground,
+                    Scenario::Hover => VehicleType::Gravlev,
+                    _ => VehicleType::Spaceship,
+                } as i32,
                 lights_enabled: self.lights,
                 doors: Some(VehicleDoorState {
                     open_state: if self.doors_open { vehicle_door_state::DoorOpenState::Opened } else { vehicle_door_state::DoorOpenState::Closed } as i32,
@@ -316,7 +340,7 @@ impl Sim {
                 }),
                 flight: Some(VehicleFlight {
                     state: Some(VehicleFlightState {
-                        is_landed: self.gear,
+                        is_landed: landed,
                         // 3 s of moving gear (60 frames at 20 Hz) after each toggle
                         gear: if self.gear_at > 0 && self.seq - self.gear_at < 60 {
                             Some(if self.gear { VehicleComponentDeploymentState::Deploying } else { VehicleComponentDeploymentState::Retracting } as i32)
@@ -349,10 +373,11 @@ impl Sim {
                         quantum_fuel: (!ground).then_some(0.73),
                         g_meter: gauge(1.0 + 2.0 * wave(5.0), 4.2),
                         boost: Some(VehicleThrusterBoost { engaged: false, output: 0.0, reserves: 0.4 + 0.6 * wave(15.0), critical: false }),
-                        altitude: Some(1200.0 + 800.0 * wave(30.0)),
-                        radar_altitude: 900.0 + 800.0 * wave(30.0),
+                        // as the game sends it far from any planet (seen in 5.0.4)
+                        altitude: (!space).then_some(1200.0 + 800.0 * wave(30.0)),
+                        radar_altitude: if space { f32::MAX } else { 900.0 + 800.0 * wave(30.0) },
                         vertical_speed_indicator: 40.0 * (wave(30.0) - 0.5),
-                        atmospheric_density: 1.1,
+                        atmospheric_density: if space { 0.0 } else { 1.1 },
                         heading: (t * 6.0) % 360.0,
                     }),
                 }),
@@ -377,7 +402,7 @@ impl Sim {
                 health: Some(0.91),
                 master_mode: (!ground).then(|| VehicleMasterModeState {
                     mode: if self.nav { VehicleMasterMode::Navigation } else { VehicleMasterMode::Scm } as i32,
-                    spooled: self.nav_at == 0 || self.seq - self.nav_at >= 40,
+                    spooled,
                 }),
                 quantum_travel: (!ground).then(|| VehicleQuantumTravel {
                     state: self.qt as i32,
@@ -483,17 +508,35 @@ mod tests {
     }
 
     #[test]
+    fn nav_mode_flies_faster() {
+        let mut sim = Sim::new();
+        sim.scenario = Scenario::Pilot;
+        let mut speed_after = |action: &str| {
+            sim.apply(action);
+            let frame = (0..200).map(|_| sim.frame()).last().unwrap();
+            frame.vehicle.unwrap().state.unwrap().flight.unwrap().instruments.unwrap().speed
+        };
+        assert!(speed_after("v_toggle_landing_system") < 400.0);
+        assert!(speed_after("v_master_mode_cycle") > 800.0);
+        assert!(speed_after("v_master_mode_cycle") < 400.0);
+    }
+
+    #[test]
     fn scenarios_map_to_their_context() {
         let mut sim = Sim::new();
         for (s, want) in [
             (Scenario::OnFoot, Context::OnFoot),
             (Scenario::Eva, Context::Eva),
             (Scenario::Pilot, Context::Pilot),
+            (Scenario::Space, Context::Pilot),
             (Scenario::Ground, Context::Driver),
+            (Scenario::Hover, Context::Driver),
             (Scenario::Gunner, Context::Gunner),
         ] {
             sim.scenario = s;
-            assert_eq!(context(Some(&sim.frame())), want, "{s:?}");
+            let frame = sim.frame();
+            assert_eq!(context(Some(&frame)), want, "{s:?}");
+            assert_eq!(crate::pages::in_space(&frame), s == Scenario::Space, "{s:?}");
         }
     }
 }

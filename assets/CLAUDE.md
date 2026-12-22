@@ -41,9 +41,19 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
 
 ## Fonts (`fonts/`)
 
-- Orbitron Medium (numbers, tabs; family `"display"`) and Saira Condensed SemiBold (labels), both under the SIL OFL 1.1 (`fonts/OFL.txt`). Copied from `crates/sc-streamdeck/assets/fonts/` in the StarDeck repo.
+- All under the SIL OFL 1.1 (`fonts/OFL.txt`, with the copyright line of each). Orbitron and Saira Condensed were copied from `crates/sc-streamdeck/assets/fonts/` in the StarDeck repo, the others from `github.com/google/fonts` (folder `ofl/`), unmodified.
+
+| Theme | Labels | Large type |
+|---|---|---|
+| HUD | Saira Condensed SemiBold | Orbitron Medium |
+| Glass cockpit | B612 Regular | B612 Bold |
+| Switch panel | National Park 600 | National Park 800; dot matrix: Doto 900 |
+| Livery | Saira Condensed SemiBold | Saira Extra Condensed ExtraBold |
+| Manual | Barlow Semi Condensed SemiBold | Barlow Semi Condensed Bold |
+
+- National Park and Doto are variable fonts; `skin::Face::weight` picks the weight.
 - The CIG font `CIGGEOCON.otf` there is under the CIG asset license and is not used.
-- Orbitron lacks some characters. The family chain in `ui::install_fonts` therefore falls back to Saira and the egui default fonts. Still check new special characters in a screenshot.
+- Every font lacks some characters. The family chain in `skin::install_fonts` therefore falls back to the theme's label font, Saira and the egui default fonts. Still check new special characters in a screenshot.
 
 ## App icon (`app/` and `web/`)
 

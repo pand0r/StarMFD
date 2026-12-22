@@ -27,9 +27,10 @@
 
 |  |  |
 |---|---|
-| **🧭 Knows where you are** | On foot, EVA, pilot, driver, gunner, crew, mining, salvage or scanning – StarMFD detects the situation and brings up the matching pages: SELF, SOCIAL, LOG, PILOT, DRIVE, SHIP, WEAPONS, IFCS, MINING, SALVAGE, SCAN. While you track a contract, a CONTRACT page joins them with its title, objective, client and time left. |
+| **🧭 Knows where you are** | On foot, EVA, pilot, driver, gunner, crew, mining, salvage or scanning – StarMFD detects the situation and brings up the matching pages: SELF, SOCIAL, LOG, PILOT, DRIVE, SHIP or VEHICLE, WEAPONS, IFCS, MINING, SALVAGE, SCAN. While you track a contract, a CONTRACT page joins them with its title, objective, client and time left. |
 | **👆 Touch to act** | Landing gear, power, lights, quantum, IFCS, doors, emotes … one tap sends the action to the game. Hold an emote for a second (or right-click it) to make it a favourite; favourites come first. Only actions the game allows are shown, and only when *you* press them. Self-destruct and eject are never offered. |
 | **🎨 Looks like your ship** | The colours and shapes follow the manufacturer of the vehicle you are sitting in – Aegis, Drake, Anvil, Origin, MISC, Argo and many more. On foot you get a neutral HUD look. |
+| **🖼️ Six themes** | Pick the look you like under ⚙ › *Display*: the HUD, a glass cockpit, a panel full of switches, bold liveries, or the ship's manual by day and by night. Each one arranges every page in its own way and still wears your ship's colours. |
 | **📟 Real instruments** | Shield faces, speed and altitude, compass, fuel bars, warning lamps, quantum spool, vitals rings and a calm heart-rate line – drawn live, not just numbers. |
 | **⏱️ Keeps count** | The tracked contract with its countdown and progress, what you earned this session and per hour, how long the fuel lasts at the current burn, and a log of where you went and what happened. Stall, empty boost, low oxygen and an overdose blink in the status bar; leaving an armistice zone or a new CrimeStat pops up over the panels. |
 | **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Switch pages with the tabs or a sideways swipe. Run several windows with their own profile on several monitors. |
@@ -49,6 +50,13 @@
   <img src="docs/screenshots/touch.png" alt="Single MFD on a narrow portrait touch display" width="360"><br>
   <sub><b>Portrait touch display</b> – one MFD, large tiles</sub>
 </p>
+
+### Themes
+
+| | |
+|:---:|:---:|
+| <img src="docs/screenshots/theme-glass.png" alt="Theme Glass cockpit: compass rose with speed and altitude tapes in an Aegis ship"><br><sub>**Glass cockpit**</sub> | <img src="docs/screenshots/theme-console.png" alt="Theme Switch panel: dials, toggle switches and rockers in a Drake ship"><br><sub>**Switch panel**</sub> |
+| <img src="docs/screenshots/theme-livery.png" alt="Theme Livery: huge numbers on solid colour in a Crusader ship"><br><sub>**Livery**</sub> | <img src="docs/screenshots/theme-manual.png" alt="Theme Manual: technical drawings with dimension lines in an Origin ship"><br><sub>**Manual** – also as a dark night edition</sub> |
 
 ## ◢ Quick start
 
@@ -124,7 +132,7 @@ cargo build --release
 - Uses the crates of the [Star Citizen SDK](https://github.com/cig-oss/starcitizen-sdk) under the *Star Citizen Developer Terms and Licence* (see [`LICENSES/`](LICENSES) and [`NOTICE`](NOTICE)): free, non-commercial, for Star Citizen projects only.
 - `assets/icons/`: official Star Citizen icons from the StarDeck plugin under the CIG asset licence ([`assets/icons/LICENSE.md`](assets/icons/LICENSE.md)). They may only be used in free software for Star Citizen and must not be redistributed on their own. Our copies are renamed and recoloured white.
 - `assets/emotes/`, `assets/salvage/`: the emote and salvage icons are our own drawings, MIT like the code.
-- `assets/fonts/`: Orbitron and Saira Condensed under the SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt), also in [`LICENSES/`](LICENSES)).
+- `assets/fonts/`: Orbitron, Saira, B612, Barlow, Doto and National Park under the SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt), also in [`LICENSES/`](LICENSES)).
 - Theme colours and shapes are our own approximations, not game graphics. No CIG or manufacturer logos are included.
 - Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of Cloud Imperium Games.
 

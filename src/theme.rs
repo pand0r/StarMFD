@@ -27,14 +27,80 @@ pub struct Theme {
     pub warn: Color32,
     pub alert: Color32,
     pub text: Color32,
+    /// `primary` as a type colour: headings and quiet names. It reads on `bg` and `panel`, where
+    /// `primary` itself may only be good for fills.
+    pub ink: Color32,
     pub corner: Corner,
     pub stroke: f32,
     pub gap: f32,
     pub gauge: GaugeStyle,
+    /// Tile labels in capitals.
     pub uppercase: bool,
+    /// States, modes and headings in capitals ("ON", "SCM").
+    pub caps: bool,
 }
 
-const fn rgb(hex: u32) -> Color32 {
+/// How urgent or how prominent something is. The readings say this, the theme gives it a colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Normal,
+    Accent,
+    Warn,
+    Alert,
+    Text,
+    Muted,
+}
+
+impl Theme {
+    pub fn tone(&self, tone: Tone) -> Color32 {
+        match tone {
+            Tone::Normal => self.primary,
+            Tone::Accent => self.accent,
+            Tone::Warn => self.warn,
+            Tone::Alert => self.alert,
+            Tone::Text => self.text,
+            Tone::Muted => self.text.gamma_multiply(0.5),
+        }
+    }
+
+    /// A tile's name as this theme writes it. aUEC is the game's spelling of the currency, never uppercased.
+    pub fn label(&self, text: &str) -> String {
+        if self.uppercase && text != "aUEC" { text.to_uppercase() } else { text.to_owned() }
+    }
+
+    /// A state, a mode or a heading as this theme writes it.
+    pub fn word(&self, text: &str) -> String {
+        if self.caps { text.to_uppercase() } else { text.to_owned() }
+    }
+
+    /// Black or white, whichever reads better on `fill`.
+    pub fn over(fill: Color32) -> Color32 {
+        let (dark, light) = (rgb(0x0B0E10), Color32::WHITE);
+        if contrast(dark, fill) >= contrast(light, fill) { dark } else { light }
+    }
+}
+
+/// Relative luminance after WCAG 2.
+pub fn luminance(c: Color32) -> f32 {
+    let ch = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+}
+
+/// Contrast of two opaque colours after WCAG 2, 1..21. Text needs 4.5.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `c` pulled towards `to` in small steps until it reads on every one of `grounds` (contrast `min`).
+pub fn legible(c: Color32, to: Color32, grounds: &[Color32], min: f32) -> Color32 {
+    (0..=20).map(|k| c.lerp_to_gamma(to, k as f32 * 0.05)).find(|c| grounds.iter().all(|g| contrast(*c, *g) >= min)).unwrap_or(to)
+}
+
+pub const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
@@ -51,11 +117,13 @@ pub const NEUTRAL: Theme = Theme {
     warn: WARN,
     alert: ALERT,
     text: rgb(0xD8F6FA),
+    ink: rgb(0x5FD4E6),
     corner: Corner::Chamfer(8.0),
     stroke: 1.0,
     gap: 6.0,
     gauge: GaugeStyle::Bar,
     uppercase: true,
+    caps: true,
 };
 
 /// Builds a maker theme from the neutral one; only what differs is spelled out.
@@ -84,11 +152,13 @@ const fn maker(
         warn: WARN,
         alert: ALERT,
         text: rgb(text),
+        ink: rgb(primary),
         corner,
         stroke,
         gap: 6.0,
         gauge,
         uppercase,
+        caps: true,
     }
 }
 
@@ -145,8 +215,8 @@ pub struct Fader {
 const FADE: f64 = 0.3;
 
 impl Fader {
-    pub fn new() -> Self {
-        Self { from: NEUTRAL, to: NEUTRAL, started: 0.0 }
+    pub fn new(th: Theme) -> Self {
+        Self { from: th, to: th, started: 0.0 }
     }
 
     /// `now` is egui's time in seconds. Returns the theme to draw and whether a fade still runs.
@@ -177,6 +247,9 @@ impl Fader {
             primary: c(a.primary, b.primary),
             accent: c(a.accent, b.accent),
             text: c(a.text, b.text),
+            ink: c(a.ink, b.ink),
+            warn: c(a.warn, b.warn),
+            alert: c(a.alert, b.alert),
             stroke: a.stroke + (b.stroke - a.stroke) * t,
             ..*shape
         }
@@ -206,7 +279,7 @@ mod tests {
 
     #[test]
     fn fader_ends_on_target() {
-        let mut f = Fader::new();
+        let mut f = Fader::new(NEUTRAL);
         let aegis = for_vehicle("Aegis", "");
         let (_, running) = f.update(aegis, 10.0);
         assert!(running);

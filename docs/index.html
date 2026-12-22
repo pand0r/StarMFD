@@ -314,7 +314,7 @@ footer p { margin: 6px 0; }
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11V5a2 2 0 0 1 4 0v5l4.5 1a2 2 0 0 1 1.5 2.3L18 20H9.5L6 15a1.6 1.6 0 0 1 2.5-2L9 14"/></svg>
       <h3>Tap to act</h3><p>Landing gear, power, lights, doors, quantum drive, emotes and more – one tap. Dangerous buttons like self-destruct are never shown.</p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.4-1-2.4s.8-1.5 2-1.5H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/></svg>
-      <h3>Looks like your ship</h3><p>Colours and shapes change with the maker of the ship you sit in – Aegis, Drake, Anvil, Origin, MISC and many more.</p></article>
+      <h3>Looks like your ship</h3><p>Colours and shapes change with the maker of the ship you sit in – Aegis, Drake, Anvil, Origin, MISC and many more. Six themes to choose from.</p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 16a8 8 0 1 1 16 0"/><path d="m12 16 4-5"/><path d="M3 20h18"/></svg>
       <h3>Real instruments</h3><p>Shields, speed, altitude, compass, fuel and how long it lasts, warning lamps, your heart rate and the contract countdown – drawn live, not just numbers.</p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="13" height="10" rx="1"/><rect x="15" y="8" width="7" height="12" rx="1.5"/><path d="M6 19h5"/></svg>
@@ -479,6 +479,10 @@ const shots = [
   ["Mining", "mining.png", 1280, 720, "Switch to mining mode and the mining screen moves to the front by itself. The colours follow the ship maker, here Argo."],
   ["Gunner", "gunner.png", 1280, 720, "In a turret seat you only get what a gunner needs: weapons, gimbal and fire modes."],
   ["Server watch", "server.png", 1600, 800, "The optional debug page (right) shows FPS, server FPS, ping, packet loss and frame times. When the server looks like it is about to crash, it says so – also in the status bar."],
+  ["Glass cockpit", "theme-glass.png", 1280, 720, "One of six themes: compass rose, speed and altitude tapes, like in a modern airliner."],
+  ["Switch panel", "theme-console.png", 1280, 720, "The same pages as real hardware: dials, toggle switches, a gear lever and a dot-matrix display."],
+  ["Livery", "theme-livery.png", 1280, 720, "Huge numbers on the colours of your ship. You can read it from across the room."],
+  ["Manual", "theme-manual.png", 1280, 720, "Technical drawings and checklists, as if torn from the ship's handbook. There is a dark edition for the night too."],
   ["Touch screen", "touch.png", 600, 900, "On a narrow portrait screen or a tablet StarMFD shows one large screen with big buttons."],
 ];
 const tabs = document.querySelector(".tabs"), stage = document.querySelector(".stage");

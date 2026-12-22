@@ -1,0 +1,440 @@
+//! Pieces the newer skins share: text that wraps, gradients, stripes, the ship's outline, the
+//! layout of a key, and which tiles belong together on the pages without a picture.
+
+use std::sync::Arc;
+
+use eframe::egui::epaint::{PathShape, PathStroke};
+use eframe::egui::{text::LayoutJob, Align, Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+
+use super::layout::{group, Block};
+use crate::readings::Data;
+use crate::paint::{display, ease, fitted, font, left_of, steady, text_in, MIN_TEXT};
+use crate::theme::{Theme, Tone};
+use crate::tiles::{Look, TileView};
+
+/// Outline of the generic ship, nose up, in the 64 × 64 grid of `assets/icons/ship.svg`
+/// (Star Citizen UI icon by CIG, see assets/icons/LICENSE.md).
+const SHIP: &[[f32; 2]] = &[
+    [52.7, 31.2], [52.7, 40.6], [42.4, 39.1], [40.9, 38.2], [39.9, 38.9], [40.6, 40.4], [40.6, 44.7], [42.7, 47.4], [42.7, 52.7],
+    [36.9, 54.3], [36.9, 44.5], [34.9, 43.5], [34.2, 46.3], [32.0, 47.3], [29.8, 46.3], [29.0, 43.5], [27.1, 44.5], [27.1, 54.3],
+    [21.3, 52.7], [21.3, 47.4], [23.4, 44.7], [23.4, 40.4], [24.1, 38.9], [23.1, 38.2], [21.6, 39.1], [11.3, 40.6], [11.3, 31.2],
+    [12.9, 30.2], [13.9, 33.6], [26.2, 25.4], [29.1, 8.3], [34.9, 8.3], [37.8, 25.4], [50.1, 33.6], [51.1, 30.2],
+];
+
+/// The ship's outline around `c`; `s` is the size of one of its 64 grid units.
+pub fn ship(c: Pos2, s: f32) -> Vec<Pos2> {
+    SHIP.iter().map(|[x, y]| c + vec2(x - 32.0, y - 31.3) * s).collect()
+}
+
+/// Icon rect that covers `ship(c, s)` exactly, to fill the outline with the icon itself.
+pub fn ship_rect(c: Pos2, s: f32) -> Rect {
+    Rect::from_min_size(c - vec2(32.0, 31.3) * s, vec2(64.0, 64.0) * s)
+}
+
+/// Where the shield faces sit around the ship, as arcs in degrees (0 = right, -90 = ahead).
+/// Order as in `Shields::faces`: front, back, left, right; two faces are front and back.
+pub fn faces(n: usize) -> &'static [(f32, f32)] {
+    match n {
+        0 => &[],
+        1 => &[(-265.0, 85.0)],
+        2 => &[(-166.0, -14.0), (14.0, 166.0)],
+        _ => &[(-128.0, -52.0), (52.0, 128.0), (142.0, 218.0), (-38.0, 38.0)],
+    }
+}
+
+/// `text` as large as fits into `area`, up to `size`, wrapped at words but never inside one.
+/// Readings (anything with a digit) stay on one line: "36.8 / °C" reads badly.
+pub fn words(p: &Painter, text: &str, size: f32, area: Vec2, font_of: fn(f32) -> FontId, col: Color32) -> Arc<Galley> {
+    wrapped(p, text, size, area, font_of, col, false)
+}
+
+/// Like `words`, but paints with `pos.x` as its middle.
+pub fn words_mid(p: &Painter, text: &str, size: f32, area: Vec2, font_of: fn(f32) -> FontId, col: Color32) -> Arc<Galley> {
+    wrapped(p, text, size, area, font_of, col, true)
+}
+
+fn wrapped(p: &Painter, text: &str, size: f32, area: Vec2, font_of: fn(f32) -> FontId, col: Color32, mid: bool) -> Arc<Galley> {
+    let mut s = size;
+    if !mid && text.chars().any(|c| c.is_ascii_digit()) && text.len() < 14 {
+        let w = p.layout_no_wrap(steady(text), font_of(s), col).size().x;
+        return p.layout_no_wrap(text.to_owned(), font_of((s * (area.x / w).min(1.0)).max(6.0)), col);
+    }
+    loop {
+        let longest = text.split_whitespace().map(|w| p.layout_no_wrap(steady(w), font_of(s), col).size().x).fold(0.0, f32::max);
+        let mut job = LayoutJob::simple(text.to_owned(), font_of(s), col, area.x);
+        job.halign = if mid { Align::Center } else { Align::Min };
+        let mut g = p.layout_job(job.clone());
+        if g.rows.len() > 1 {
+            // lines of one name stand closer than the font's own spacing
+            job.sections[0].format.line_height = Some(s * 1.15);
+            g = p.layout_job(job);
+        }
+        if longest <= area.x && g.size().y <= area.y || s <= MIN_TEXT {
+            return g;
+        }
+        s = (s * 0.92).max(MIN_TEXT);
+    }
+}
+
+/// Text standing on a baseline: `x` is its left end for `align` -1, its middle for 0, its right
+/// end for 1. Shrinks to `width`. Returns what it covers, from the top of the capitals down to `base`.
+#[allow(clippy::too_many_arguments)]
+pub fn based(p: &Painter, x: f32, base: f32, align: i8, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId, col: Color32) -> Rect {
+    let g = p.layout_no_wrap(text.to_owned(), font_of(fitted(p, text, size, width, font_of)), col);
+    let w = g.size().x;
+    let left = x - w * (align as f32 + 1.0) / 2.0;
+    let Some((line, glyph)) = g.rows.first().and_then(|r| Some((r.pos.y, r.row.glyphs.first()?))) else { return Rect::from_min_size(pos2(x, base), Vec2::ZERO) };
+    let line = line + glyph.pos.y;
+    let cap = glyph.font_ascent * 0.72;
+    p.galley(pos2(left, base - line), g, col);
+    Rect::from_min_max(pos2(left, base - cap), pos2(left + w, base))
+}
+
+/// Words stacked with little space between the lines (`lead` times the type size), as large as they
+/// fit into `area`, in the display font. Returns the lines and their size, for `based`.
+pub fn stacked(p: &Painter, text: &str, size: f32, area: Vec2, lead: f32) -> (Vec<String>, f32) {
+    let wide = |t: &str, s: f32| p.layout_no_wrap(steady(t), display(s), Color32::WHITE).size().x;
+    let mut s = size;
+    loop {
+        let mut rows: Vec<String> = Vec::new();
+        for word in text.split_whitespace() {
+            match rows.last_mut() {
+                Some(row) if wide(&format!("{row} {word}"), s) <= area.x => *row = format!("{row} {word}"),
+                _ => rows.push(word.to_owned()),
+            }
+        }
+        let fits = rows.len() as f32 * lead * s <= area.y && rows.iter().all(|r| wide(r, s) <= area.x);
+        if fits || s <= MIN_TEXT {
+            return (rows, s);
+        }
+        s = (s * 0.94).max(MIN_TEXT);
+    }
+}
+
+/// Vertical gradient through `stops` (position 0..1 and colour) in a rounded rect.
+pub fn gradient(p: &Painter, r: Rect, rad: f32, stops: &[(f32, Color32)]) {
+    tapered(p, r, rad, (0.0, 0.0), stops);
+}
+
+/// Like `gradient`, but narrower at the top and bottom by `taper` on each side: the end further away.
+pub fn tapered(p: &Painter, r: Rect, rad: f32, taper: (f32, f32), stops: &[(f32, Color32)]) {
+    let rad = rad.min(r.height() / 2.0).min(r.width() / 2.0);
+    let mut rows: Vec<f32> = stops.iter().map(|s| r.top() + s.0 * r.height()).collect();
+    if rad > 0.5 {
+        for k in 0..=6 {
+            let dy = rad * (1.0 - (k as f32 / 6.0 * std::f32::consts::FRAC_PI_2).cos());
+            rows.extend([r.top() + dy, r.bottom() - dy]);
+        }
+    }
+    rows.sort_by(f32::total_cmp);
+    let color = |y: f32| {
+        let k = (y - r.top()) / r.height().max(1.0);
+        let i = stops.iter().position(|s| s.0 >= k).unwrap_or(stops.len() - 1);
+        let (a, b) = (stops[i.saturating_sub(1)], stops[i]);
+        a.1.lerp_to_gamma(b.1, ((k - a.0) / (b.0 - a.0).max(1e-6)).clamp(0.0, 1.0))
+    };
+    let mut mesh = Mesh::default();
+    for (k, y) in rows.into_iter().enumerate() {
+        let edge = (y - r.top()).min(r.bottom() - y);
+        let inset = if edge < rad { rad - (rad * rad - (rad - edge).powi(2)).max(0.0).sqrt() } else { 0.0 };
+        let inset = inset + taper.0 + (taper.1 - taper.0) * (y - r.top()) / r.height().max(1.0);
+        mesh.colored_vertex(pos2(r.left() + inset, y), color(y));
+        mesh.colored_vertex(pos2(r.right() - inset, y), color(y));
+        if k > 0 {
+            let i = 2 * k as u32;
+            mesh.add_triangle(i - 2, i - 1, i);
+            mesh.add_triangle(i - 1, i, i + 1);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+/// Slanted stripes over `r`, `w` wide with gaps of the same width, moving with `shift` 0..1.
+pub fn stripes(p: &Painter, r: Rect, w: f32, col: Color32, shift: f32) {
+    let p = p.with_clip_rect(r.intersect(p.clip_rect()));
+    let lean = r.height() * 0.5;
+    let mut x = r.left() - lean - 2.0 * w + shift * 2.0 * w;
+    while x < r.right() {
+        let pts = vec![pos2(x + lean, r.top()), pos2(x + lean + w, r.top()), pos2(x + w, r.bottom()), pos2(x, r.bottom())];
+        p.add(Shape::convex_polygon(pts, col, Stroke::NONE));
+        x += 2.0 * w;
+    }
+}
+
+/// The part of a tile a long press has filled so far; `pts` is the tile's outline.
+pub fn hold_fill(p: &Painter, pts: &[Pos2], t: &TileView, th: &Theme) {
+    let Some(k) = t.hold else { return };
+    let part = left_of(pts, t.rect.left() + t.rect.width() * k);
+    if part.len() > 2 {
+        p.add(Shape::convex_polygon(part, if k < 1.0 { th.warn } else { th.accent }.gamma_multiply(0.4), Stroke::NONE));
+    }
+}
+
+/// Colours of a key's contents.
+pub struct Ink {
+    pub label: Color32,
+    pub value: Color32,
+    pub icon: Color32,
+    pub glow: Color32,
+}
+
+/// Contents of a key in `r`: a small name over the strong value (or only the strong name) on the
+/// left, the icon on the right. A plain button that is tall or narrow stands the icon over its name.
+/// `small` and `big` are type sizes; both shrink together when `r` is low.
+pub fn key(p: &Painter, t: &TileView, r: Rect, ink: &Ink, small: f32, big: f32, th: &Theme) {
+    let has_icon = t.icon.is_some() && ink.icon != Color32::TRANSPARENT;
+    let side = (big * 1.55).min(r.height()).min(44.0);
+    // narrow keys do without the icon rather than without a readable name
+    let pic = has_icon && r.width() > side + big * 3.2;
+    if t.look == Look::Button {
+        let (label, col) = button_text(t, ink, th);
+        if has_icon && r.height() > 44.0 && (!pic || r.height() > 96.0) {
+            let size = if pic { big } else { big * 0.72 };
+            let g = words_mid(p, &label, size, vec2(r.width(), size * 2.6), display, col);
+            let side = (r.height() - g.size().y - 6.0).min(r.width() * 0.8).min(r.height() * 0.5).max(14.0);
+            let top = r.center().y - (side + 6.0 + g.size().y) / 2.0;
+            let at = Rect::from_center_size(pos2(r.center().x, top + side / 2.0), vec2(side, side) * (1.0 - 0.06 * t.press));
+            t.paint_icon(p, at, ink.icon, ink.glow);
+            p.galley(pos2(r.center().x, top + side + 6.0), g, col);
+            return;
+        }
+        let text = icon_right(p, t, r, side, pic, ink);
+        let g = words(p, &label, big, text.size(), display, col);
+        p.galley(pos2(text.left(), text.center().y - g.size().y / 2.0), g, col);
+        return;
+    }
+    let text = icon_right(p, t, r, side, pic, ink);
+    let mut lines = t.value.split('\n');
+    let first = lines.next().unwrap_or_default();
+    let first = if t.word { th.word(first) } else { first.to_owned() };
+    let mut more: Vec<&str> = lines.collect();
+    // how much height a line takes differs a lot from font to font
+    let high = |f: FontId| p.layout_no_wrap("X".into(), f, ink.value).size().y;
+    // too low for three lines: the detail moves up beside the name, so the type keeps its size
+    let mut detail = None;
+    if more.len() == 1 && high(font(small)) * 2.0 + high(display(big)) > text.height() {
+        let wide = |s: &str| p.layout_no_wrap(s.to_owned(), font(small), ink.label).size().x;
+        if wide(&th.label(&t.label)) + 12.0 + wide(more[0]) <= text.width() {
+            detail = more.pop();
+        }
+    }
+    let need = high(font(small)) * (1 + more.len()) as f32 + high(display(big));
+    let k = (text.height() / need).min(1.0);
+    let (small, big) = ((small * k).max(MIN_TEXT), (big * k).max(MIN_TEXT));
+    let step = high(font(small));
+    let room = (text.height() - step * (1 + more.len()) as f32).max(high(display(big)));
+    // a new state fades in
+    let col = ink.value.gamma_multiply(0.2 + 0.8 * ease(t.since / 0.3));
+    let g = words(p, &first, big, vec2(text.width(), room), display, col);
+    let mut y = text.center().y - (g.size().y + step * (1 + more.len()) as f32) / 2.0;
+    text_in(p, pos2(text.left(), y), Align2::LEFT_TOP, &th.label(&t.label), small, text.width(), font, ink.label);
+    if let Some(detail) = detail {
+        text_in(p, pos2(text.right(), y), Align2::RIGHT_TOP, detail, small, text.width(), font, ink.label);
+    }
+    y += step;
+    let h = g.size().y;
+    p.galley(pos2(text.left(), y), g, col);
+    y += h;
+    for line in more {
+        text_in(p, pos2(text.left(), y), Align2::LEFT_TOP, line, small, text.width(), font, ink.label);
+        y += step;
+    }
+}
+
+/// How much larger than normal a key's type may be. A state fills a tall key better than a name with its icon.
+pub fn key_scale(t: &TileView) -> f32 {
+    let most = if t.look == Look::Button { 1.3 } else { (t.rect.width() / 130.0).clamp(1.3, 1.9) };
+    (t.rect.height() / 73.0).clamp(0.85, most)
+}
+
+/// What stands on a plain button: its name, or for a moment what the press does.
+pub fn button_text(t: &TileView, ink: &Ink, th: &Theme) -> (String, Color32) {
+    match &t.note {
+        Some((text, tone)) => (th.word(text), if *tone == Tone::Text { ink.value } else { on_ground(th.tone(*tone), ink.value) }),
+        None => (th.label(&t.label), ink.value),
+    }
+}
+
+/// The icon at the right edge if it fits; returns the room left for text.
+fn icon_right(p: &Painter, t: &TileView, r: Rect, side: f32, pic: bool, ink: &Ink) -> Rect {
+    if !pic {
+        return r;
+    }
+    t.paint_icon(p, Rect::from_center_size(pos2(r.right() - side / 2.0, r.center().y), vec2(side, side) * (1.0 - 0.06 * t.press)), ink.icon, ink.glow);
+    Rect::from_min_max(r.min, pos2(r.right() - side - 8.0, r.bottom()))
+}
+
+/// `tone` where `ink` is light; on a light key the dark ink says it better than a pale yellow.
+fn on_ground(tone: Color32, ink: Color32) -> Color32 {
+    if crate::theme::luminance(ink) > 0.35 { tone } else { ink }
+}
+
+/// Axles of the ground vehicle along its length (nose at -50, tail at 46), and its wheels' radius.
+pub const AXLES: [f32; 3] = [-31.0, 9.0, 34.0];
+pub const WHEEL: f32 = 12.0;
+
+/// Right half of its hull from above, nose up (own drawing).
+const ROVER: [[f32; 2]; 11] = [
+    [5.0, -50.0], [9.0, -44.0], [11.0, -30.0], [17.0, -18.0], [19.0, -6.0], [15.0, 2.0], [15.0, 10.0], [19.0, 16.0], [19.0, 37.0], [14.0, 45.0],
+    [8.0, 46.0],
+];
+
+/// Length of the ship's outline in its grid units: a rover that stands in for it is as long.
+pub const SHIP_LEN: f32 = 46.0;
+
+/// The ground vehicle from above: around a middle, this long, its nose towards a unit vector, with
+/// the colours of hull and windows and the pen for its lines.
+pub fn vehicle(d: &Data) -> fn(&Painter, Pos2, f32, Vec2, Color32, Color32, Stroke) {
+    if d.hovers() { bike } else { rover }
+}
+
+/// An armoured rover on six wheels.
+fn rover(p: &Painter, c: Pos2, s: f32, ahead: Vec2, fill: Color32, glass: Color32, edge: Stroke) {
+    let k = s / 100.0;
+    let thin = Stroke::new(edge.width * 0.65, edge.color);
+    let at = |x: f32, y: f32| c + (vec2(-ahead.y, ahead.x) * x - ahead * y) * k;
+    let both = |a: [f32; 2], b: [f32; 2], line: Stroke| {
+        for side in [-1.0, 1.0] {
+            p.line_segment([at(a[0] * side, a[1]), at(b[0] * side, b[1])], line);
+        }
+    };
+    let plates = |pts: &[[f32; 2]], fill: Color32, line: Stroke| {
+        for side in [-1.0, 1.0] {
+            p.add(Shape::convex_polygon(pts.iter().map(|[x, y]| at(x * side, *y)).collect(), fill, line));
+        }
+    };
+    // axles, wheels with their tread, armour over the wheels
+    for y in AXLES {
+        both([12.0, y - 3.5], [26.0, y - 2.0], edge);
+        both([12.0, y + 3.5], [26.0, y + 2.0], edge);
+        let (x0, x1, y0, y1, cut) = (24.0, 37.0, y - WHEEL, y + WHEEL, 3.0);
+        plates(&[[x0 + cut, y0], [x1 - cut, y0], [x1, y0 + cut], [x1, y1 - cut], [x1 - cut, y1], [x0 + cut, y1], [x0, y1 - cut], [x0, y0 + cut]], fill, edge);
+        for n in 1..6 {
+            let y = y0 + n as f32 * (y1 - y0) / 6.0;
+            both([31.0, y - 1.6], [x1, y + 1.0], thin);
+        }
+    }
+    plates(&[[21.0, -40.0], [29.0, -45.0], [33.0, -39.0], [33.0, -25.0], [28.0, -17.0], [21.0, -20.0]], fill, edge);
+    plates(&[[21.0, 0.0], [28.0, -5.0], [33.0, 2.0], [33.0, 38.0], [27.0, 47.0], [21.0, 42.0]], fill, edge);
+    both([26.0, -37.0], [26.0, -23.0], thin);
+    both([26.0, 3.0], [26.0, 39.0], thin);
+    // nozzles, lamp housings
+    plates(&[[6.0, 44.0], [13.0, 44.0], [12.0, 51.0], [7.0, 51.0]], fill, edge);
+    plates(&[[8.0, -51.0], [15.0, -46.0], [16.0, -37.0], [11.0, -33.0]], fill, edge);
+    hull(p, &ROVER, at, fill, edge);
+    // visor, plates of the hull, lamps
+    plates(&[[0.0, -37.0], [2.5, -37.0], [7.0, -28.0], [10.0, -15.0], [6.5, -7.0], [0.0, -10.0]], glass, thin);
+    both([5.0, -50.0], [2.5, -37.0], thin);
+    both([10.0, -15.0], [18.2, -11.0], thin);
+    both([6.5, -7.0], [15.0, 2.0], thin);
+    both([10.5, -48.0], [14.0, -45.3], Stroke::new(edge.width * 1.7, edge.color));
+    // hatch, engines with their cooling slots
+    p.add(Shape::closed_line((0..6).map(|n| at(0.0, 4.0) + Vec2::angled(n as f32 / 6.0 * std::f32::consts::TAU) * 5.0 * k).collect(), thin));
+    plates(&[[4.0, 18.0], [7.0, 14.0], [13.0, 14.0], [15.5, 19.0], [15.5, 36.0], [12.0, 41.0], [6.0, 41.0], [4.0, 37.0]], fill, thin);
+    for n in 0..5 {
+        let y = 21.0 + 3.6 * n as f32;
+        both([6.5, y + 1.2], [13.0, y - 1.2], thin);
+    }
+}
+
+/// Right half of the bike's hull from above, nose up (own drawing).
+const BIKE: [[f32; 2]; 10] = [
+    [2.0, -43.0], [5.0, -36.0], [6.0, -22.0], [9.0, -10.0], [7.0, 1.0], [6.0, 12.0], [10.0, 20.0], [12.0, 29.0], [11.0, 40.0], [6.0, 46.0],
+];
+
+/// A hover bike: a slim hull with a saddle, carried by two blades in front and two pods behind.
+fn bike(p: &Painter, c: Pos2, s: f32, ahead: Vec2, fill: Color32, glass: Color32, edge: Stroke) {
+    let k = s / 100.0;
+    let thin = Stroke::new(edge.width * 0.65, edge.color);
+    let at = |x: f32, y: f32| c + (vec2(-ahead.y, ahead.x) * x - ahead * y) * k;
+    let both = |a: [f32; 2], b: [f32; 2], line: Stroke| {
+        for side in [-1.0, 1.0] {
+            p.line_segment([at(a[0] * side, a[1]), at(b[0] * side, b[1])], line);
+        }
+    };
+    let plates = |pts: &[[f32; 2]], fill: Color32, line: Stroke| {
+        for side in [-1.0, 1.0] {
+            p.add(Shape::convex_polygon(pts.iter().map(|[x, y]| at(x * side, *y)).collect(), fill, line));
+        }
+    };
+    // struts, then blades and pods with their lifting fields
+    for (y, out) in [(-33.0, 12.0), (-21.0, 12.0), (24.0, 15.0), (36.0, 15.0)] {
+        both([4.0, y - 1.5], [out, y - 1.5], edge);
+        both([4.0, y + 1.5], [out, y + 1.5], edge);
+    }
+    plates(&[[10.0, -44.0], [13.0, -51.0], [17.0, -48.0], [21.0, -36.0], [21.0, -18.0], [16.0, -12.0], [10.0, -16.0]], fill, edge);
+    plates(&[[13.0, -40.0], [15.0, -43.0], [17.5, -35.0], [17.5, -20.0], [15.0, -17.0], [13.0, -19.0]], glass, thin);
+    plates(&[[14.0, 18.0], [18.0, 14.0], [24.0, 20.0], [24.0, 38.0], [19.0, 45.0], [14.0, 41.0]], fill, edge);
+    plates(&[[17.0, 22.0], [21.0, 22.0], [21.0, 37.0], [19.0, 40.0], [17.0, 38.0]], glass, thin);
+    // nozzles, foot rests
+    plates(&[[3.0, 43.0], [9.0, 43.0], [8.0, 51.0], [4.0, 51.0]], fill, edge);
+    both([6.0, 7.0], [12.0, 9.0], edge);
+    hull(p, &BIKE, at, fill, edge);
+    // windscreen, bonnet, handlebar with its grips
+    plates(&[[0.0, -29.0], [2.5, -29.0], [5.5, -18.0], [4.0, -13.0], [0.0, -14.5]], glass, thin);
+    both([2.0, -43.0], [2.5, -29.0], thin);
+    both([0.0, -11.0], [9.0, -13.0], edge);
+    both([9.0, -13.0], [14.5, -9.0], Stroke::new(edge.width * 1.7, edge.color));
+    // saddle, engine cover with its slots
+    plates(&[[0.0, -7.0], [3.0, -6.0], [4.0, 2.0], [3.0, 15.0], [0.0, 17.0]], fill, thin);
+    both([0.0, 3.0], [3.9, 3.0], thin);
+    both([3.0, 21.0], [7.0, 25.0], thin);
+    both([7.0, 25.0], [7.0, 40.0], thin);
+    for n in 0..4 {
+        let y = 27.0 + 3.6 * n as f32;
+        both([0.0, y - 1.2], [4.5, y + 1.2], thin);
+    }
+}
+
+/// Fills and outlines a hull from its right half. It is not convex, so it is filled in slices.
+fn hull(p: &Painter, half: &[[f32; 2]], at: impl Fn(f32, f32) -> Pos2, fill: Color32, edge: Stroke) {
+    let mut body = Mesh::default();
+    for [x, y] in half {
+        body.colored_vertex(at(-x, *y), fill);
+        body.colored_vertex(at(*x, *y), fill);
+    }
+    for i in (0..2 * half.len() as u32 - 2).step_by(2) {
+        body.add_triangle(i, i + 1, i + 2);
+        body.add_triangle(i + 1, i + 2, i + 3);
+    }
+    p.add(Shape::mesh(body));
+    let outline = half.iter().map(|[x, y]| at(*x, *y)).chain(half.iter().rev().map(|[x, y]| at(-x, *y))).collect();
+    p.add(Shape::closed_line(outline, edge));
+}
+
+/// Curve that fades out to the left, for a trace that runs from right to left.
+pub fn trace(p: &Painter, pts: Vec<Pos2>, width: f32, col: Color32) {
+    let fade = move |r: Rect, at: Pos2| col.gamma_multiply(0.12 + 0.88 * ((at.x - r.left()) / r.width().max(1.0)).clamp(0.0, 1.0));
+    p.add(Shape::Path(PathShape { points: pts, closed: false, fill: Color32::TRANSPARENT, stroke: PathStroke::new_uv(width, fade) }));
+}
+
+/// Full names of the systems the power reading abbreviates.
+pub fn system(name: &'static str) -> &'static str {
+    match name {
+        "Life" => "Life support",
+        "Grav" => "Gravity",
+        n => n,
+    }
+}
+
+pub const LAMP_ROW: &[(&str, usize)] = &[("Warnings", 1)];
+
+/// Which switches belong together on the flight control page.
+pub fn ifcs(cols: usize, h: f32, max_h: f32) -> Vec<Block> {
+    vec![
+        group("Assistance", cols, h, max_h, &[("Coupling", 1), ("ESP", 1), ("G-Safe", 1), ("Stability", 1), ("Core", 1), ("Command", 1)]),
+        group("Speed", cols, h, max_h, &[("Limiter", 1), ("Limit -", 1), ("Limit +", 1), ("Cruise", 1)]),
+        group("Compensation", cols, h, max_h, &[("Grav. comp.", 1), ("Wind comp.", 1)]),
+        group("Display", cols, h, max_h, &[("Adv. HUD", 1), ("G max reset", 1)]),
+    ]
+}
+
+pub fn salvage(cols: usize, h: f32, max_h: f32) -> Vec<Block> {
+    vec![
+        group("Tool", cols, h, max_h, &[("Fracture", 1), ("Disintegrate", 1), ("Modifier", 1)]),
+        group("Heads", cols, h, max_h, &[("Activate left head", 1), ("Activate all heads", 1), ("Activate right head", 1)]),
+        group("Beam", cols, h, max_h, &[("Spacing -", 1), ("Axis", 1), ("Spacing +", 1)]),
+        group("Gimbal", cols, h, max_h, &[("Gimbal mode", 1), ("Gimbal reset", 1)]),
+        group("Tractor beam", cols, h, max_h, &[("Tractor -", 1), ("Tractor +", 1)]),
+    ]
+}

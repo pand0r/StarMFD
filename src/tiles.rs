@@ -1,0 +1,557 @@
+//! What a tile knows, apart from how it looks: presses and holds, the game's answers, favourites,
+//! the ignition sequence and value changes. All of it ends up in a `TileView`, so no skin can
+//! forget a state, and none of them talks to the game.
+
+use std::cell::RefCell;
+
+use eframe::egui::{self, Color32, Context, Id, ImageSource, Painter, Pos2, Rect, Sense, Ui, emath::GuiRounding as _, vec2};
+
+use crate::context::Frame;
+use crate::i18n::tr;
+use crate::icons;
+use crate::pages::{self, Kind, PageId, Switch, Tile, Widget, POWER_BUTTONS};
+use crate::paint::{ease, flip, icon, icon_turned};
+use crate::readings::{hitch_window_id, HITCH_WINDOWS};
+#[cfg(target_arch = "wasm32")]
+use crate::remote::Session;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::telemetry::Session;
+use crate::theme::Tone;
+
+/// What kind of picture a tile needs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Look {
+    /// A plain key: icon and name.
+    Button,
+    /// Name and value, with a state lamp where it switches something.
+    Value,
+    Instrument(Widget),
+}
+
+/// The buttons inside the power panel (same order as `POWER_BUTTONS`): whether the game offers the
+/// action, whether it is held down, and whether a press still waits for the game's answer.
+#[derive(Default, Clone, Copy)]
+pub struct PowerKeys {
+    pub pressable: [bool; 4],
+    pub pressed: [bool; 4],
+    pub pending: [bool; 4],
+}
+
+/// One tile at this moment, ready to draw. All texts are translated and in natural case.
+pub struct TileView {
+    pub rect: Rect,
+    /// Keeps a skin's own animations apart.
+    pub id: Id,
+    pub look: Look,
+    /// Stable name to tell tiles apart (English).
+    pub key: &'static str,
+    pub label: String,
+    /// Takes the label's place for a moment: "Starting …", "Hold …", "Sent".
+    pub note: Option<(String, Tone)>,
+    /// Small line above the value (the vehicle's maker).
+    pub sub: Option<String>,
+    /// Empty for buttons and instruments.
+    pub value: String,
+    /// The value is one of our words (a state, a mode), not a reading or a name.
+    pub word: bool,
+    /// The value before the last change, and the seconds since then. Only discrete values count:
+    /// measured ones change every frame.
+    pub old: Option<String>,
+    pub since: f32,
+    pub state: Option<Switch>,
+    /// It has a lamp that shows on or off.
+    pub switchy: bool,
+    /// Eased 0..1: switched on, pressed.
+    pub on: f32,
+    pub press: f32,
+    pub hovered: bool,
+    /// A press does something.
+    pub enabled: bool,
+    /// In between: moving, waiting for the game, starting. The tone says which way.
+    pub busy: Option<Tone>,
+    /// Breathes 0..1 while something is in between.
+    pub blink: f32,
+    /// The start button: progress 0..1 of a running sequence and whether it starts the ship.
+    pub starter: bool,
+    pub ignition: Option<(f32, bool)>,
+    /// The start button of a running ship: it now switches everything off.
+    pub powered: bool,
+    /// How far a long press has come, 0..1; full means "let go".
+    pub hold: Option<f32>,
+    /// Throws something away for good.
+    pub danger: bool,
+    pub fav: bool,
+    /// Where the tile was touched and how far the ripple has come, 0..1.
+    pub ripple: Option<(Pos2, f32)>,
+    pub action: Option<&'static str>,
+    pub icon: Option<ImageSource<'static>>,
+    /// Off and on icon with the eased step between them.
+    pair: Option<(ImageSource<'static>, ImageSource<'static>, f32)>,
+    /// The landing gear's arrow, 0 down, 1 up.
+    gear: Option<f32>,
+    pub keys: PowerKeys,
+    /// Height of one grid cell; type sizes follow it, so wide and tall tiles match their neighbours.
+    pub unit: f32,
+}
+
+impl TileView {
+    /// The icon in its current state: doors and lights flip like a card, the gear's arrow turns.
+    pub fn paint_icon(&self, p: &Painter, r: Rect, tint: Color32, glow: Color32) {
+        // whole pixels keep a resting icon sharp
+        let sharp = r.round_to_pixels(p.ctx().pixels_per_point());
+        if let Some(up) = self.gear {
+            let (wheel, arrow) = icons::landing_gear();
+            icon(p, wheel, sharp.size(), sharp, tint);
+            // the arrow's centre in the 64 × 64 icon grid
+            let pivot = r.min + r.size() * vec2(53.1 / 64.0, 38.55 / 64.0);
+            icon_turned(p, arrow, r, tint, std::f32::consts::PI * ease(up), pivot);
+        } else if let Some((off, on, k)) = &self.pair {
+            flip(p, off.clone(), on.clone(), r, *k, tint, glow);
+        } else if let Some(src) = &self.icon {
+            icon(p, src.clone(), sharp.size(), sharp, tint);
+        }
+    }
+
+    /// 1 right after a discrete change, fading to 0 over `secs`.
+    pub fn flash(&self, secs: f32) -> f32 {
+        1.0 - (self.since / secs).clamp(0.0, 1.0)
+    }
+}
+
+/// How long a tap holds a holdable action, like a quick key press.
+// shortcut: not calibrated against the game; raise it if a tap on Limit +/- still does nothing.
+const TAP_MS: u32 = 100;
+
+/// How long a hold-to-send tile (`pages::HOLD_TO_SEND`) must be held.
+const CONFIRM_MS: u32 = 1_000;
+
+/// What a released press sends: `None` nothing, else the trigger with its hold. A tap on a holdable
+/// action is a short hold, not a zero-length press: the game steps e.g. the speed limiter only while
+/// the action is held, so a bare tap did nothing on touch. `confirm` actions need `CONFIRM_MS`.
+fn press(holdable: bool, confirm: bool, held_ms: u32, clicked: bool) -> Option<Option<u32>> {
+    let hold = holdable.then_some(held_ms.clamp(TAP_MS, 10_000));
+    if confirm {
+        return (held_ms >= CONFIRM_MS).then_some(hold);
+    }
+    (clicked || hold.is_some_and(|ms| ms >= 250)).then_some(hold)
+}
+
+fn is_emote(action: &str) -> bool {
+    action.starts_with("emote_")
+}
+
+/// A long press on an emote stars it instead of sending it. Only a press that stayed in place
+/// counts (`clicked`): a drag that scrolls the page must not star the tile it began on.
+fn stars(action: &str, held_ms: u32, clicked: bool) -> bool {
+    is_emote(action) && clicked && held_ms >= CONFIRM_MS
+}
+
+/// Favourites first, in the order they were starred; the rest keeps its order.
+fn favs_first(tiles: &mut [Tile], favs: &[String]) {
+    tiles.sort_by_key(|t| t.action.and_then(|a| favs.iter().position(|f| f == a)).unwrap_or(usize::MAX));
+}
+
+/// Where a button keeps its last trigger: (when, game's answer once it arrived).
+fn ack_id(action: &str) -> Id {
+    Id::unique(("ack", action))
+}
+
+/// Notes the game's answer to an action, for the tile that sent it.
+pub fn answered(ctx: &Context, action: &str, status: &str, now: f64) {
+    ctx.data_mut(|d| d.insert_temp(ack_id(action), (now, Some(status.to_string()))));
+}
+
+/// Tile text for the game's answer to a trigger, and whether it was accepted.
+pub fn ack_label(status: &str) -> (&'static str, bool) {
+    match status {
+        s if s.starts_with("OK") => ("Sent", true),
+        "FILTERED" => ("Blocked", false),
+        "RATE_LIMITED" => ("Too fast", false),
+        "MAP_INACTIVE" => ("Not active", false),
+        "HOLD" => ("Hold 1 s", false),
+        "FAV" => ("Favourite", true),
+        "UNFAV" => ("Removed", false),
+        _ => ("Error", false),
+    }
+}
+
+fn switch_text(s: Option<Switch>, [off, on]: [&str; 2]) -> String {
+    tr(match s {
+        Some(Switch::On) => on,
+        Some(Switch::Off) => off,
+        Some(Switch::Moving { to_on: true }) => "Deploying",
+        Some(Switch::Moving { to_on: false }) => "Retracting",
+        None => "—",
+    })
+    .into()
+}
+
+/// egui forgets a press after 0.8 s ("too long for a click"); tiles are held up to 10 s
+/// (hold-to-send, holdable actions), so the press must stay alive that long. It also drops one that
+/// moves more than 6 points, which a resting finger does.
+// shortcut: 12 points is a guess, not tried on an iPad; raise it if holds still break off, lower it if scrolling presses tiles.
+pub fn long_presses(ctx: &Context) {
+    ctx.options_mut(|o| {
+        o.input_options.max_click_duration = 11.0;
+        o.input_options.max_click_dist = 12.0;
+    });
+}
+
+/// The power panel as four switches; any other tile stays as it is.
+pub fn split_power(t: Tile) -> Vec<Tile> {
+    if matches!(t.kind, Kind::Widget(Widget::Power)) { pages::power_switches().to_vec() } else { vec![t] }
+}
+
+/// The state all tiles of a window share.
+pub struct Deck {
+    /// Favourite emotes (action names) in the order they were starred; they lead the SOCIAL page.
+    pub favs: RefCell<Vec<String>>,
+    /// When a flick last turned a page; the release that ends it must not press a tile.
+    pub flick_at: f64,
+}
+
+impl Deck {
+    /// The page's tiles that have something to show or to do right now.
+    /// `power_panel`: the skin draws the power panel as one tile instead of four switches.
+    pub fn tiles(&self, session: &Session, page: PageId, f: &Frame, power_panel: bool) -> Vec<Tile> {
+        let all = pages::tiles(page).into_iter();
+        let all: Vec<Tile> = if power_panel { all.collect() } else { all.flat_map(split_power).collect() };
+        let mut tiles: Vec<Tile> = all.into_iter().filter(|t| self.shown(session, t, f)).collect();
+        if page == PageId::Social {
+            favs_first(&mut tiles, &self.favs.borrow());
+        }
+        tiles
+    }
+
+    /// Whether the game reports a value for the tile or offers its action, and it fits the ship.
+    pub fn shown(&self, session: &Session, t: &Tile, f: &Frame) -> bool {
+        pages::fits(t, f) && (t.has_value(f) || !t.needs_value && t.current(f).1.is_some_and(|a| session.action(a).is_some()))
+    }
+
+    /// How many of the tiles are favourites (they lead the page).
+    pub fn starred(&self, tiles: &[Tile]) -> usize {
+        let favs = self.favs.borrow();
+        tiles.iter().filter(|t| t.action.is_some_and(|a| favs.iter().any(|f| f == a))).count()
+    }
+
+    /// Stars or unstars an emote and says so on its tile.
+    fn toggle_fav(&self, ui: &Ui, name: &str, now: f64) {
+        let mut favs = self.favs.borrow_mut();
+        let status = match favs.iter().position(|a| a == name) {
+            Some(i) => {
+                favs.remove(i);
+                "UNFAV"
+            }
+            None => {
+                favs.push(name.into());
+                "FAV"
+            }
+        };
+        answered(ui.ctx(), name, status, now);
+    }
+
+    /// Press handling of one zone (a tile, or a button inside one): press → release, so holdable
+    /// actions send how long it was held. True when the action was sent in this frame.
+    fn press_zone(&self, session: &Session, ui: &Ui, id: Id, resp: &egui::Response, name: &'static str, holdable: bool, now: f64) -> bool {
+        let pressed = resp.is_pointer_button_down_on();
+        let key = id.with("pressed_at");
+        let started: Option<f64> = ui.data(|d| d.get_temp(key));
+        if pressed && started.is_none() {
+            ui.data_mut(|d| d.insert_temp(key, now));
+            if let Some(pos) = resp.interact_pointer_pos() {
+                ui.data_mut(|d| d.insert_temp(id.with("ripple"), (pos, now)));
+            }
+        } else if let Some(started) = started.filter(|_| !pressed) {
+            ui.data_mut(|d| d.remove::<f64>(key));
+            // Only a release now counts. A press left over from when the tile vanished mid-press
+            // (page switch, iPad offline) would otherwise fire on its own when the tile returns.
+            // ... and not the one that ends a flick to the next page.
+            // ... and not a right click: that opens the favourites menu of an emote.
+            let right = ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
+            if ui.input(|i| i.pointer.any_released()) && self.flick_at != now && !right {
+                let held_ms = ((now - started) * 1000.0) as u32;
+                if stars(name, held_ms, resp.clicked()) {
+                    self.toggle_fav(ui, name, now);
+                    return false;
+                }
+                let confirm = pages::HOLD_TO_SEND.contains(&name);
+                match press(holdable, confirm, held_ms, resp.clicked()) {
+                    Some(hold) => {
+                        session.trigger(name, hold);
+                        ui.data_mut(|d| d.insert_temp(ack_id(name), (now, None::<String>)));
+                        return true;
+                    }
+                    // a tap on a hold-to-send tile says how to use it
+                    None if confirm && resp.clicked() => answered(ui.ctx(), name, "HOLD", now),
+                    None => {}
+                }
+            }
+        }
+        false
+    }
+
+    /// The power panel's buttons: each one the game offers is its own press zone inside the tile.
+    fn power_keys(&self, session: &Session, ui: &Ui, id: Id, zones: &[Rect; 4], now: f64) -> PowerKeys {
+        let mut keys = PowerKeys::default();
+        for (k, (_, name, _)) in POWER_BUTTONS.iter().enumerate() {
+            let Some(a) = session.action(name) else { continue };
+            let zone = id.with(("key", k));
+            let resp = ui.interact(zones[k], zone, Sense::click());
+            self.press_zone(session, ui, zone, &resp, name, a.holdable, now);
+            keys.pressable[k] = true;
+            keys.pressed[k] = resp.is_pointer_button_down_on();
+            keys.pending[k] = matches!(ui.data(|d| d.get_temp::<(f64, Option<String>)>(ack_id(name))), Some((at, None)) if now - at < 5.0);
+        }
+        keys
+    }
+
+    /// Takes the tile's input and says what it shows. `zones`: the buttons inside the power panel,
+    /// for a skin that draws one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn view(&self, session: &Session, ui: &mut Ui, t: &Tile, rect: Rect, unit: f32, zones: Option<[Rect; 4]>, f: &Frame, now: f64) -> TileView {
+        let (label, cur_action) = t.current(f);
+        let action = cur_action.and_then(|a| session.action(a));
+        let id = ui.scope_id().with(t.label).with(t.action);
+        let resp = ui.interact(rect, id, if action.is_some() { Sense::click() } else { Sense::hover() });
+        let pressed = resp.is_pointer_button_down_on();
+
+        if let (Some(a), Some(name)) = (&action, cur_action) {
+            let sent = self.press_zone(session, ui, id, &resp, name, a.holdable, now);
+            if let (true, Kind::Ignition(read)) = (sent, t.kind) {
+                // start or shutdown sequence, played until the game reports the new state
+                ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
+            }
+        }
+        let emote = cur_action.filter(|a| action.is_some() && is_emote(a));
+        let fav = emote.is_some_and(|name| self.favs.borrow().iter().any(|a| a == name));
+        if let Some(name) = emote {
+            resp.context_menu(|ui| {
+                if ui.button(tr(if fav { "Remove from favourites" } else { "Add to favourites" })).clicked() {
+                    self.toggle_fav(ui, name, now);
+                    ui.close();
+                }
+            });
+        }
+        // a tap on the server tile steps through the windows of its hitch counter
+        if matches!(t.kind, Kind::Widget(Widget::ServerFps))
+            && ui.interact(rect, id.with("hitch_window"), Sense::click()).clicked()
+            && self.flick_at != now
+        {
+            let key = hitch_window_id();
+            ui.data_mut(|d| {
+                let k = d.get_temp::<usize>(key).unwrap_or(0);
+                d.insert_temp(key, (k + 1) % HITCH_WINDOWS.len());
+            });
+        }
+
+        let ctx = ui.ctx().clone();
+        // switch state (with in-between), "game still switching" flag, value text
+        let (state, moving, value): (Option<Switch>, bool, String) = match t.kind {
+            Kind::Text(read) => (None, false, read(f).map_or_else(|| "—".into(), |v| tr(&v).to_string())),
+            Kind::Flag(read) => {
+                let s = read(f).map(Switch::from);
+                (s, false, switch_text(s, t.words))
+            }
+            Kind::Switch(read) => {
+                let s = read(f);
+                (s, matches!(s, Some(Switch::Moving { .. })), switch_text(s, t.words))
+            }
+            Kind::Mode(read) => match read(f) {
+                Some((mode, b)) => (None, b, tr(&mode).to_string()),
+                None => (None, false, "—".into()),
+            },
+            // the value only marks the power state, so its change plays the flash
+            Kind::Ignition(read) => (None, false, if read(f) == Some(true) { "1" } else { "0" }.into()),
+            Kind::Button | Kind::Widget(_) => (None, false, String::new()),
+        };
+        let ignition: Option<(f32, bool)> = match t.kind {
+            Kind::Ignition(read) => {
+                let key = id.with("ignite");
+                ui.data(|d| d.get_temp::<(f64, bool)>(key)).and_then(|(at, to_on)| {
+                    let elapsed = (now - at) as f32;
+                    if (read(f) == Some(true)) == to_on || elapsed > 10.0 {
+                        ui.data_mut(|d| d.remove::<(f64, bool)>(key));
+                        None
+                    } else {
+                        Some(((elapsed / if to_on { 2.5 } else { 1.2 }).min(1.0), to_on))
+                    }
+                })
+            }
+            _ => None,
+        };
+        // a switch the game reports no state for (VTOL on some ships) works like a plain button
+        let switchy = matches!(t.kind, Kind::Flag(_) | Kind::Switch(_));
+        let stateless = switchy && state.is_none() && action.is_some();
+        // plain buttons have no state in the game: show at least whether it took the key press
+        let ack: Option<(f64, Option<String>)> =
+            cur_action.filter(|_| matches!(t.kind, Kind::Button) || stateless).and_then(|a| ctx.data(|d| d.get_temp(ack_id(a))));
+        let pending = matches!(&ack, Some((at, None)) if now - at < 5.0);
+        let answer = match &ack {
+            Some((at, Some(st))) if now - at < 2.0 => Some(ack_label(st)),
+            _ => None,
+        };
+        // hold-to-send: how far the hold has come, 0..1
+        // ... or the long press that stars an emote; that one shows late, so a tap does not flicker
+        let danger = cur_action.is_some_and(|a| pages::HOLD_TO_SEND.contains(&a));
+        let hold: Option<f32> = (pressed && (danger || emote.is_some()))
+            .then(|| ui.data(|d| d.get_temp::<f64>(id.with("pressed_at"))))
+            .flatten()
+            .map(|at| ((now - at) as f32 * 1000.0 / CONFIRM_MS as f32).min(1.0))
+            .filter(|k| emote.is_none() || *k > 0.3);
+        let note = match (ignition, hold, answer) {
+            (Some((_, to_on)), ..) => Some((if to_on { "Starting …" } else { "Shutting down …" }, Tone::Text)),
+            (None, Some(k), _) if k < 1.0 => Some((if emote.is_some() { "Favourite …" } else { "Hold …" }, Tone::Warn)),
+            (None, Some(_), _) => Some(("Release", Tone::Accent)),
+            (None, None, Some((text, ok))) => Some((text, if ok { Tone::Accent } else { Tone::Warn })),
+            (None, None, None) => None,
+        };
+        let busy = (moving || ignition.is_some() || pending)
+            .then_some(if matches!(ignition, Some((_, true))) { Tone::Accent } else { Tone::Warn });
+
+        // value change: remember the old text for the cross-fade and the light pulse
+        let discrete = switchy || matches!(t.kind, Kind::Mode(_) | Kind::Ignition(_));
+        let key = id.with("value");
+        let (old, changed) = ctx.data_mut(|d| {
+            let (prev, cur, at) = d.get_temp::<(String, String, f64)>(key).unwrap_or((String::new(), value.clone(), f64::NEG_INFINITY));
+            if cur != value {
+                d.insert_temp(key, (cur.clone(), value.clone(), now));
+                (cur, now)
+            } else {
+                d.insert_temp(key, (prev.clone(), cur, at));
+                (prev, at)
+            }
+        });
+        let since = if discrete { (now - changed) as f32 } else { f32::INFINITY };
+        // touch ripple from where the tile was pressed
+        let ripple = ui
+            .data(|d| d.get_temp::<(Pos2, f64)>(id.with("ripple")))
+            .map(|(pos, at)| (pos, ((now - at) / 0.5) as f32))
+            .filter(|(_, k)| *k < 1.0);
+        if busy.is_some() || hold.is_some() || since < 0.6 || ripple.is_some() {
+            ctx.request_repaint();
+        }
+
+        let on = state == Some(Switch::On);
+        let look = match t.kind {
+            Kind::Widget(w) => Look::Instrument(w),
+            Kind::Button | Kind::Ignition(_) => Look::Button,
+            _ if stateless => Look::Button,
+            _ => Look::Value,
+        };
+        let live = look == Look::Value && state.is_some();
+        TileView {
+            rect,
+            id,
+            look,
+            key: t.label,
+            label: tr(label).to_string(),
+            note: note.map(|(text, tone)| (tr(text).to_string(), tone)),
+            sub: t.eyebrow(f),
+            value,
+            word: discrete,
+            old: Some(old).filter(|o| discrete && !o.is_empty()),
+            since,
+            state,
+            switchy,
+            // eased amounts, so colours and glow fade instead of snapping
+            on: ctx.animate_bool_with_time(id.with("on"), on, 0.3),
+            press: ctx.animate_bool_with_time(id.with("press"), pressed, 0.12),
+            hovered: resp.hovered(),
+            enabled: action.is_some(),
+            busy,
+            blink: ((now * std::f64::consts::TAU * 1.2).sin() * 0.5 + 0.5) as f32,
+            starter: matches!(t.kind, Kind::Ignition(_)),
+            ignition,
+            powered: matches!(t.kind, Kind::Ignition(read) if read(f) == Some(true)),
+            hold,
+            danger,
+            fav,
+            ripple,
+            action: cur_action,
+            icon: icons::for_tile(t, cur_action, f),
+            pair: icons::pair(cur_action).filter(|_| live).map(|(off, on_icon)| (off, on_icon, ctx.animate_bool_with_time(id.with("flip"), on, 0.45))),
+            // up as soon as the gear retracts
+            gear: (live && cur_action == Some("v_toggle_landing_system")).then(|| {
+                let up = matches!(state, Some(Switch::Off | Switch::Moving { to_on: false }));
+                ctx.animate_bool_with_time(id.with("gear"), up, 0.45)
+            }),
+            keys: zones.map(|z| self.power_keys(session, ui, id, &z, now)).unwrap_or_default(),
+            unit,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::pos2;
+
+    #[test]
+    fn ack_label_maps_trigger_status() {
+        assert_eq!(ack_label("OK"), ("Sent", true));
+        assert_eq!(ack_label("OK (Demo)"), ("Sent", true));
+        assert_eq!(ack_label("FILTERED"), ("Blocked", false));
+        assert_eq!(ack_label("RATE_LIMITED"), ("Too fast", false));
+        assert_eq!(ack_label("not connected"), ("Error", false));
+    }
+
+    #[test]
+    fn tap_on_holdable_action_is_a_short_hold() {
+        assert_eq!(press(true, false, 30, true), Some(Some(TAP_MS)));
+        assert_eq!(press(true, false, 600, false), Some(Some(600)));
+        assert_eq!(press(true, false, 60_000, false), Some(Some(10_000)));
+        assert_eq!(press(false, false, 30, true), Some(None));
+        // finger slid off the tile before release
+        assert_eq!(press(true, false, 30, false), None);
+        assert_eq!(press(false, false, 600, false), None);
+    }
+
+    #[test]
+    fn a_held_tile_stays_pressed_past_eguis_click_limit() {
+        let ctx = egui::Context::default();
+        long_presses(&ctx);
+        let pos = pos2(50.0, 50.0);
+        let mut down = false;
+        // pressed at 0.05 s, the finger rolls by 10 points, still held at 1.45 s
+        for i in 0..30 {
+            let mut input = egui::RawInput { time: Some(i as f64 * 0.05), ..Default::default() };
+            if i == 1 {
+                input.events.push(egui::Event::PointerMoved(pos));
+                input.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            if i == 10 {
+                input.events.push(egui::Event::PointerMoved(pos + vec2(10.0, 0.0)));
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0));
+                down = ui.interact(r, egui::Id::unique("tile"), Sense::click()).is_pointer_button_down_on();
+            });
+            out.textures_delta.clear();
+        }
+        assert!(down, "a hold of {CONFIRM_MS} ms would be dropped");
+    }
+
+    #[test]
+    fn a_long_press_stars_an_emote_and_favourites_lead() {
+        assert!(stars("emote_wave", CONFIRM_MS, true));
+        assert!(!stars("emote_wave", CONFIRM_MS - 1, true));
+        assert!(!stars("emote_wave", 3_000, false), "a scroll drag");
+        assert!(!stars("mobiglas", 3_000, true));
+        assert_eq!(ack_label("FAV"), ("Favourite", true));
+
+        let mut tiles = pages::tiles(PageId::Social);
+        let first = tiles[0].action;
+        favs_first(&mut tiles, &["emote_sit".into(), "emote_gone".into(), "emote_clap".into()]);
+        let got: Vec<_> = tiles.iter().take(3).map(|t| t.action).collect();
+        assert_eq!(got, [Some("emote_sit"), Some("emote_clap"), first]);
+    }
+
+    #[test]
+    fn hold_to_send_ignores_taps() {
+        assert_eq!(press(false, true, 300, true), None);
+        assert_eq!(press(false, true, CONFIRM_MS - 1, false), None);
+        assert_eq!(press(false, true, CONFIRM_MS, false), Some(None));
+        assert_eq!(press(true, true, 1_500, false), Some(Some(1_500)));
+        assert_eq!(ack_label("HOLD"), ("Hold 1 s", false));
+    }
+}

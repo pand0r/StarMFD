@@ -14,12 +14,17 @@ $shots = @(
     #  file         width height scenario  manufacturer            debug  one panel  seconds to settle
     @("pilot.png",  1600, 760,  2,        "Aegis Dynamics",       $false, $false,    5),
     @("onfoot.png", 1280, 720,  0,        "Aegis Dynamics",       $false, $false,    5),
-    @("mining.png", 1280, 720,  5,        "Argo Astronautics",    $false, $false,    5),
-    @("gunner.png", 1280, 720,  4,        "Crusader Industries",  $false, $false,    5),
+    @("mining.png", 1280, 720,  7,        "Argo Astronautics",    $false, $false,    5),
+    @("gunner.png", 1280, 720,  6,        "Crusader Industries",  $false, $false,    5),
     @("touch.png",  600,  900,  2,        "Aegis Dynamics",       $false, $true,     5),
     @("ipad.png",   768,  1024, 0,        "Aegis Dynamics",       $false, $true,     5),
     # the crash warning needs about 20 s of bad server values before it shows
-    @("server.png", 1600, 800,  8,        "Drake Interplanetary", $true,  $false,    25)
+    @("server.png", 1600, 800,  10,       "Drake Interplanetary", $true,  $false,    25),
+    # one per theme; the last column is the skin's id
+    @("theme-glass.png",   1280, 720, 2,  "Aegis Dynamics",       $false, $false,    5, "glass"),
+    @("theme-console.png", 1280, 720, 2,  "Drake Interplanetary", $false, $false,    5, "console"),
+    @("theme-livery.png",  1280, 720, 2,  "Crusader Industries",  $false, $false,    5, "livery"),
+    @("theme-manual.png",  1280, 720, 2,  "Origin Jumpworks",     $false, $false,    5, "manual")
 )
 
 $root = Split-Path $PSScriptRoot -Parent
@@ -40,12 +45,13 @@ public class Shot {
 Add-Type -AssemblyName System.Drawing
 
 foreach ($shot in $shots) {
-    $file, $wide, $high, $scenario, $maker, $debug, $one, $settle = $shot
+    $file, $wide, $high, $scenario, $maker, $debug, $one, $settle, $theme = $shot
     $name = [IO.Path]::GetFileNameWithoutExtension($file)
     if ($Only.Count -gt 0 -and $Only -notcontains $name) { continue }
 
     $env:SHOT_SCENARIO = "$scenario"
     $env:SHOT_MAKER = $maker
+    $env:SHOT_THEME = if ($theme) { $theme } else { "classic" }
     if ($debug) { $env:SHOT_DEBUG = "1" } else { Remove-Item Env:SHOT_DEBUG -ErrorAction SilentlyContinue }
     if ($one) { $env:SHOT_ONE = "1" } else { Remove-Item Env:SHOT_ONE -ErrorAction SilentlyContinue }
     $proc = Start-Process -FilePath $exe -ArgumentList @("--profile", "shots", "--demo") -PassThru
@@ -81,7 +87,7 @@ foreach ($shot in $shots) {
     Stop-Process -Id $proc.Id -Force
     "saved docs/screenshots/$file"
 }
-Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_DEBUG, Env:SHOT_ONE -ErrorAction SilentlyContinue
+Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE -ErrorAction SilentlyContinue
 
 # The share preview embeds pilot.png.
 if ($Only.Count -eq 0 -or $Only -contains "pilot") {

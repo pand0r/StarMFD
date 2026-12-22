@@ -3,12 +3,11 @@
 use crate::proto::v1::{
     vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge,
     VehicleComponentDeploymentState, VehicleFlight, VehicleFlightInstruments,
-    VehicleMasterMode, VehicleState, WeaponsFrame,
+    VehicleMasterMode, VehiclePowerState, VehicleState, VehicleType, WeaponsFrame,
 };
 
 use crate::context::Frame;
 use crate::stats;
-use crate::widgets::Widget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PageId {
@@ -31,21 +30,26 @@ pub enum PageId {
 impl PageId {
     pub fn label(self) -> &'static str {
         match self {
-            PageId::Status => "STATUS",
-            PageId::SelfPage => "SELF",
-            PageId::Social => "SOCIAL",
-            PageId::Pilot => "PILOT",
-            PageId::Drive => "DRIVE",
-            PageId::Ship => "SHIP",
-            PageId::Weapons => "WEAPONS",
+            PageId::Status => "Status",
+            PageId::SelfPage => "Self",
+            PageId::Social => "Social",
+            PageId::Pilot => "Pilot",
+            PageId::Drive => "Drive",
+            PageId::Ship => "Ship",
+            PageId::Weapons => "Weapons",
             PageId::Ifcs => "IFCS",
-            PageId::Mining => "MINING",
-            PageId::Salvage => "SALVAGE",
-            PageId::Scanning => "SCAN",
-            PageId::Log => "LOG",
-            PageId::Mission => "CONTRACT",
-            PageId::Debug => "DEBUG",
+            PageId::Mining => "Mining",
+            PageId::Salvage => "Salvage",
+            PageId::Scanning => "Scan",
+            PageId::Log => "Log",
+            PageId::Mission => "Contract",
+            PageId::Debug => "Debug",
         }
+    }
+
+    /// The name on the tab: a rover is no ship.
+    pub fn title(self, f: Option<&Frame>) -> &'static str {
+        if self == PageId::Ship && f.is_some_and(ground) { "Vehicle" } else { self.label() }
     }
 }
 
@@ -63,8 +67,48 @@ pub enum Kind {
     Ignition(fn(&Frame) -> Option<bool>),
     /// Only a button.
     Button,
-    /// A drawn instrument (see `widgets`).
+    /// A drawn instrument (`readings.rs` has its values, the skin draws it).
     Widget(Widget),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Widget {
+    Shields,
+    Flight,
+    Heading,
+    Fuel,
+    Warnings,
+    Quantum,
+    Weapons,
+    Vitals,
+    Pulse,
+    Power,
+    Mission,
+    Log,
+    Fps,
+    ServerFps,
+    Network,
+    FrameTimes,
+    ServerHealth,
+}
+
+impl Widget {
+    fn has_data(self, f: &Frame) -> bool {
+        match self {
+            Widget::Shields => veh(f).is_some_and(|v| v.shields.is_some() || v.health.is_some()),
+            Widget::Flight | Widget::Heading | Widget::Fuel => instr(f).is_some(),
+            Widget::Warnings => veh(f).is_some_and(|v| v.annunciators.is_some()),
+            Widget::Quantum => veh(f).is_some_and(|v| v.quantum_travel.is_some()),
+            Widget::Weapons => f.weapons.is_some(),
+            Widget::Vitals | Widget::Pulse => actor(f).is_some_and(|a| a.vitals.is_some()),
+            Widget::Power => power(f).is_some(),
+            Widget::Mission => contract(f).is_some(),
+            Widget::Log => true,
+            Widget::Fps | Widget::FrameTimes | Widget::ServerHealth => debug_info(f).is_some(),
+            Widget::ServerFps => debug_info(f).is_some_and(|d| d.server.is_some()),
+            Widget::Network => debug_info(f).is_some_and(|d| d.network.is_some()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,8 +127,28 @@ impl From<bool> for Switch {
 /// Action of the ignition tile while the ship is powered.
 pub const POWER_OFF: &str = "v_power_set_off";
 
+/// The ship's switchable power groups: name, action, and how to read their state. The reactor first.
+pub type PowerButton = (&'static str, &'static str, fn(&VehiclePowerState) -> bool);
+pub const POWER_BUTTONS: [PowerButton; 4] = [
+    ("Reactor", "v_power_toggle", |p| p.powerplants),
+    ("Engines", "v_power_toggle_thrusters", |p| p.engines),
+    ("Weapons", "v_power_toggle_weapons", |p| p.weapons),
+    // generators and emitters are switched together in the game
+    ("Shields", "v_power_toggle_shields", |p| p.shield_generators && p.shield_emitters),
+];
+
+/// The power groups as tiles of their own, for a layout without the power panel.
+pub fn power_switches() -> [Tile; 4] {
+    [
+        toggle("Reactor", |f| power(f).map(POWER_BUTTONS[0].2), POWER_BUTTONS[0].1),
+        toggle("Engines", |f| power(f).map(POWER_BUTTONS[1].2), POWER_BUTTONS[1].1),
+        toggle("Weapons", |f| power(f).map(POWER_BUTTONS[2].2), POWER_BUTTONS[2].1),
+        toggle("Shields", |f| power(f).map(POWER_BUTTONS[3].2), POWER_BUTTONS[3].1),
+    ]
+}
+
 /// Actions that throw something away for good: a tap does nothing, they need a deliberate hold
-/// (`CONFIRM_MS` in `ui.rs`), so a stray touch never costs a cargo load.
+/// (`CONFIRM_MS` in `tiles.rs`), so a stray touch never costs a cargo load.
 pub const HOLD_TO_SEND: &[&str] = &["v_jettison_volatile_cargo"];
 
 #[derive(Clone, Copy)]
@@ -98,7 +162,7 @@ pub struct Tile {
     /// Shown only while the game reports a value, not merely because the action is listed
     /// (the action list is the same for every ship).
     pub needs_value: bool,
-    /// Value words for off and on, where ON/OFF reads oddly (landing gear UP/DOWN).
+    /// Value words for off and on, where On/Off reads oddly (landing gear Up/Down).
     pub words: [&'static str; 2],
 }
 
@@ -119,6 +183,18 @@ impl Tile {
         }
     }
 
+    pub fn has_value(&self, f: &Frame) -> bool {
+        match self.kind {
+            Kind::Text(r) => r(f).is_some(),
+            Kind::Flag(r) => r(f).is_some(),
+            Kind::Switch(r) => r(f).is_some(),
+            Kind::Mode(r) => r(f).is_some(),
+            Kind::Ignition(r) => r(f).is_some(),
+            Kind::Widget(w) => w.has_data(f),
+            Kind::Button => false,
+        }
+    }
+
     /// Second eyebrow right above the value: the vehicle tile names its maker.
     pub fn eyebrow(&self, f: &Frame) -> Option<String> {
         Some(veh(f).filter(|_| self.label == "Vehicle")?.manufacturer.clone()).filter(|m| !m.is_empty())
@@ -130,7 +206,7 @@ impl Tile {
 const SHORT_NAMES: &[&str] = &["RSI", "MISC", "C.O.", "CNOU", "Xi'an"];
 
 /// Ship name without the maker's short name in front ("Drake Marauder" → "Marauder"); it already stands in the eyebrow.
-fn model_name<'a>(name: &'a str, maker: &str) -> &'a str {
+pub fn model_name<'a>(name: &'a str, maker: &str) -> &'a str {
     maker
         .split_whitespace()
         .next()
@@ -140,7 +216,7 @@ fn model_name<'a>(name: &'a str, maker: &str) -> &'a str {
         .unwrap_or(name)
 }
 
-const ON_OFF: [&str; 2] = ["OFF", "ON"];
+const ON_OFF: [&str; 2] = ["Off", "On"];
 
 const fn t(label: &'static str, kind: Kind, action: Option<&'static str>) -> Tile {
     Tile { label, kind, action, w: 1, h: 1, needs_value: false, words: ON_OFF }
@@ -160,9 +236,6 @@ const fn flag(label: &'static str, f: fn(&Frame) -> Option<bool>) -> Tile {
 const fn toggle(label: &'static str, f: fn(&Frame) -> Option<bool>, action: &'static str) -> Tile {
     t(label, Kind::Flag(f), Some(action))
 }
-const fn cycle(label: &'static str, f: fn(&Frame) -> Option<String>, action: &'static str) -> Tile {
-    t(label, Kind::Text(f), Some(action))
-}
 const fn button(label: &'static str, action: &'static str) -> Tile {
     t(label, Kind::Button, Some(action))
 }
@@ -174,6 +247,10 @@ pub fn actor(f: &Frame) -> Option<&ActorFrame> {
 }
 pub fn veh(f: &Frame) -> Option<&VehicleState> {
     f.vehicle.as_ref()?.state.as_ref()
+}
+/// In something that drives, hovers or floats, not in a ship.
+pub fn ground(f: &Frame) -> bool {
+    veh(f).is_some_and(|v| matches!(v.r#type(), VehicleType::Ground | VehicleType::Gravlev | VehicleType::Boat))
 }
 fn flight(f: &Frame) -> Option<&VehicleFlight> {
     veh(f)?.flight.as_ref()
@@ -253,7 +330,7 @@ fn deployment(s: Option<i32>) -> Option<Switch> {
         D::Unspecified => return None,
     })
 }
-fn power(f: &Frame) -> Option<&crate::proto::v1::VehiclePowerState> {
+fn power(f: &Frame) -> Option<&VehiclePowerState> {
     veh(f)?.power.as_ref()
 }
 /// Whether the ship runs. A cold ship already reports reactor, coolers and life support on (game 5.0.4);
@@ -318,20 +395,32 @@ pub fn compact(n: i64, german: bool) -> String {
     if i == 0 { format!("{sign}{s}") } else { format!("{sign}{s} {}", units[i]) }
 }
 
+/// Name of the ship's master mode, and whether it is still switching to it.
+pub fn master_mode(f: &Frame) -> Option<(String, bool)> {
+    let m = veh(f)?.master_mode.as_ref()?;
+    let name = match m.mode() {
+        VehicleMasterMode::Navigation => "NAV",
+        VehicleMasterMode::Scm => "SCM",
+        VehicleMasterMode::Stealth => "Stealth",
+        _ => "—",
+    };
+    Some((name.to_string(), !m.spooled))
+}
+
 pub fn operator_mode_label(f: &Frame) -> Option<String> {
     let s = actor(f)?.state.as_ref()?;
     s.operator_mode?;
     Some(
         match s.operator_mode() {
-            ActorOperatorMode::Flight => "FLIGHT",
-            ActorOperatorMode::Combat => "COMBAT",
-            ActorOperatorMode::Turret => "TURRET",
-            ActorOperatorMode::Missile => "MISSILES",
-            ActorOperatorMode::Scanning => "SCAN",
-            ActorOperatorMode::Mining => "MINING",
-            ActorOperatorMode::QuantumNavigation => "QUANTUM",
-            ActorOperatorMode::Refuel => "REFUEL",
-            ActorOperatorMode::Salvage => "SALVAGE",
+            ActorOperatorMode::Flight => "Flight",
+            ActorOperatorMode::Combat => "Combat",
+            ActorOperatorMode::Turret => "Turret",
+            ActorOperatorMode::Missile => "Missiles",
+            ActorOperatorMode::Scanning => "Scan",
+            ActorOperatorMode::Mining => "Mining",
+            ActorOperatorMode::QuantumNavigation => "Quantum",
+            ActorOperatorMode::Refuel => "Refuel",
+            ActorOperatorMode::Salvage => "Salvage",
             _ => "—",
         }
         .into(),
@@ -363,12 +452,12 @@ pub fn fits(t: &Tile, f: &Frame) -> bool {
 
 // ---- tiles shared by several pages ----
 
-const OPERATOR: Tile = cycle("Mode", operator_mode_label, "v_operator_mode_cycle_forward");
+const OPERATOR: Tile = t("Mode", Kind::Mode(|f| operator_mode_label(f).map(|m| (m, false))), Some("v_operator_mode_cycle_forward"));
 const LIGHTS: Tile = toggle("Lights", |f| veh(f).map(|v| v.lights_enabled), "v_lights");
 const POWER: Tile = toggle("Power", |f| power(f).map(|p| p.powerplants), "v_power_toggle");
 const DOORS: Tile =
     toggle("Doors", |f| Some(veh(f)?.doors.as_ref()?.open_state() == DoorOpenState::Opened), "v_toggle_all_doors")
-        .says("CLOSED", "OPEN");
+        .says("Closed", "Open");
 
 fn pilot() -> Vec<Tile> {
     vec![
@@ -379,22 +468,8 @@ fn pilot() -> Vec<Tile> {
         widget("Warnings", Widget::Warnings, 2, 1),
         Tile { action: Some("v_toggle_qdrive_engagement"), ..widget("Quantum", Widget::Quantum, 2, 1) },
         t("Landing gear", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.gear)), Some("v_toggle_landing_system"))
-            .says("UP", "DOWN"),
-        t(
-            "Master",
-            Kind::Mode(|f| {
-                let m = veh(f)?.master_mode.as_ref()?;
-                let name = match m.mode() {
-                    VehicleMasterMode::Navigation => "NAV",
-                    VehicleMasterMode::Scm => "SCM",
-                    VehicleMasterMode::Stealth => "STEALTH",
-                    _ => "—",
-                };
-                Some((name.to_string(), !m.spooled))
-            }),
-            Some("v_master_mode_cycle"),
-        ),
-        OPERATOR,
+            .says("Up", "Down"),
+        t("Master", Kind::Mode(master_mode), Some("v_master_mode_cycle")),
         button("Ping", "v_invoke_ping"),
         LIGHTS,
         t("VTOL", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.vtol)), Some("v_vtol_toggle")),
@@ -402,7 +477,7 @@ fn pilot() -> Vec<Tile> {
         Tile {
             needs_value: true,
             ..t("Transformation", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.transformation)), Some("v_transform_cycle"))
-                .says("RETRACTED", "DEPLOYED")
+                .says("Retracted", "Deployed")
         },
         text("G", |f| instr(f)?.g_meter.as_ref().map(|g| format!("{:.1} G\nmax {:.1}", g.current, g.max))),
         t("Flight Ready", Kind::Ignition(running), Some("v_flightready")),
@@ -420,7 +495,6 @@ fn drive() -> Vec<Tile> {
         widget("Fuel", Widget::Fuel, 2, 1),
         LIGHTS,
         POWER,
-        OPERATOR,
         DOORS,
     ]
 }
@@ -432,19 +506,18 @@ fn ship() -> Vec<Tile> {
             Some(model_name(&v.name, &v.manufacturer).to_string())
         }),
         // The game reports only on/off per system group, no power distribution.
-        // Overhead panel: reactor, engines, weapons and shields are switched in it (`widgets::POWER_BUTTONS`).
+        // Overhead panel: reactor, engines, weapons and shields are switched in it (`POWER_BUTTONS`).
         widget("Power", Widget::Power, 3, 1),
         LIGHTS,
         DOORS,
         toggle("Door lock", |f| Some(veh(f)?.doors.as_ref()?.lock_state() == DoorLockState::Locked), "v_toggle_all_doorlocks")
-            .says("UNLOCKED", "LOCKED"),
+            .says("Unlocked", "Locked"),
         button("Lock ports", "v_toggle_all_portlocks"),
         toggle(
             "Night vision",
             |f| f.turret.as_ref().map(|t| t.light_amplification).or_else(|| ifcs(f).map(|s| s.flight_light_amplification)),
             "v_light_amplification_toggle",
         ),
-        OPERATOR,
         // Straight into a mode, here rather than on the mode's own page: that page only comes to the
         // front once the mode is on. Mining and salvage only on ships that can (`fits`).
         button("Scan mode", "v_set_scan_mode"),
@@ -457,10 +530,10 @@ fn weapons_page() -> Vec<Tile> {
     vec![
         widget("Weapons", Widget::Weapons, 2, 2),
         toggle("Gimbals", |f| weapons(f)?.settings.as_ref().map(|s| s.gimbals_locked), "v_weapon_gimbals_state_toggle")
-            .says("FREE", "LOCKED"),
+            .says("Free", "Locked"),
         toggle("Staggered", |f| weapons(f)?.settings.as_ref().map(|s| s.staggered_fire), "v_weapon_staggered_fire_toggle"),
         toggle("Precision lines", |f| weapons(f)?.settings.as_ref().map(|s| s.precision_lines), "v_weapon_pip_prec_line_toggle"),
-        toggle("PIP", |f| weapons(f)?.settings.as_ref().map(|s| s.use_lag_pips), "v_weapon_pip_toggle_lead_lag").says("LEAD", "LAG"),
+        toggle("PIP", |f| weapons(f)?.settings.as_ref().map(|s| s.use_lag_pips), "v_weapon_pip_toggle_lead_lag").says("Lead", "Lag"),
         toggle("Fade PIP", |f| weapons(f)?.settings.as_ref().map(|s| s.use_fading_pips), "v_weapon_pip_fade_toggle"),
         toggle("Large UI", |f| weapons(f)?.settings.as_ref().map(|s| s.magnified_ui), "v_weapon_ui_scale_toggle"),
         button("Guns mode", "v_set_guns_mode"),
@@ -471,7 +544,7 @@ fn weapons_page() -> Vec<Tile> {
 fn ifcs_page() -> Vec<Tile> {
     vec![
         toggle("Coupling", |f| avail(ifcs(f)?.ifcs_coupled.as_ref()), "v_ifcs_vector_decoupling_toggle")
-            .says("DECOUPLED", "COUPLED"),
+            .says("Decoupled", "Coupled"),
         toggle("ESP", |f| avail(ifcs(f)?.ifcs_esp.as_ref()), "v_ifcs_toggle_esp"),
         toggle("G-Safe", |f| avail(ifcs(f)?.ifcs_g_safe.as_ref()), "v_ifcs_toggle_gforce_safety"),
         toggle("Limiter", |f| avail(ifcs(f)?.ifcs_speed_limiter.as_ref()), "v_ifcs_speed_limiter_toggle"),
@@ -499,7 +572,7 @@ fn self_page() -> Vec<Tile> {
         }),
         text("Outside", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.0} °C", e.external_temperature))),
         text("Radiation", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.2}", e.ambient_radiation_rate))),
-        flag("Breathable", |f| actor(f)?.environment.as_ref().map(|e| e.breathable_atmosphere)).says("NO", "YES"),
+        flag("Breathable", |f| actor(f)?.environment.as_ref().map(|e| e.breathable_atmosphere)).says("No", "Yes"),
         text("Gravity", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} G", v.gravity))),
         text("Pressure", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} atm", v.pressure))),
         // only while intoxicated
@@ -702,7 +775,7 @@ pub fn tiles(page: PageId) -> Vec<Tile> {
 pub fn all_actions() -> &'static [&'static str] {
     // built once: the status bar asks in every frame
     static ALL: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| {
-        let buttons = crate::widgets::POWER_BUTTONS.iter().map(|b| b.1);
+        let buttons = POWER_BUTTONS.iter().map(|b| b.1);
         let mut v: Vec<&str> = ACTION_PAGES.into_iter().flat_map(tiles).filter_map(|t| t.action).chain([POWER_OFF]).chain(buttons).collect();
         v.sort_unstable();
         v.dedup();
@@ -722,7 +795,7 @@ pub fn label_of(action: &str) -> Option<&'static str> {
     if action == POWER_OFF {
         return Some("Power off");
     }
-    if let Some((label, ..)) = crate::widgets::POWER_BUTTONS.iter().find(|b| b.1 == action) {
+    if let Some((label, ..)) = POWER_BUTTONS.iter().find(|b| b.1 == action) {
         return Some(label);
     }
     ACTION_PAGES.into_iter().flat_map(tiles).find(|t| t.action == Some(action)).map(|t| t.label)

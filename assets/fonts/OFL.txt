@@ -3,6 +3,10 @@ Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com).
 Copyright (c) 2011, Matthew Desmond (Aldrich).
 Copyright (c) 2011, Cyreal (www.cyreal.org), with Reserved Font Name "Electrolize".
 Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron), with Reserved Font Name "Orbitron".
+Copyright 2012 The B612 Project Authors (https://github.com/polarsys/b612)
+Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+Copyright 2024 The Doto Project Authors (https://github.com/oliverlalan/Doto)
+Copyright 2025 The National Park Project Authors (https://github.com/benhoepner/National-Park)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

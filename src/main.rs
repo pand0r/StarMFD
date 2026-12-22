@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod context;
+mod controls;
 mod debug;
 // the web client only shows the scenario names; the simulator runs in the desktop app
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -8,19 +9,22 @@ mod demo;
 mod i18n;
 mod icons;
 mod pages;
+mod paint;
 mod proto;
+mod readings;
 #[cfg(target_arch = "wasm32")]
 mod remote;
+mod skin;
 mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 mod telemetry;
 mod theme;
+mod tiles;
 mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
-mod widgets;
 mod wire;
 
 #[cfg(not(target_arch = "wasm32"))]

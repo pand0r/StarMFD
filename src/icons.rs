@@ -59,6 +59,7 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         "v_master_mode_cycle" => icon!("v_master_mode_cycle"),
         "v_operator_mode_cycle_forward" => icon!("v_operator_mode_cycle_forward"),
         "v_invoke_ping" => icon!("v_invoke_ping"),
+        "v_toggle_qdrive_engagement" => icon!("v_toggle_qdrive_engagement"),
         "v_lights" => icon!("v_lights"),
         "v_vtol_toggle" => icon!("v_vtol_toggle"),
         "v_flightready" => icon!("v_flightready"),
