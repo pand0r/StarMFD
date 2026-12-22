@@ -12,7 +12,7 @@ use crate::context::Frame;
 use crate::demo::Scenario;
 use crate::i18n::tr;
 use crate::proto::v1::TriggerableAction;
-use crate::wire::{self, Command, Update};
+use crate::wire::{self, Command, Prefs, Update};
 
 /// The SDK's text; the desktop app shows the same.
 pub const PASSPHRASE_HINT: &str =
@@ -105,6 +105,8 @@ impl Session {
                             st.last_msg = Instant::now();
                             if u.version != wire::VERSION {
                                 reload_for(&u.version);
+                                // this page may not know a theme or a field of them, and would send them back without
+                                u.prefs = None;
                             }
                             st.results.extend(u.result.clone());
                             u.keep_actions(st.update.take());
@@ -209,6 +211,19 @@ impl Session {
         if let Some(u) = self.state.borrow_mut().update.as_mut() {
             u.scenario = index;
             u.manufacturer = manufacturer;
+        }
+    }
+
+    /// The shared settings; `None` while the desktop app is not reachable.
+    pub fn prefs(&self) -> Option<Prefs> {
+        self.state.borrow().update.as_ref()?.prefs.clone()
+    }
+
+    pub fn set_prefs(&self, prefs: Prefs) {
+        self.send(Command { prefs: Some(prefs.clone()), ..Default::default() });
+        // like the demo parameters: not back to the old ones until the desktop app's answer
+        if let Some(u) = self.state.borrow_mut().update.as_mut() {
+            u.prefs = Some(prefs);
         }
     }
 

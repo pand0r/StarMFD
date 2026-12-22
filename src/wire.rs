@@ -13,6 +13,26 @@ pub const CONNECTED: u32 = 2;
 pub const STALE: u32 = 3;
 pub const UNAUTHENTICATED: u32 = 4;
 
+/// The settings every device shares: ⚙ › Display and the favourite emotes. The desktop app holds them
+/// (`Host::prefs`); its address, passphrase and the like are not among them and stay on the PC.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Prefs {
+    /// `Skin::id`.
+    #[prost(string, tag = "1")]
+    pub theme: String,
+    #[prost(bool, tag = "2")]
+    pub german: bool,
+    #[prost(bool, tag = "3")]
+    pub one_panel: bool,
+    #[prost(bool, tag = "4")]
+    pub debug: bool,
+    #[prost(bool, tag = "5")]
+    pub smooth: bool,
+    /// Action names in the order they were starred.
+    #[prost(string, repeated, tag = "6")]
+    pub favs: Vec<String>,
+}
+
 /// Desktop → web client: everything the MFD shows, sent with every new frame.
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Update {
@@ -50,16 +70,20 @@ pub struct Update {
     /// `VERSION` of the desktop app; the web client reloads its page when it differs from its own.
     #[prost(string, tag = "13")]
     pub version: String,
+    /// Sent first and after every change on any device; without them the last ones stay.
+    #[prost(message, optional, tag = "14")]
+    pub prefs: Option<Prefs>,
 }
 
 impl Update {
-    /// Carries the action list and the log over from the update before, when this one came without.
+    /// Carries the action list, the settings and the log over from the update before, when this one came without.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // the desktop app only sends
     pub fn keep_actions(&mut self, prev: Option<Update>) {
         let Some(prev) = prev else { return };
         if !self.has_actions {
             self.actions = prev.actions;
         }
+        self.prefs = self.prefs.take().or(prev.prefs);
         if let (Some(s), Some(p)) = (self.stats.as_mut().filter(|s| !s.has_log), prev.stats) {
             s.log = p.log;
         }
@@ -80,6 +104,9 @@ pub struct Command {
     pub scenario: Option<u32>,
     #[prost(string, optional, tag = "5")]
     pub manufacturer: Option<String>,
+    /// All of them, after a change on this client.
+    #[prost(message, optional, tag = "6")]
+    pub prefs: Option<Prefs>,
 }
 
 impl Command {
@@ -124,7 +151,15 @@ mod tests {
         let mut cleared = Update { has_actions: true, ..Default::default() };
         cleared.keep_actions(Some(next));
         assert!(cleared.actions.is_empty());
-        // the same for the log
+        // the same for the settings
+        let german = Some(Prefs { german: true, ..Default::default() });
+        let mut next = Update::default();
+        next.keep_actions(Some(Update { prefs: german.clone(), ..Default::default() }));
+        assert_eq!(next.prefs, german);
+        let mut changed = Update { prefs: Some(Prefs::default()), ..Default::default() };
+        changed.keep_actions(Some(next));
+        assert_eq!(changed.prefs, Some(Prefs::default()));
+        // ... and for the log
         use crate::stats::{Entry, Stats};
         let first = Update { stats: Some(Stats { log: vec![Entry::default()], has_log: true, ..Default::default() }), ..Default::default() };
         let mut next = Update { stats: Some(Stats { in_game_s: 5, ..Default::default() }), ..Default::default() };

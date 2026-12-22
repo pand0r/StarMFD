@@ -32,6 +32,7 @@ use crate::update::{self, Updater};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::web;
 use crate::theme::{self, Fader, Theme};
+use crate::wire::Prefs;
 use crate::tiles::{ack_label, answered, long_presses, Deck};
 
 /// Minimum panel width before another MFD panel is added side by side.
@@ -83,6 +84,8 @@ pub struct App {
     #[cfg(not(target_arch = "wasm32"))]
     host: Host,
     session: Session,
+    /// The shared settings as last exchanged with the other devices (see `sync`).
+    synced: Prefs,
     /// The look the player chose (⚙ › Display › Theme).
     skin: &'static dyn Skin,
     one_panel: bool,
@@ -129,6 +132,8 @@ struct Host {
     web_token: String,
     web: Option<web::Server>,
     web_error: Option<String>,
+    /// The settings all devices share, for the web server.
+    prefs: tokio::sync::watch::Sender<Prefs>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -136,7 +141,7 @@ const DEFAULT_ADDR: &str = "127.0.0.1:2942";
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Host {
-    fn new(get: &dyn Fn(&str) -> Option<String>, opts: &Options, ctx: &egui::Context) -> (Self, Session) {
+    fn new(get: &dyn Fn(&str) -> Option<String>, opts: &Options, prefs: Prefs, ctx: &egui::Context) -> (Self, Session) {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -165,6 +170,7 @@ impl Host {
             web_token: get("web_token").unwrap_or_else(new_token),
             web: None,
             web_error: None,
+            prefs: tokio::sync::watch::Sender::new(prefs),
         };
         let session = host.connect();
         host.start_web(&session);
@@ -189,7 +195,7 @@ impl Host {
         self.web = None; // frees the port first
         self.web_error = None;
         if self.web_on {
-            match web::Server::start(self.rt.handle(), self.web_token.clone(), session.link(), self.ctx.clone()) {
+            match web::Server::start(self.rt.handle(), self.web_token.clone(), session.link(), self.prefs.clone(), self.ctx.clone()) {
                 Ok(s) => self.web = Some(s),
                 Err(e) => self.web_error = Some(format!("Port {}: {e}", web::PORT)),
             }
@@ -209,13 +215,22 @@ impl App {
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        let on = |k: &str| get(k).as_deref() == Some("1");
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let skin = skin::by_id(&crate::demo::shot("THEME").or_else(|| get("theme")).unwrap_or_default());
         skin::install_fonts(&cc.egui_ctx, skin.fonts());
         long_presses(&cc.egui_ctx);
-        i18n::set_german(get("lang").as_deref() == Some("de"));
+        let prefs = Prefs {
+            theme: skin.id().into(),
+            german: get("lang").as_deref() == Some("de"),
+            one_panel: on("one_panel") || crate::demo::shot("ONE").is_some(),
+            debug: on("debug") || crate::demo::shot("DEBUG").is_some(),
+            smooth: on("smooth"),
+            favs: get("fav_emotes").map(|s| s.split(',').filter(|a| !a.is_empty()).map(String::from).collect()).unwrap_or_default(),
+        };
+        i18n::set_german(prefs.german);
         #[cfg(not(target_arch = "wasm32"))]
-        let (host, session) = Host::new(&get, &opts, &cc.egui_ctx);
+        let (host, session) = Host::new(&get, &opts, prefs.clone(), &cc.egui_ctx);
         #[cfg(target_arch = "wasm32")]
         let session = Session::connect(&cc.egui_ctx);
         Self {
@@ -223,7 +238,7 @@ impl App {
             host,
             session,
             skin,
-            one_panel: get("one_panel").as_deref() == Some("1") || crate::demo::shot("ONE").is_some(),
+            one_panel: prefs.one_panel,
             #[cfg(not(target_arch = "wasm32"))]
             fullscreen: opts.fullscreen,
             show_settings: false,
@@ -236,17 +251,15 @@ impl App {
             toast: None,
             seen_log: None,
             seq: (None, 0.0),
-            show_debug: get("debug").as_deref() == Some("1") || crate::demo::shot("DEBUG").is_some(),
+            show_debug: prefs.debug,
             monitor: {
                 let mut m = Monitor::default();
-                m.smooth = get("smooth").as_deref() == Some("1");
+                m.smooth = prefs.smooth;
                 m
             },
             switch: (Context::Offline, PageId::Status, f64::NEG_INFINITY),
-            deck: Deck {
-                favs: get("fav_emotes").map(|s| s.split(',').filter(|a| !a.is_empty()).map(String::from).collect::<Vec<_>>()).unwrap_or_default().into(),
-                flick_at: f64::NEG_INFINITY,
-            },
+            deck: Deck { favs: prefs.favs.clone().into(), flick_at: f64::NEG_INFINITY },
+            synced: prefs,
         }
     }
 
@@ -267,6 +280,52 @@ impl App {
         }
         #[cfg(target_arch = "wasm32")]
         self.session.set_demo(on);
+    }
+
+    /// The shared settings as they are here.
+    fn prefs(&self) -> Prefs {
+        Prefs {
+            theme: self.skin.id().into(),
+            german: i18n::is_german(),
+            one_panel: self.one_panel,
+            debug: self.show_debug,
+            smooth: self.monitor.smooth,
+            favs: self.deck.favs.borrow().clone(),
+        }
+    }
+
+    fn set_prefs(&mut self, ctx: &egui::Context, p: &Prefs) {
+        if p.theme != self.skin.id() {
+            self.skin = skin::by_id(&p.theme);
+            skin::install_fonts(ctx, self.skin.fonts());
+        }
+        i18n::set_german(p.german);
+        self.one_panel = p.one_panel;
+        self.show_debug = p.debug;
+        self.monitor.smooth = p.smooth;
+        self.deck.favs = p.favs.clone().into();
+    }
+
+    /// Keeps the settings the same on the PC and every iPad: passes on what was changed here, takes
+    /// over what was changed elsewhere. An iPad that just connected changed nothing, so it takes the PC's.
+    fn sync(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let shared = Some(self.host.prefs.borrow().clone());
+        #[cfg(target_arch = "wasm32")]
+        let shared = self.session.prefs();
+        // PC not reachable: what is changed meanwhile goes out once it is back
+        let Some(theirs) = shared else { return };
+        let mine = self.prefs();
+        if mine != self.synced {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.host.prefs.send_replace(mine.clone());
+            #[cfg(target_arch = "wasm32")]
+            self.session.set_prefs(mine.clone());
+            self.synced = mine;
+        } else if theirs != self.synced {
+            self.set_prefs(ctx, &theirs);
+            self.synced = theirs;
+        }
     }
 
     fn theme_for(frame: Option<&Frame>) -> Theme {
@@ -326,14 +385,14 @@ impl eframe::App for App {
     }
 
     /// Runs before every `ui()` and also while the window is minimized (then without `ui()`),
-    /// so the iPad can switch demo mode while the server window sits in the taskbar.
+    /// so the iPad can switch demo mode and settings while the server window sits in the taskbar.
     /// The web client reads its socket here, so a hidden page takes messages in too.
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_arch = "wasm32")]
         {
             self.session.poll();
             // a dead socket wakes nobody: keep checking, also hidden, so it is redialled
-            _ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(on) = self.host.web.as_ref().and_then(|w| w.take_demo_request()) {
@@ -341,6 +400,7 @@ impl eframe::App for App {
                 self.set_demo(on);
             }
         }
+        self.sync(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -1225,6 +1285,26 @@ mod tests {
                 assert_eq!(App::theme_for(Some(&f)).name, theme::NEUTRAL.name);
             }
         }
+    }
+
+    #[test]
+    fn settings_are_the_same_here_and_on_the_ipad() {
+        let mut rig = looks::Rig::new(vec2(400.0, 600.0));
+        let (app, ctx) = (&mut rig.app, rig.ctx.clone());
+        app.sync(&ctx);
+        assert_eq!(app.skin.id(), skin::SKINS[0].id());
+        // changed on the iPad
+        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()] };
+        app.host.prefs.send_replace(theirs.clone());
+        app.sync(&ctx);
+        assert_eq!(app.prefs(), theirs);
+        // changed here: goes out, and the iPad's older choice does not come back
+        app.show_debug = false;
+        app.sync(&ctx);
+        app.sync(&ctx);
+        let want = Prefs { debug: false, ..theirs };
+        assert_eq!((app.prefs(), app.host.prefs.borrow().clone()), (want.clone(), want));
+        i18n::set_german(false);
     }
 
     #[test]

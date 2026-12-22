@@ -23,7 +23,7 @@ use tokio::sync::{mpsc as tmpsc, watch};
 use crate::demo::Scenario;
 use crate::telemetry::Link;
 use crate::theme;
-use crate::wire::{self, Command, Update};
+use crate::wire::{self, Command, Prefs, Update};
 
 /// shortcut: fixed port; a second `--profile` instance with the server on gets "port in use". Make it a setting if that matters.
 pub const PORT: u16 = 8942;
@@ -44,6 +44,8 @@ struct Shared {
     token: String,
     link: watch::Receiver<Link>,
     demo_requests: mpsc::Sender<bool>,
+    /// The settings all devices share; the app's window reads and writes the same channel.
+    prefs: watch::Sender<Prefs>,
     ctx: egui::Context,
     clients: Arc<AtomicUsize>,
 }
@@ -59,7 +61,7 @@ pub struct Server {
 
 impl Server {
     /// Binds the port (error: port in use) and serves in the background.
-    pub fn start(rt: &Handle, token: String, link: Link, ctx: egui::Context) -> std::io::Result<Self> {
+    pub fn start(rt: &Handle, token: String, link: Link, prefs: watch::Sender<Prefs>, ctx: egui::Context) -> std::io::Result<Self> {
         let listener = rt.block_on(bind(SocketAddr::from(([0, 0, 0, 0], PORT))))?;
         // actions must not wait for Nagle's algorithm
         let listener = listener.tap_io(|tcp| {
@@ -69,7 +71,7 @@ impl Server {
         let (link_tx, link_rx) = watch::channel(link);
         let (demo_tx, demo_rx) = mpsc::channel();
         let clients = Arc::new(AtomicUsize::new(0));
-        let app = router(Shared { token, link: link_rx, demo_requests: demo_tx, ctx, clients: Arc::clone(&clients) });
+        let app = router(Shared { token, link: link_rx, demo_requests: demo_tx, prefs, ctx, clients: Arc::clone(&clients) });
         let task = rt.spawn(async move {
             let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
@@ -191,6 +193,9 @@ async fn client(mut socket: WebSocket, s: Shared) {
     // the action list goes out first and then only when it changed, not with every frame
     let mut actions = link.rx.actions.clone();
     actions.mark_changed();
+    // the settings too
+    let mut prefs = s.prefs.subscribe();
+    prefs.mark_changed();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let (results_tx, mut results) = tmpsc::unbounded_channel();
     // like the action list, the log goes out only when it changed
@@ -238,8 +243,11 @@ async fn client(mut socket: WebSocket, s: Shared) {
         frames.borrow_and_update();
         let with_actions = actions.has_changed().unwrap_or(false);
         actions.borrow_and_update();
-        let update = snapshot(&link, result, with_actions, &mut sent_log).encode_to_vec();
-        if !send(&mut socket, Message::Binary(update.into())).await {
+        let mut update = snapshot(&link, result, with_actions, &mut sent_log);
+        if prefs.has_changed().unwrap_or(false) {
+            update.prefs = Some(prefs.borrow_and_update().clone());
+        }
+        if !send(&mut socket, Message::Binary(update.encode_to_vec().into())).await {
             return;
         }
     }
@@ -277,6 +285,7 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
         result,
         stats: Some(stats),
         version: wire::VERSION.into(),
+        prefs: None,
     }
 }
 
@@ -297,6 +306,12 @@ fn command(s: &Shared, link: &Link, bytes: &[u8], results: &tmpsc::UnboundedSend
         if let Some(m) = cmd.manufacturer.filter(|m| m == "Unknown" || theme::THEMES.iter().any(|(_, t)| t.name == m)) {
             sim.manufacturer = m;
         }
+    }
+    if let Some(mut p) = cmd.prefs {
+        p.favs.retain(|f| allowed_action(f).is_some());
+        // reaches every client and the app's window, the sender included
+        s.prefs.send_replace(p);
+        s.ctx.request_repaint();
     }
     if let Some(on) = cmd.demo {
         let _ = s.demo_requests.send(on);
@@ -323,7 +338,7 @@ mod tests {
         let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
         let (link_tx, link_rx) = watch::channel(session.link());
         let (demo_tx, _) = mpsc::channel();
-        let shared = Shared { token: "tok".into(), link: link_rx, demo_requests: demo_tx, ctx: egui::Context::default(), clients: Default::default() };
+        let shared = Shared { token: "tok".into(), link: link_rx, demo_requests: demo_tx, prefs: watch::Sender::default(), ctx: egui::Context::default(), clients: Default::default() };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router(shared).into_make_service_with_connect_info::<SocketAddr>()).await });
@@ -417,6 +432,42 @@ mod tests {
         let without = snapshot(&session.link(), None, false, &mut sent);
         assert!(!without.stats.as_ref().unwrap().has_log, "the log went out twice");
         assert!(!without.has_actions && without.actions.is_empty());
+    }
+
+    /// The settings in the next update that brings some.
+    async fn next_prefs(tcp: &mut TcpStream) -> Prefs {
+        loop {
+            let mut head = [0u8; 2];
+            tcp.read_exact(&mut head).await.unwrap();
+            let len = match head[1] {
+                126 => tcp.read_u16().await.unwrap() as usize,
+                127 => tcp.read_u64().await.unwrap() as usize,
+                n => n as usize,
+            };
+            let mut body = vec![0; len];
+            tcp.read_exact(&mut body).await.unwrap();
+            // 0x82 is a binary message, the rest are pings
+            if head[0] == 0x82 {
+                if let Some(p) = Update::decode(body.as_slice()).unwrap().prefs {
+                    return p;
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_setting_changed_on_one_ipad_reaches_the_others() {
+        let (addr, _link, _session) = serve().await;
+        let (_, mut a) = get(addr, "/tok/ws", UPGRADE).await;
+        let (_, mut b) = get(addr, "/tok/ws", UPGRADE).await;
+        assert_eq!((next_prefs(&mut a).await, next_prefs(&mut b).await), Default::default(), "both start with the PC's");
+        let favs = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        let prefs = Prefs { theme: "glass".into(), german: true, favs: favs(&["emote_sit", "v_eject"]), ..Default::default() };
+        let cmd = Command { prefs: Some(prefs.clone()), ..Default::default() }.encode_to_vec();
+        a.write_all(&[&[0x82, 0x80 | cmd.len() as u8, 0, 0, 0, 0], cmd.as_slice()].concat()).await.unwrap();
+        // what is no action of the MFD does not get into the favourites
+        let want = Prefs { favs: favs(&["emote_sit"]), ..prefs };
+        assert_eq!((next_prefs(&mut a).await, next_prefs(&mut b).await), (want.clone(), want));
     }
 
     #[test]

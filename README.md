@@ -93,7 +93,7 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo mode* and 
 4. On the first start Windows may ask whether StarMFD may use the network: allow **private networks**.
 5. Set *Settings › Display & Brightness › Auto-Lock* on the iPad to *Never* while playing. Over a plain local `http://` link the page cannot keep the screen awake by itself.
 
-The iPad shows exactly what the PC shows, with its own page choice. Its ⚙ has the display options (language, MFDs, debug info) and the demo controls. Address and passphrase stay on the PC. StarMFD has to keep running on the PC (the window may be minimized). Only using the iPad? Switch on ⚙ › *Server mode* or start with `--headless`. The link contains a random key; anyone in your network who has it can press your buttons, so do not share it.
+The iPad shows exactly what the PC shows, with its own page choice. The display settings (theme, language, MFDs, debug info) and favourite emotes are shared: change them on any device and all follow. The iPad's ⚙ also has the demo controls. Address and passphrase stay on the PC. StarMFD has to keep running on the PC (the window may be minimized). Only using the iPad? Switch on ⚙ › *Server mode* or start with `--headless`. The link contains a random key; anyone in your network who has it can press your buttons, so do not share it.
 
 ## ◢ Updates
 
