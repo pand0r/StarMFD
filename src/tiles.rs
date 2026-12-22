@@ -136,7 +136,7 @@ fn press(holdable: bool, confirm: bool, held_ms: u32, clicked: bool) -> Option<O
     (clicked || hold.is_some_and(|ms| ms >= 250)).then_some(hold)
 }
 
-fn is_emote(action: &str) -> bool {
+pub fn is_emote(action: &str) -> bool {
     action.starts_with("emote_")
 }
 

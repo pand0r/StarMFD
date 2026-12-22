@@ -10,7 +10,7 @@ use crate::paint::{
 };
 use crate::readings::{heartbeat, Data, Hitches, Lamp, Stat};
 use crate::theme::{Theme, Tone};
-use crate::tiles::{Look, PowerKeys, TileView};
+use crate::tiles::{is_emote, Look, PowerKeys, TileView};
 
 pub struct Classic;
 
@@ -230,7 +230,9 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
             let (label, text_col) = t.note.as_ref().map_or((label, th.text), |(text, tone)| (th.word(text), th.tone(*tone)));
             match &t.icon {
                 Some(src) if inner.height() > 56.0 => {
-                    let side = (inner.height() * 0.5).min(inner.width() * 0.4);
+                    // the figure of an emote needs more room than a plain sign
+                    let share = if t.action.is_some_and(is_emote) { 0.64 } else { 0.5 };
+                    let side = (inner.height() * share).min(inner.width() * 0.4);
                     let text_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - size * 1.3), inner.max);
                     let mut icon_rect = Rect::from_center_size(pos2(inner.center().x, (inner.top() + text_rect.top()) / 2.0), vec2(side, side));
                     if t.starter {

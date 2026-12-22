@@ -288,7 +288,9 @@ fn poster(p: &Painter, t: &TileView, ink: &Ink, th: &Theme) {
     let word_h = r.height() - small * 1.35;
     if t.look == Look::Button {
         if t.icon.is_some() {
-            t.paint_icon(p, Rect::from_min_size(pos2(r.right() - side, r.top()), vec2(side, side)), ink.icon, ink.glow);
+            // the star of a favourite sits in the corner
+            let right = r.right() - if t.fav { 14.0 } else { 0.0 };
+            t.paint_icon(p, Rect::from_min_size(pos2(right - side, r.top()), vec2(side, side)), ink.icon, ink.glow);
         }
         let (label, col) = button_text(t, ink, th);
         let size = (r.height() * 0.42).min(r.width() * 0.32).min(72.0);

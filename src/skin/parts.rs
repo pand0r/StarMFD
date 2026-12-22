@@ -10,7 +10,7 @@ use super::layout::{group, Block};
 use crate::readings::Data;
 use crate::paint::{display, ease, fitted, font, left_of, steady, text_in, MIN_TEXT};
 use crate::theme::{Theme, Tone};
-use crate::tiles::{Look, TileView};
+use crate::tiles::{is_emote, Look, TileView};
 
 /// Outline of the generic ship, nose up, in the 64 × 64 grid of `assets/icons/ship.svg`
 /// (Star Citizen UI icon by CIG, see assets/icons/LICENSE.md).
@@ -190,7 +190,12 @@ pub fn key(p: &Painter, t: &TileView, r: Rect, ink: &Ink, small: f32, big: f32, 
         let (label, col) = button_text(t, ink, th);
         if has_icon && r.height() > 44.0 && (!pic || r.height() > 96.0) {
             let size = if pic { big } else { big * 0.72 };
-            let g = words_mid(p, &label, size, vec2(r.width(), size * 2.6), display, col);
+            let name = |high| words_mid(p, &label, size, vec2(r.width(), high), display, col);
+            let mut g = name(size * 2.6);
+            // an emote is told by its figure: a name in two lines must not squeeze it out
+            if t.action.is_some_and(is_emote) && g.rows.len() > 1 && g.size().y > r.height() * 0.6 {
+                g = name(r.height() * 0.45);
+            }
             let side = (r.height() - g.size().y - 6.0).min(r.width() * 0.8).min(r.height() * 0.5).max(14.0);
             let top = r.center().y - (side + 6.0 + g.size().y) / 2.0;
             let at = Rect::from_center_size(pos2(r.center().x, top + side / 2.0), vec2(side, side) * (1.0 - 0.06 * t.press));

@@ -14,7 +14,7 @@ use crate::pages::{self, PageId, Widget};
 use crate::paint::{arc, display, ease, font, lines, outline, star, text_in};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Flight, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
-use crate::tiles::{Look, TileView};
+use crate::tiles::{is_emote, Look, TileView};
 
 pub struct Manual {
     pub night: bool,
@@ -309,7 +309,7 @@ impl Skin for Manual {
             _ => {
                 let ink = paint(p, t, th);
                 let k = parts::key_scale(t);
-                if t.action.is_some_and(|a| a.starts_with("emote_")) {
+                if t.action.is_some_and(is_emote) {
                     sign(p, t, &ink, th);
                 } else if t.switchy && t.look != Look::Button && (t.action.is_some() || r.width() > 240.0) && r.width() > r.height() * 3.2 && check_row(p, t, &ink, th) {
                     // drawn as a line of a checklist
@@ -427,7 +427,8 @@ fn sign(p: &Painter, t: &TileView, ink: &Ink, th: &Theme) {
     p.text(r.left_top(), Align2::LEFT_TOP, format!("{} {n}", tr("Fig.")), font(12.5), ink.label);
     let (label, col) = button_text(t, ink, th);
     let size = (r.height() * 0.2).clamp(15.0, 24.0);
-    let g = words_mid(p, &label, size, vec2(r.width(), size * 2.6), display, col);
+    // a name in two lines must not squeeze the figure out
+    let g = words_mid(p, &label, size, vec2(r.width(), (size * 2.6).min(r.height() * 0.36)), display, col);
     let top = r.top() + 15.0;
     let bottom = r.bottom() - g.size().y;
     let side = (bottom - top - 4.0).min(r.width() * 0.8);
