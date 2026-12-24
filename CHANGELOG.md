@@ -5,6 +5,12 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
 for a waiting update.
 
+## 0.4.1
+- Sitting down in a pilot's seat or getting up no longer shows the MINING page for a few seconds
+
+### Deutsch
+- Beim Hinsetzen in den Pilotensitz und beim Aufstehen erscheint nicht mehr für ein paar Sekunden die Seite MINING
+
 ## 0.4.0
 - Five new themes next to the HUD in ⚙ › Display: Glass cockpit, Switch panel, Livery, and Manual by day and by night
 - Settings and favourite emotes are the same on the PC and every iPad: change them on one, and all follow
