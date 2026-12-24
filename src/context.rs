@@ -67,7 +67,8 @@ pub fn context(frame: Option<&Frame>) -> Context {
 /// Pages for the frame, the one to show first at the front.
 pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
     use PageId::*;
-    let mut pages = match context(frame) {
+    let context = context(frame);
+    let mut pages = match context {
         Context::Offline | Context::Menu => vec![Status],
         Context::OnFoot | Context::Eva => vec![SelfPage, Social, Log],
         Context::Pilot => vec![Pilot, Ship, Weapons, Ifcs],
@@ -75,7 +76,10 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
         Context::Gunner => vec![Weapons, Ship],
         Context::Crew => vec![Ship],
     };
+    // While the player sits down or gets up (no role yet) the game reports MINING, even in a ship that cannot mine.
+    let seated = matches!(context, Context::Pilot | Context::Driver | Context::Gunner | Context::Crew);
     let mode = frame
+        .filter(|_| seated)
         .and_then(|f| f.actor.as_ref())
         .and_then(|a| a.state.as_ref())
         .and_then(|s| s.operator_mode.is_some().then(|| s.operator_mode()));
@@ -194,6 +198,14 @@ pub mod tests {
         let state = f.actor.as_mut().unwrap().state.as_mut().unwrap();
         state.operator_mode = Some(ActorOperatorMode::Flight as i32);
         assert_eq!(pages(Some(&f))[0], Pilot);
+    }
+
+    #[test]
+    fn mining_reported_while_sitting_down_is_ignored() {
+        // Seen in the game (5.0.4, C8R Pisces): about 6 s without role and vehicle, both ways.
+        let mut f = frame(L::Seated, R::Unspecified, None);
+        f.actor.as_mut().unwrap().state.as_mut().unwrap().operator_mode = Some(ActorOperatorMode::Mining as i32);
+        assert_eq!(pages(Some(&f)), vec![SelfPage, Social, Log]);
     }
 
     #[test]
