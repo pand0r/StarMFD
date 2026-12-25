@@ -7,6 +7,7 @@ use eframe::egui::epaint::{PathShape, PathStroke};
 use eframe::egui::{text::LayoutJob, Align, Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 use super::layout::{group, Block};
+use crate::i18n::tr;
 use crate::readings::Data;
 use crate::paint::{display, ease, fitted, font, left_of, steady, text_in, MIN_TEXT};
 use crate::theme::{Theme, Tone};
@@ -21,12 +22,28 @@ const SHIP: &[[f32; 2]] = &[
     [12.9, 30.2], [13.9, 33.6], [26.2, 25.4], [29.1, 8.3], [34.9, 8.3], [37.8, 25.4], [50.1, 33.6], [51.1, 30.2],
 ];
 
+/// A ship that mines or salvages: blunt cab, tool arms, containers along the sides (own drawing).
+/// In the same grid and as `assets/ships/industrial.svg`.
+const INDUSTRIAL: &[[f32; 2]] = &[
+    [32.0, 9.6], [36.0, 9.6], [38.4, 12.8], [39.2, 22.0], [42.6, 25.0], [44.4, 18.6], [43.9, 16.2], [43.9, 12.6], [45.0, 11.4],
+    [45.0, 9.2], [47.2, 9.2], [47.2, 11.4], [48.3, 12.6], [48.3, 16.2], [47.8, 18.6], [48.4, 26.6], [51.9, 26.6], [52.7, 27.4],
+    [52.7, 30.8], [51.9, 31.6], [50.0, 31.6], [50.0, 33.1], [51.9, 33.1], [52.7, 33.9], [52.7, 37.3], [51.9, 38.1],
+    [50.0, 38.1], [50.0, 39.6], [51.9, 39.6], [52.7, 40.4], [52.7, 43.8], [51.9, 44.6], [44.4, 44.6], [44.4, 52.8],
+    [43.2, 54.3], [38.0, 54.3], [37.0, 52.8], [37.0, 47.4], [34.9, 46.4], [34.2, 48.6], [32.0, 49.6], [29.8, 48.6],
+    [29.1, 46.4], [27.0, 47.4], [27.0, 52.8], [26.0, 54.3], [20.8, 54.3], [19.6, 52.8], [19.6, 44.6], [12.1, 44.6],
+    [11.3, 43.8], [11.3, 40.4], [12.1, 39.6], [14.0, 39.6], [14.0, 38.1], [12.1, 38.1], [11.3, 37.3], [11.3, 33.9],
+    [12.1, 33.1], [14.0, 33.1], [14.0, 31.6], [12.1, 31.6], [11.3, 30.8], [11.3, 27.4], [12.1, 26.6], [15.6, 26.6],
+    [16.2, 18.6], [15.7, 16.2], [15.7, 12.6], [16.8, 11.4], [16.8, 9.2], [19.0, 9.2], [19.0, 11.4], [20.1, 12.6], [20.1, 16.2],
+    [19.6, 18.6], [21.4, 25.0], [24.8, 22.0], [25.6, 12.8], [28.0, 9.6],
+];
+
 /// The ship's outline around `c`; `s` is the size of one of its 64 grid units.
-pub fn ship(c: Pos2, s: f32) -> Vec<Pos2> {
-    SHIP.iter().map(|[x, y]| c + vec2(x - 32.0, y - 31.3) * s).collect()
+pub fn ship(c: Pos2, s: f32, industrial: bool) -> Vec<Pos2> {
+    let outline = if industrial { INDUSTRIAL } else { SHIP };
+    outline.iter().map(|[x, y]| c + vec2(x - 32.0, y - 31.3) * s).collect()
 }
 
-/// Icon rect that covers `ship(c, s)` exactly, to fill the outline with the icon itself.
+/// Icon rect that covers `ship(c, s, …)` exactly, to fill the outline with the icon itself.
 pub fn ship_rect(c: Pos2, s: f32) -> Rect {
     Rect::from_min_size(c - vec2(32.0, 31.3) * s, vec2(64.0, 64.0) * s)
 }
@@ -422,13 +439,19 @@ pub fn system(name: &'static str) -> &'static str {
     }
 }
 
+/// Name of a system as `write` puts it, the short one where the full one would have to shrink a lot.
+pub fn system_in(p: &Painter, name: &'static str, size: f32, width: f32, font_of: fn(f32) -> FontId, write: impl Fn(&str) -> String) -> String {
+    let full = write(tr(system(name)));
+    if fitted(p, &full, size, width, font_of) < size * 0.85 { write(tr(name)) } else { full }
+}
+
 pub const LAMP_ROW: &[(&str, usize)] = &[("Warnings", 1)];
 
 /// Which switches belong together on the flight control page.
 pub fn ifcs(cols: usize, h: f32, max_h: f32) -> Vec<Block> {
     vec![
         group("Assistance", cols, h, max_h, &[("Coupling", 1), ("ESP", 1), ("G-Safe", 1), ("Stability", 1), ("Core", 1), ("Command", 1)]),
-        group("Speed", cols, h, max_h, &[("Limiter", 1), ("Limit -", 1), ("Limit +", 1), ("Cruise", 1)]),
+        group("Speed", cols, h, max_h, &[("Limiter", 1), ("Cruise", 1), ("Limit -", 1), ("Limit +", 1)]),
         group("Compensation", cols, h, max_h, &[("Grav. comp.", 1), ("Wind comp.", 1)]),
         group("Display", cols, h, max_h, &[("Adv. HUD", 1), ("G max reset", 1)]),
     ]
@@ -441,4 +464,25 @@ pub fn salvage(cols: usize, h: f32, max_h: f32) -> Vec<Block> {
         group("Beam", cols, h, max_h, &[("Spacing -", 1), ("Axis", 1), ("Spacing +", 1)]),
         group("Gimbal", cols, h, max_h, &[("Gimbal mode", 1), ("Gimbal reset", 1)]),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Outline and icon are drawn on top of each other, so they must be the same shape.
+    #[test]
+    fn the_outlines_match_their_icons() {
+        let icons = [(SHIP, include_str!("../../assets/icons/ship.svg")), (INDUSTRIAL, include_str!("../../assets/ships/industrial.svg"))];
+        for (outline, svg) in icons {
+            let points = svg.split("points=\"").nth(1).unwrap().split('"').next().unwrap();
+            let mut icon: Vec<[f32; 2]> = points
+                .split_whitespace()
+                .map(|p| p.split_once(',').unwrap())
+                .map(|(x, y)| [x.parse().unwrap(), y.parse().unwrap()])
+                .collect();
+            icon.dedup();
+            assert_eq!(outline, icon);
+        }
+    }
 }

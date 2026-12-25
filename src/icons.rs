@@ -46,9 +46,9 @@ pub fn body() -> (ImageSource<'static>, ImageSource<'static>) {
     (include_image!("../assets/body/lines.svg"), include_image!("../assets/body/visor.svg"))
 }
 
-/// Generic ship silhouette (the licensed set has no per-ship images).
-pub fn ship() -> ImageSource<'static> {
-    icon!("ship")
+/// Generic ship silhouette (the licensed set has no per-ship images), or our own for ships that mine or salvage.
+pub fn ship(industrial: bool) -> ImageSource<'static> {
+    if industrial { include_image!("../assets/ships/industrial.svg") } else { icon!("ship") }
 }
 
 /// Quantum drive, marks the speedometer during quantum travel.
@@ -152,7 +152,7 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         // read-only tiles, keyed by their label
         "Body" => icon!("temperature"),
         "Radiation" => icon!("radiation"),
-        "Location" => icon!("location"),
+        "Location" | "Destination" => icon!("location"),
         // the HUD's shield with one star per CrimeStat level, a tick when clean
         "CrimeStat" => match actor(f).and_then(|a| a.state.as_ref()).map_or(0, |s| s.crime_stat) {
             0 => icon!("crimestat_0"),

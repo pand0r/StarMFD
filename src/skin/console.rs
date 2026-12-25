@@ -881,7 +881,7 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         if f.ground {
             parts::vehicle(d)(p, c, side * 0.8, Vec2::UP, rgb(0xEEF5F7), DARK, Stroke::new(1.0, DARK));
         } else {
-            icon(p, icons::ship(), at.size(), at, rgb(0xEEF5F7));
+            icon(p, icons::ship(d.industrial()), at.size(), at, rgb(0xEEF5F7));
         }
         glare(p, c, rad);
     }
@@ -1054,8 +1054,8 @@ fn nameplate_and_lamps(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let cell = r.width() / pw.lamps.len().max(1) as f32;
         let y = r.bottom() - 16.0;
         for (k, (name, on)) in pw.lamps.iter().enumerate() {
-            let name = tr(parts::system(name));
-            let g = p.layout_no_wrap(name.to_owned(), font(15.5), th.text);
+            let name = &parts::system_in(p, name, 15.5, cell - 34.0, font, str::to_owned);
+            let g = p.layout_no_wrap(name.clone(), font(15.5), th.text);
             let w = g.size().x.min(cell - 34.0);
             let x = r.left() + (k as f32 + 0.5) * cell - (w + 26.0) / 2.0;
             if !on {

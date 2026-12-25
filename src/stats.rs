@@ -117,6 +117,11 @@ mod tracker {
     struct Burn(VecDeque<(f64, f32)>);
 
     impl Burn {
+        /// What the level loses in quantum travel is no use of the engines: the samples move along with it.
+        fn skip(&mut self, lost: f32) {
+            self.0.iter_mut().for_each(|(_, level)| *level -= lost);
+        }
+
         fn left(&mut self, level: Option<f32>, t: f64) -> Option<f32> {
             let Some(level) = level else {
                 self.0.clear();
@@ -158,6 +163,10 @@ mod tracker {
         // shows the difference as earnings. Reset it on `player_name` if that turns out to happen.
         balance0: Option<i64>,
         burn: [Burn; 2],
+        /// Seconds spent in quantum travel: the clock of the hydrogen rate stands still there.
+        jumped: f64,
+        /// Hydrogen in the last frame.
+        h2_last: Option<f32>,
         vehicle: Option<String>,
         zone: Option<Zone>,
     }
@@ -211,6 +220,7 @@ mod tracker {
                 self.burn = Default::default();
                 // the game has no id for a single ship, so the next one may be another of the same model
                 (self.stats.h2_held, self.stats.qt_held) = (None, None);
+                (self.stats.h2_left_s, self.h2_last) = (None, None);
             }
 
             // 0 until the server sends the balance
@@ -223,7 +233,17 @@ mod tracker {
             self.stats.h2_held = h2.filter(|l| *l > 0.0).or(self.stats.h2_held);
             self.stats.qt_held = qt.filter(|l| *l > 0.0).or(self.stats.qt_held);
             // the 0 of a ship switched off is no burn
-            self.stats.h2_left_s = self.burn[0].left(h2.and(self.stats.h2_held), t);
+            let level = h2.and(self.stats.h2_held);
+            if pages::travelling(f) {
+                self.jumped += dt;
+                // the estimate from before the jump stays and goes on after it
+                if let (Some(was), Some(is)) = (self.h2_last, level) {
+                    self.burn[0].skip(was - is);
+                }
+            } else {
+                self.stats.h2_left_s = self.burn[0].left(level, t - self.jumped);
+            }
+            self.h2_last = level;
             self.stats.qt_left_s = self.burn[1].left(qt.and(self.stats.qt_held), t);
 
             // an unknown location is no change of place
@@ -261,7 +281,7 @@ mod tracker {
         use super::*;
         use crate::context::tests::frame;
         use crate::proto::v1::{
-            ActorCrewRole, ActorLocation, EventsFrame, GameEvent, LocationName, VehicleFlight, VehicleFlightInstruments, VehicleType,
+            ActorCrewRole, ActorLocation, EventsFrame, GameEvent, LocationName, QuantumTravelState, VehicleFlight, VehicleFlightInstruments, VehicleQuantumTravel, VehicleType,
         };
 
         fn on_foot() -> Frame {
@@ -307,6 +327,28 @@ mod tracker {
             // refuelled: the old rate is gone
             assert_eq!(at(31.0, 1.0), None);
             assert_eq!(at(60.0, 1.0), None, "a level that holds never runs out");
+        }
+
+        #[test]
+        fn quantum_travel_leaves_the_hydrogen_time_alone() {
+            let mut tr = Tracker::default();
+            let mut at = |t: usize, h2: f32, state: QuantumTravelState| {
+                let mut f = frame(ActorLocomotionState::Seated, ActorCrewRole::Pilot, Some(VehicleType::Spaceship));
+                let v = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+                v.flight = Some(VehicleFlight { instruments: Some(VehicleFlightInstruments { hydrogen_fuel: h2, ..Default::default() }), ..Default::default() });
+                v.quantum_travel = Some(VehicleQuantumTravel { state: state as i32, ..Default::default() });
+                tr.absorb(&f, t as f64).h2_left_s
+            };
+            use QuantumTravelState::{Idle, Traveling};
+            // 0.1 % per second in normal flight
+            let before = (0..=30).map(|t| at(t, 0.8 - t as f32 * 0.001, Idle)).last().unwrap().unwrap();
+            assert!((before - 770.0).abs() < 2.0, "{before}");
+            // two minutes in quantum, one that holds the level and one that burns five times as much
+            assert!((31..90).all(|t| at(t, 0.77, Traveling) == Some(before)));
+            assert!((90..150).all(|t| at(t, 0.77 - (t - 90) as f32 * 0.005, Traveling) == Some(before)));
+            let level = 0.77 - 59.0 * 0.005;
+            let after = (150..160).map(|t| at(t, level - (t - 149) as f32 * 0.001, Idle)).last().unwrap().unwrap();
+            assert!((after - (level - 0.01) * 1000.0).abs() < 10.0, "{after}");
         }
 
         #[test]

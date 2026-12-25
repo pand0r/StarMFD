@@ -162,6 +162,8 @@ impl Contract {
 }
 
 pub struct Place {
+    /// "Location", or "Destination" while the ship travels through quantum.
+    pub label: &'static str,
     /// The last two levels of the hierarchy, the nearest last.
     pub names: Vec<String>,
     /// Who has jurisdiction, and an armistice.
@@ -283,6 +285,11 @@ impl<'a> Data<'a> {
     /// A ground vehicle, not a ship: draw `parts::vehicle`.
     pub fn ground(&self) -> bool {
         pages::ground(self.f)
+    }
+
+    /// A ship that mines or salvages: `parts::ship` and `icons::ship` draw it with containers and tool arms.
+    pub fn industrial(&self) -> bool {
+        pages::industrial(self.f)
     }
 
     /// It has no wheels: a hover bike.
@@ -425,8 +432,8 @@ impl<'a> Data<'a> {
                 .iter()
                 .map(|c| {
                     let name = match c.r#type() {
-                        CountermeasureType::Decoy => "Flares",
-                        CountermeasureType::Noise => "Chaff",
+                        CountermeasureType::Decoy => "Decoy",
+                        CountermeasureType::Noise => "Noise",
                         _ => "?",
                     };
                     (name, c.amount)
@@ -488,12 +495,16 @@ impl<'a> Data<'a> {
     }
 
     pub fn place(&self) -> Option<Place> {
+        // on the way through quantum the place left behind says nothing
+        if let Some(to) = pages::destination(self.f) {
+            return Some(Place { label: "Destination", names: vec![to.to_owned()], law: String::new() });
+        }
         let loc = actor(self.f)?.state.as_ref()?.location.as_ref()?;
         let mut law = loc.jurisdiction.as_ref().map(|j| j.display_name.clone()).unwrap_or_default();
         if loc.armistice_zone {
             law = if law.is_empty() { tr("ARMISTICE").to_string() } else { format!("{law} · {}", tr("ARMISTICE")) };
         }
-        Some(Place { names: loc.hierarchy.iter().rev().take(2).rev().map(|l| l.display_name.clone()).collect(), law })
+        Some(Place { label: "Location", names: loc.hierarchy.iter().rev().take(2).rev().map(|l| l.display_name.clone()).collect(), law })
     }
 
     /// The session's log, newest first, at most `max` lines.

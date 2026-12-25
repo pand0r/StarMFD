@@ -524,7 +524,7 @@ fn ship(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         if d.ground() {
             parts::vehicle(d)(&p, c, parts::SHIP_LEN * s, Vec2::RIGHT, th.primary, th.panel, Stroke::new(1.5, th.panel));
         } else {
-            icon_turned(&p, icons::ship(), ship_rect(c, s), th.primary, std::f32::consts::FRAC_PI_2, c);
+            icon_turned(&p, icons::ship(d.industrial()), ship_rect(c, s), th.primary, std::f32::consts::FRAC_PI_2, c);
         }
     }
     if let Some((name, maker)) = d.vehicle() {
@@ -559,7 +559,7 @@ fn ship(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             let col = if *on { over(th) } else { Theme::over(th.off) };
             let state = th.word(tr(if *on { "On" } else { "Off" }));
             let sw = p.layout_no_wrap(state.clone(), display(20.0), col).size().x;
-            text_in(p, pos2(c.left() + 12.0, c.center().y), Align2::LEFT_CENTER, &th.label(tr(parts::system(name))), 20.0, cell - 34.0 - sw, display, col);
+            text_in(p, pos2(c.left() + 12.0, c.center().y), Align2::LEFT_CENTER, &parts::system_in(p, name, 20.0, cell - 34.0 - sw, display, |s| th.label(s)), 20.0, cell - 34.0 - sw, display, col);
             p.text(pos2(c.right() - 12.0, c.center().y), Align2::RIGHT_CENTER, state, display(20.0), col);
         }
     }

@@ -33,6 +33,14 @@ const SIDE: [[f32; 2]; 14] = [
     [-50.0, -2.0], [-50.0, 5.0], [-42.0, 8.0], [-8.0, 10.0], [28.0, 8.0],
 ];
 
+/// A ship that mines or salvages from the side: containers on its back, a tool arm below the cab.
+const INDUSTRIAL_SIDE: [[f32; 2]; 33] = [
+    [26.0, -12.0], [38.0, -9.0], [45.0, -4.0], [47.0, 0.0], [47.0, 6.0], [43.0, 9.0], [26.0, 9.0], [26.0, 11.6], [40.0, 11.6],
+    [42.0, 10.4], [51.0, 10.4], [51.0, 12.8], [48.0, 14.8], [40.0, 15.2], [38.0, 16.4], [14.0, 16.0], [10.0, 12.4],
+    [-40.0, 12.4], [-50.0, 8.0], [-50.0, -4.0], [-42.0, -7.0], [-39.0, -7.0], [-39.0, -15.5], [-22.5, -15.5], [-22.5, -12.0],
+    [-20.5, -12.0], [-20.5, -15.5], [-4.0, -15.5], [-4.0, -12.0], [-2.0, -12.0], [-2.0, -15.5], [14.5, -15.5], [14.5, -12.0],
+];
+
 /// The hull of the rover (`parts::vehicle`) from the side, nose right, with the ground at 0.
 const ROVER_SIDE: [[f32; 2]; 12] = [
     [51.0, 18.0], [44.0, 25.0], [22.0, 31.0], [6.0, 39.0], [-9.0, 40.0], [-16.0, 35.0], [-44.0, 34.0], [-49.0, 29.0], [-49.0, 20.0],
@@ -573,8 +581,8 @@ fn plan(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         let long = if d.shields().is_some_and(|s| !s.faces.is_empty()) { 165.0 } else { 230.0 };
         parts::vehicle(d)(p, c, long * s, Vec2::UP, th.panel, tinted(th), Stroke::new(1.8, th.text));
     } else {
-        p.add(Shape::closed_line(ship(c, k), Stroke::new(2.0, th.text)));
-        p.add(Shape::closed_line(vec![c - vec2(0.0, 54.0) * s, c + vec2(6.0, -28.0) * s, c + vec2(-6.0, -28.0) * s], Stroke::new(1.3, th.text)));
+        p.add(Shape::closed_line(ship(c, k, d.industrial()), Stroke::new(2.0, th.text)));
+        p.add(Shape::closed_line(cockpit(c, k, d), Stroke::new(1.3, th.text)));
     }
     let Some(sh) = d.shields().filter(|s| !s.faces.is_empty()) else { return };
     let off = 104.0 * s;
@@ -641,7 +649,8 @@ fn side(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         draw(p, at, 1.75 * s, th);
         nose = at + vec2(56.0, -18.0) * 1.75 * s;
     } else {
-        p.add(Shape::closed_line(SIDE.map(|[x, y]| c + vec2(x, y) * 1.05 * s).to_vec(), Stroke::new(2.0, th.text)));
+        let side = if d.industrial() { &INDUSTRIAL_SIDE[..] } else { &SIDE };
+        p.add(Shape::closed_line(side.iter().map(|[x, y]| c + vec2(*x, *y) * 1.05 * s).collect(), Stroke::new(2.0, th.text)));
         nose = c + vec2(58.0, 2.0) * s;
     }
     // as long as the ship is fast
@@ -731,6 +740,12 @@ fn spots(d: &Data) -> Spots {
     } else {
         Spots { core: vec2(0.0, 4.0), engine: vec2(9.75, 27.5), gun: vec2(21.5, -10.5), nozzle: vec2(12.0, 48.5), slope: 0.33 }
     }
+}
+
+/// The canopy of the ship from above, or the window of an industrial ship's cab; `s` as for `ship`.
+fn cockpit(c: Pos2, s: f32, d: &Data) -> Vec<Pos2> {
+    let glass: &[[f32; 2]] = if d.industrial() { &[[29.2, 13.1], [34.8, 13.1], [36.1, 17.3], [27.9, 17.3]] } else { &[[32.0, 15.1], [33.6, 22.0], [30.4, 22.0]] };
+    glass.iter().map(|[x, y]| c + vec2(x - 32.0, y - 31.3) * s).collect()
 }
 
 /// The guns beside the ship or the ground vehicle, for a drawing around `c` with `z` points per grid unit.
@@ -842,8 +857,10 @@ fn table(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
     let mut rows: Vec<(&str, String)> = Vec::new();
     if f.space {
         if let Some(place) = d.place() {
-            rows.push(("Location", place.names.join(" › ")));
-            rows.push(("", place.law));
+            rows.push((place.label, place.names.join(" › ")));
+            if !place.law.is_empty() {
+                rows.push(("", place.law));
+            }
         }
     } else if !f.ground {
         rows.extend(f.altitude.map(|a| ("Altitude", pages::distance(a as f64))));
@@ -893,8 +910,8 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     if ground {
         parts::vehicle(d)(p, c, ROVER * z, Vec2::UP, th.panel, tinted(th), Stroke::new(1.8, th.text));
     } else {
-        p.add(Shape::closed_line(ship(c, z), Stroke::new(2.4, th.text)));
-        p.add(Shape::closed_line(vec![at(32.0, 15.1), at(33.6, 22.0), at(30.4, 22.0)], Stroke::new(1.5, th.text)));
+        p.add(Shape::closed_line(ship(c, z, d.industrial()), Stroke::new(2.4, th.text)));
+        p.add(Shape::closed_line(cockpit(c, z, d), Stroke::new(1.5, th.text)));
         line(p, &[at(26.2, 25.4), at(27.1, 44.5)], 1.2, th.text);
         line(p, &[at(37.8, 25.4), at(36.9, 44.5)], 1.2, th.text);
     }
@@ -908,8 +925,10 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     p.circle(core, 3.0 * z, fill(0), edge);
     p.circle_stroke(core, 1.3 * z, edge);
     let guns = guns_at(c, z, d);
+    // the industrial ship's engines stand further apart
+    let engine_x = if d.industrial() { 8.7 } else { 7.8 };
     for (side, gun) in [-1.0, 1.0].into_iter().zip(guns) {
-        let engine = if ground { on(vec2(spots.engine.x * side, spots.engine.y)) } else { at(32.0 + 7.8 * side, 49.4) };
+        let engine = if ground { on(vec2(spots.engine.x * side, spots.engine.y)) } else { at(32.0 + engine_x * side, 49.4) };
         part(Rect::from_center_size(engine, vec2(2.0, 6.0) * z), 1);
         part(gun, 2);
     }
@@ -945,7 +964,7 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let starts = if ground {
             [on(spots.core + vec2(4.0, -7.0)), guns[1].right_center(), at(57.2, 33.0), on(spots.nozzle)]
         } else {
-            [at(34.4, 32.0), at(48.7, 32.4), at(57.2, 33.0), at(40.8, 51.0)]
+            [at(34.4, 32.0), at(48.7, 32.4), at(57.2, 33.0), at(33.0 + engine_x, 51.0)]
         };
         let slope = if ground { spots.slope } else { 0.5 };
         for (k, from) in starts.into_iter().enumerate() {
@@ -981,7 +1000,7 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
                 if !on {
                     p.rect_filled(Rect::from_center_size(c, vec2(cell - 2.0, lamps_at.height())), 0.0, th.off);
                 }
-                text_in(p, c, Align2::CENTER_CENTER, &format!("{}: {state}", tr(parts::system(name))), 14.0, cell - 6.0, font, col);
+                text_in(p, c, Align2::CENTER_CENTER, &parts::system_in(p, name, 14.0, cell - 6.0, font, |s| format!("{s}: {state}")), 14.0, cell - 6.0, font, col);
                 continue;
             }
             let step = (lamps_at.height() / n).min(36.0);
@@ -1010,7 +1029,7 @@ fn guns(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     if d.ground() {
         parts::vehicle(d)(p, c, ROVER * z, Vec2::UP, th.panel, tinted(th), Stroke::new(1.5, th.text));
     } else {
-        p.add(Shape::closed_line(ship(c, z), Stroke::new(1.8, th.text)));
+        p.add(Shape::closed_line(ship(c, z, d.industrial()), Stroke::new(1.8, th.text)));
     }
     for gun in guns_at(c, z, d) {
         p.rect(gun, 0.0, th.primary, Stroke::new(1.5, th.text), StrokeKind::Middle);

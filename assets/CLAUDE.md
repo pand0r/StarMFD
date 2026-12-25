@@ -42,6 +42,10 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
 - A marine like the one of the emotes, standing, from the front, as a line drawing for the SELF page of the theme Manual (requested by the user: the two should look alike). Same helmet and gloves, but a person in a soft suit with human proportions and few plates: the emotes' fully plated body looked like a robot in outline (user feedback). Two files, because outlines (`lines`) and glass (`visor`) get different tints. Our own drawing, MIT.
 - Generated like the emotes: `design/emotes/tool/body.mjs` (git-ignored). `figure` in `skin/manual.rs` places the numbered notes by hand, so check them after a change.
 
+## Ships (`ships/`)
+
+- `industrial`: the ship that mines or salvages, from above, nose up, white, on the 64 × 64 grid of `icons/ship.svg`. Our own drawing, MIT. Its points stand in `skin/parts.rs` too (`INDUSTRIAL`), because some skins draw the outline; a test compares them.
+
 ## Salvage icons (`salvage/`)
 
 - Our own drawings, MIT like the code, in their own folder for the same reason as the emotes. The official set has no icon for the salvage heads and their focus modes.

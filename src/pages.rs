@@ -177,7 +177,8 @@ impl Tile {
     pub fn current(&self, f: &Frame) -> (&'static str, Option<&'static str>) {
         match self.kind {
             Kind::Ignition(read) if read(f) == Some(true) => ("Power off", Some(POWER_OFF)),
-            // the heading tape shows the location in space, where heading means nothing
+            // the heading tape shows the location in space, where heading means nothing, and in quantum travel where it goes
+            Kind::Widget(Widget::Heading) if destination(f).is_some() => ("Destination", self.action),
             Kind::Widget(Widget::Heading) if in_space(f) => ("Location", self.action),
             _ => (self.label, self.action),
         }
@@ -267,6 +268,11 @@ pub fn in_space(f: &Frame) -> bool {
 /// On the way through quantum.
 pub fn travelling(f: &Frame) -> bool {
     veh(f).and_then(|v| v.quantum_travel.as_ref()).is_some_and(|q| q.state() == QuantumTravelState::Traveling)
+}
+/// Where quantum travel leads, while it runs.
+pub fn destination(f: &Frame) -> Option<&str> {
+    let to = veh(f).filter(|_| travelling(f))?.quantum_travel.as_ref()?.destination.as_ref()?;
+    Some(to.display_name.as_str())
 }
 fn weapons(f: &Frame) -> Option<&WeaponsFrame> {
     f.weapons.as_ref()
@@ -449,6 +455,15 @@ pub fn fits(t: &Tile, f: &Frame) -> bool {
         Some("v_set_salvage_mode") => SALVAGERS,
         _ => return true,
     };
+    listed(f, ships)
+}
+
+/// A ship that mines or salvages: it gets a silhouette of its own.
+pub fn industrial(f: &Frame) -> bool {
+    !ground(f) && (listed(f, MINERS) || listed(f, SALVAGERS))
+}
+
+fn listed(f: &Frame, ships: &[&str]) -> bool {
     let Some(v) = veh(f) else { return false };
     let names = format!("{} {}", v.name, v.class_name).to_lowercase();
     let words: Vec<&str> = names.split(|c: char| !c.is_alphanumeric()).collect();
@@ -562,9 +577,10 @@ fn ifcs_page() -> Vec<Tile> {
         toggle("Command", |f| avail(ifcs(f)?.ifcs_command_behaviour.as_ref()), "v_ifcs_command_toggle"),
         flag("Cruise", |f| avail(ifcs(f)?.ifcs_cruise_mode.as_ref())),
         toggle("Adv. HUD", |f| ifcs(f).map(|s| s.advanced_hud_enabled_scm), "v_flight_advanced_hud_toggle"),
-        button("Limit +", "v_ifcs_speed_limiter_up"),
-        button("Limit -", "v_ifcs_speed_limiter_down"),
         button("G max reset", "v_ifcs_reset_gmeter_max"),
+        // 13th and 14th: there the HUD's grid keeps the pair in one row at every width
+        button("Limit -", "v_ifcs_speed_limiter_down"),
+        button("Limit +", "v_ifcs_speed_limiter_up"),
     ]
 }
 
@@ -822,6 +838,12 @@ mod tests {
         assert_eq!(shown(&on("Greycat ROC-DS", "")), ["v_set_scan_mode", "v_set_mining_mode"]);
         assert_eq!(shown(&on("", "ARGO_ATLS_GEO_IKTI")), ["v_set_scan_mode"]);
         assert_eq!(shown(&on("Aegis Gladius", "AEGS_Gladius")), ["v_set_scan_mode"]);
+        // the same list picks the silhouette
+        assert!(industrial(&on("MISC Prospector", "")) && industrial(&on("", "DRAK_Vulture")));
+        assert!(!industrial(&on("Drake Golem OX", "DRAK_Golem_OX")) && !industrial(&on("Aegis Gladius", "AEGS_Gladius")));
+        let mut roc = on("Greycat ROC-DS", "");
+        roc.vehicle.as_mut().unwrap().state.as_mut().unwrap().set_type(VehicleType::Ground);
+        assert!(!industrial(&roc), "a rover stays a rover");
         assert_eq!(shown(&Frame::default()), ["v_set_scan_mode"]);
     }
 

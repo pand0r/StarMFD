@@ -473,7 +473,7 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     if f.ground {
         parts::vehicle(d)(p, c, side * 1.25, Vec2::UP, th.text, plate(th), Stroke::new(1.0, plate(th)));
     } else {
-        icon(p, icons::ship(), Vec2::splat(side), Rect::from_center_size(c - vec2(0.0, side * 0.1), Vec2::splat(side)), th.text);
+        icon(p, icons::ship(d.industrial()), Vec2::splat(side), Rect::from_center_size(c - vec2(0.0, side * 0.1), Vec2::splat(side)), th.text);
     }
     if let Some(h) = hull.filter(|_| !f.ground && ring > 44.0) {
         p.text(c + vec2(0.0, side * 0.5), Align2::CENTER_CENTER, percent(h), display(small * 0.88), Color32::WHITE);
@@ -575,8 +575,8 @@ fn craft(p: &Painter, c: Pos2, k: f32, d: &Data, fill: Color32, th: &Theme) {
         return parts::vehicle(d)(p, c, parts::SHIP_LEN * k, Vec2::UP, fill, th.bg, edge);
     }
     let at = ship_rect(c, k).round_ui();
-    icon(p, icons::ship(), at.size(), at, fill);
-    p.add(Shape::closed_line(ship(c, k), edge));
+    icon(p, icons::ship(d.industrial()), at.size(), at, fill);
+    p.add(Shape::closed_line(ship(c, k, d.industrial()), edge));
 }
 
 /// The vehicle with its power groups: energy runs from the reactor to whatever is switched on.

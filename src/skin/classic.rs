@@ -96,12 +96,14 @@ impl Skin for Classic {
     }
 
     fn tabs(&self, p: &Painter, tabs: &[Tab], x: f32, th: &Theme) {
+        // one size for all names: the longest sets it
+        let size = tabs.iter().fold(14.0, |size, t| fitted(p, &th.word(&t.text), size, t.rect.width() - 16.0, display));
         for t in tabs {
             let fill = th.panel.lerp_to_gamma(th.primary, 0.3 * t.on);
             frame_shape(p, t.rect, th, fill, th.primary.gamma_multiply(0.4 + 0.6 * t.on), t.on);
             // five tabs in a narrow panel (debug page on): the names shrink instead of touching the frame
             let col = th.text.lerp_to_gamma(th.accent, t.on);
-            text_in(p, t.rect.center(), Align2::CENTER_CENTER, &th.word(&t.text), 14.0, t.rect.width() - 16.0, display, col);
+            text_in(p, t.rect.center(), Align2::CENTER_CENTER, &th.word(&t.text), size, t.rect.width() - 16.0, display, col);
         }
         // underline glides to the active tab
         let Some(first) = tabs.first().map(|t| t.rect) else { return };
@@ -536,7 +538,7 @@ fn shields(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
         let fill = th.panel.lerp_to_gamma(tint.to_opaque(), tint.a() as f32 / 255.0);
         super::parts::vehicle(d)(p, c, glyph * 1.5, Vec2::UP, fill, th.panel, Stroke::new(1.0, th.panel));
     } else {
-        icon(p, crate::icons::ship(), at.size(), at, tint);
+        icon(p, crate::icons::ship(d.industrial()), at.size(), at, tint);
     }
     // overall level in the middle under the ship, where the ring never reaches
     if let Some(l) = v.level {
@@ -1320,6 +1322,17 @@ mod tests {
         // 2x2 widget, then four 1x1 tiles in a 3-column grid: two go beside it, two below
         let tiles = [tile(2, 2), tile(1, 1), tile(1, 1), tile(1, 1), tile(1, 1)];
         assert_eq!(pack(&tiles, 3), vec![(0, 0), (2, 0), (2, 1), (0, 2), (1, 2)]);
+    }
+
+    #[test]
+    fn the_two_limiter_keys_share_a_row() {
+        let tiles = crate::pages::tiles(crate::pages::PageId::Ifcs);
+        let at = |label: &str| tiles.iter().position(|t| t.label == label).unwrap();
+        for cols in 2..=8 {
+            let cells = pack(&tiles, cols);
+            let (less, more) = (cells[at("Limit -")], cells[at("Limit +")]);
+            assert_eq!(more, (less.0 + 1, less.1), "{cols} columns");
+        }
     }
 
     #[test]

@@ -329,7 +329,7 @@ mod tests {
         let drawn = |src| raster(&p, src, square.size(), square).unwrap().1;
         let tall = eframe::egui::include_image!("../assets/icons/v_toggle_all_portlocks.svg");
         assert_eq!(drawn(tall), Rect::from_min_size(pos2(30.0, 10.0), vec2(60.0, 100.0)));
-        assert_eq!(drawn(crate::icons::ship()), square);
+        assert_eq!(drawn(crate::icons::ship(false)), square);
     }
 
     #[test]

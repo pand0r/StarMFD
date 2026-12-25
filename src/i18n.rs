@@ -116,6 +116,7 @@ fn german(en: &str) -> Option<&'static str> {
         "Breathable" => "Atembar",
         "Gravity" => "Schwerkraft",
         "Location" => "Ort",
+        "Destination" => "Ziel",
         "Pressure" => "Druck",
         "Intoxication" => "Rausch",
         "MILD" => "LEICHT",
