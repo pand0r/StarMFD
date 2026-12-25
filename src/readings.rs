@@ -187,10 +187,11 @@ pub struct Stat {
     pub max: f32,
 }
 
-/// Server hitches: all, new ones in the window, the window in seconds, and whether that is many.
+/// Server hitches: in the newest report (about a second), in the window, the window in seconds, and
+/// whether that is many.
 pub struct Hitches {
-    pub total: u32,
-    pub new: u32,
+    pub latest: u32,
+    pub sum: u32,
     pub window_s: u32,
     pub many: bool,
 }
@@ -202,7 +203,7 @@ const CONTRACT_URGENT_S: i64 = 300;
 /// Pulse rate at or above which the wave turns red.
 const HIGH_BPM: f32 = 120.0;
 
-/// Windows for the new-hitches readout; a tap on the server tile steps through them (`tiles.rs`).
+/// Windows for the sum of hitches; a tap on the server tile steps through them (`tiles.rs`).
 pub const HITCH_WINDOWS: [u32; 3] = [30, 60, 120];
 
 pub fn hitch_window_id() -> Id {
@@ -544,7 +545,7 @@ impl<'a> Data<'a> {
         let history: Vec<f32> = self.mon.samples.iter().filter_map(|x| x.server_fps).collect();
         let k: usize = self.ctx.data(|d| d.get_temp(hitch_window_id())).unwrap_or(0);
         let window_s = HITCH_WINDOWS[k % HITCH_WINDOWS.len()];
-        let new = self.mon.hitches_in(window_s as f64);
+        let sum = self.mon.hitches_in(window_s as f64);
         Some((
             Stat {
                 value: format!("{:.1}", sv.fps),
@@ -554,7 +555,7 @@ impl<'a> Data<'a> {
                 history,
             },
             // the rate the health heuristic calls "many"
-            Hitches { total: sv.hitch_count, new, window_s, many: new * 30 >= crate::debug::HITCHES_PER_30S * window_s },
+            Hitches { latest: sv.hitch_count, sum, window_s, many: sum * 30 >= crate::debug::HITCHES_PER_30S * window_s },
         ))
     }
 

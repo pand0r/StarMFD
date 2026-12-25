@@ -93,6 +93,7 @@ impl Rig {
         };
         let mut out = self.ctx.clone().run_ui(input, |ui| {
             let frame = self.frame();
+            self.app.watch(Some(&frame), self.t);
             self.app.show(ui, Some(frame), self.stats.clone());
         });
         for (id, deltas) in out.textures_delta.set.drain() {
@@ -474,6 +475,29 @@ fn check(rig: &Rig, shapes: Vec<ClippedShape>, at: &str, bad: &mut Vec<String>) 
                 bad.push(format!("{at}: \"{x}\" runs into \"{y}\" at {:?}", a.min));
             }
         }
+    }
+}
+
+/// The hitch line of the server tile keeps its text size whichever window a tap chose.
+#[test]
+fn hitch_line_keeps_its_size() {
+    for size in [vec2(1600.0, 760.0), vec2(600.0, 900.0), vec2(360.0, 600.0)] {
+        let mut rig = Rig::dressed(size, skin::by_id("manual"), Scenario::ServerCrash, "Drake");
+        (rig.app.show_debug, rig.app.one_panel) = (true, true);
+        rig.step(vec![]);
+        rig.turn(0, PageId::Debug);
+        // long enough for a sum of two digits
+        (0..200).for_each(|_| drop(rig.step(vec![])));
+        let mut seen = Vec::new();
+        for (k, window) in crate::readings::HITCH_WINDOWS.iter().enumerate() {
+            rig.ctx.data_mut(|d| d.insert_temp(crate::readings::hitch_window_id(), k));
+            let all = texts(&rig.step(vec![]));
+            let find = |end: &str| all.iter().map(|(_, t)| t).find(|t| t.galley.text().ends_with(end)).unwrap_or_else(|| panic!("no {end} at {size}"));
+            let font = |t: &TextShape| t.galley.job.sections[0].format.font_id.size;
+            let (label, chip) = (find(" hitches"), find(&format!("/ {window} S")));
+            seen.push((font(label), font(chip)));
+        }
+        assert!(seen.iter().all(|s| *s == seen[0]), "{size}: {seen:?}");
     }
 }
 

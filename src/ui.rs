@@ -108,6 +108,8 @@ pub struct App {
     seq: (Option<u64>, f64),
     show_debug: bool,
     monitor: Monitor,
+    /// egui's time, also while the window is minimized: `ctx.input` keeps that of the last `ui()` then.
+    clock: f64,
     /// Current context, front page and when they began, for the panels' reboot animation.
     switch: (Context, PageId, f64),
     deck: Deck,
@@ -257,6 +259,7 @@ impl App {
                 m.smooth = prefs.smooth;
                 m
             },
+            clock: 0.0,
             switch: (Context::Offline, PageId::Status, f64::NEG_INFINITY),
             deck: Deck { favs: prefs.favs.clone().into(), flick_at: f64::NEG_INFINITY },
             synced: prefs,
@@ -384,8 +387,13 @@ impl eframe::App for App {
         }
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.clock = input.time.unwrap_or(self.clock);
+    }
+
     /// Runs before every `ui()` and also while the window is minimized (then without `ui()`),
-    /// so the iPad can switch demo mode and settings while the server window sits in the taskbar.
+    /// so the iPad can switch demo mode and settings while the server window sits in the taskbar,
+    /// and the monitor misses no report of the server.
     /// The web client reads its socket here, so a hidden page takes messages in too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_arch = "wasm32")]
@@ -395,11 +403,16 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(on) = self.host.web.as_ref().and_then(|w| w.take_demo_request()) {
-            if on != self.host.demo {
-                self.set_demo(on);
+        {
+            if let Some(on) = self.host.web.as_ref().and_then(|w| w.take_demo_request()) {
+                if on != self.host.demo {
+                    self.set_demo(on);
+                }
             }
+            // minimized, no `ui()` asks for the next run: twice per report of the server (one a second)
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
+        self.watch(self.session.frame().as_ref(), self.clock);
         self.sync(ctx);
     }
 
@@ -410,6 +423,13 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Feeds the crash monitor and its curves.
+    fn watch(&mut self, frame: Option<&Frame>, now: f64) {
+        let game = frame.and_then(|f| f.game.as_ref());
+        let in_game = game.is_some_and(|g| g.state() == GameState::InGame);
+        self.monitor.update(game.and_then(|g| g.debug.as_ref()), in_game, now);
+    }
+
     /// The whole window for one frame of the game. Apart from `ui`, so tests can draw any frame.
     fn show(&mut self, ui: &mut Ui, mut frame: Option<Frame>, stats: stats::Stats) {
         let ctx = ui.ctx().clone();
@@ -429,9 +449,6 @@ impl App {
             self.seq = (seq, now);
         }
         let stale = frame.is_some() && now - self.seq.1 > STALE_AFTER;
-        let game = frame.as_ref().and_then(|f| f.game.as_ref());
-        let in_game = game.is_some_and(|g| g.state() == GameState::InGame);
-        self.monitor.update(game.and_then(|g| g.debug.as_ref()), in_game, now);
         let (th, _) = self.fader.update(self.skin.dress(Self::theme_for(frame.as_ref())), now);
         for r in self.session.take_results() {
             // shortcut: parses the "action: STATUS" result line; switch to a typed result if that format changes.
@@ -1305,6 +1322,29 @@ mod tests {
         let want = Prefs { debug: false, ..theirs };
         assert_eq!((app.prefs(), app.host.prefs.borrow().clone()), (want.clone(), want));
         i18n::set_german(false);
+    }
+
+    #[test]
+    fn a_minimized_window_keeps_watching_the_server() {
+        use eframe::App as _;
+        let mut rig = looks::Rig::new(vec2(400.0, 600.0));
+        rig.step(vec![]);
+        // the demo session sends its first frame from its own task
+        let sent = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            rig.app.session.frame().is_some()
+        });
+        assert!(sent);
+        let (tx, wakes) = std::sync::mpsc::channel();
+        rig.ctx.set_request_repaint_callback(move |i| {
+            let _ = tx.send(i.delay);
+        });
+        // what eframe does with a minimized window: no `ui()`, and egui's own time stands still
+        let mut input = egui::RawInput { time: Some(100.0), ..Default::default() };
+        rig.app.raw_input_hook(&rig.ctx, &mut input);
+        let _ = rig.ctx.run_logic(&input, |ctx| rig.app.logic(ctx, &mut eframe::Frame::_new_kittest()));
+        assert!(rig.app.monitor.health(100.0).is_some(), "the monitor saw nothing");
+        assert!(wakes.try_iter().any(|d| d.as_secs_f32() <= 0.5), "nothing runs `logic` again");
     }
 
     #[test]

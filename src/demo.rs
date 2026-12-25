@@ -152,25 +152,28 @@ impl Sim {
         }
     }
 
-    /// Debug statistics; in the server-crash scenario the server degrades over ~12 s, then goes silent.
+    /// Debug statistics, new ones once a second like in the game; in the server-crash scenario the server
+    /// degrades over ~12 s, then goes silent.
     fn debug_info(&self, t: f32) -> GameDebugInfo {
+        let t = t.floor();
         let wave = |period: f32| (t * std::f32::consts::TAU / period).sin() * 0.5 + 0.5;
         let fps = 58.0 + 8.0 * wave(11.0);
-        let crash = (self.scenario == Scenario::ServerCrash).then(|| (self.seq - self.scenario_at) as f32 * 0.05);
+        let crash = (self.scenario == Scenario::ServerCrash).then(|| ((self.seq - self.scenario_at) as f32 * 0.05).floor());
         let server = match crash {
             // frozen: the server stopped reporting, so the last values repeat unchanged
-            Some(c) if c > 12.0 => ServerPerformance { fps: 0.4, min_frame_time_ms: 1800.0, max_frame_time_ms: 2600.0, hitch_count: 61 },
+            Some(c) if c > 12.0 => ServerPerformance { fps: 0.4, min_frame_time_ms: 1800.0, max_frame_time_ms: 2600.0, hitch_count: 1 },
             Some(c) => ServerPerformance {
                 fps: (30.0 * (-c / 3.0).exp()).max(0.4),
                 min_frame_time_ms: 30.0 + c * 150.0,
                 max_frame_time_ms: 50.0 + c * 210.0,
-                hitch_count: 2 + (c * 5.0) as u32,
+                // more every second, but never more than the server still has frames
+                hitch_count: (30.0 * (-c / 3.0).exp()).ceil().min(c) as u32,
             },
             None => ServerPerformance {
                 fps: 28.0 + 3.0 * wave(17.0),
                 min_frame_time_ms: 28.0 + 4.0 * wave(7.0),
                 max_frame_time_ms: 45.0 + 15.0 * wave(13.0),
-                hitch_count: 2 + (self.seq / 1200) as u32,
+                hitch_count: (t % 20.0 == 10.0) as u32,
             },
         };
         let c = crash.unwrap_or(0.0);

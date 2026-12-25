@@ -65,7 +65,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - Shields: `faces` in the order front, back, left, right; 1, 2 or 4 faces. Hull, fuel, boost and quantum progress are values from 0 to 1.
 - Intermediate states: `VehicleComponentDeploymentState` (DEPLOYING/RETRACTING) for landing gear, VTOL and transformation; `master_mode.spooled == false` means the switch is in progress.
 - **Power distribution (power points) does not exist**, only on/off per system group (`VehiclePowerState`). The power tile therefore deliberately shows only on/off per group.
-- Debug info (`GameFrame.debug`) arrives about once per second. The server values are "as last reported by the server", so they freeze when the server is dead.
+- Debug info (`GameFrame.debug`) arrives about once per second. The server values are "as last reported by the server", so they freeze when the server is dead. `hitch_count` is no running total: it counts only the second since the report before (recorded in the game, 5.0.4), so `Monitor::hitches_in` sums the reports. A report is new when any server value changed.
 - **ATC, docking and hail have no state** in the SDK (neither field nor event). The tile only shows the response to the button press (`TriggerGameActionResponse`): "SENT", "BLOCKED", "TOO FAST" … This applies to all `Kind::Button`. `tiles.rs` reads the result line `action: STATUS` for this (`ack_label`). The status bar shows only refusals, with the tile's label (`pages::label_of`): a switch with a state shows no answer on its tile.
 - Action names: see `actions.toml` in the StarDeck repo. At runtime `ListTriggerableActions` is authoritative; tiles only appear if their action is listed there.
 
@@ -150,6 +150,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - `App::ui(&mut self, ui, frame)` instead of `update`; panels with `egui::Panel::bottom(..).show(ui, ..)`; `Id::unique` instead of the deprecated `Id::new`; `ui.scope_id()` instead of `ui.id()`.
 - Send fullscreen only on change (`ViewportCommand::Fullscreen`); sent every frame it disturbs the window and input.
 - While the window is minimized eframe calls only `App::logic`, never `App::ui`. Whatever the iPad needs from the app (demo on/off) is handled in `logic`; `ctx.request_repaint()` from another thread wakes it.
+  - `ctx.input(|i| i.time)` stands still then; use `App::clock` (from `raw_input_hook`) in `logic`. The crash monitor is fed there (`App::watch`), so its sums and curves have no gap; `logic` asks for its own next run every 500 ms for that.
 - Own font family `"display"` (Orbitron) with fallback to the body chain, so characters like °, ›, — and ● still render. Icons via `egui_extras::install_image_loaders` (feature `svg`), white SVGs coloured with `tint`.
 
 ## Repo, releases, updates

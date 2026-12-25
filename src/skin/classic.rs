@@ -1210,17 +1210,18 @@ fn stat(p: &Painter, body: Rect, th: &Theme, s: &Sizes, x: &Stat) -> Vec<Rect> {
     slots
 }
 
-/// "61 hitches" in `line`, followed by a chip with the new hitches in the last `secs` (Σ, count,
+/// "3 hitches" (the newest report) in `line`, followed by a chip with the sum of the window (Σ, count,
 /// window), amber at the rate the health heuristic calls "many".
 fn hitch_window(p: &Painter, line: Option<Rect>, th: &Theme, h: &Hitches) {
     let Some(line) = line else { return };
     let (edge, val) = if h.many { (th.warn, th.warn) } else { (th.primary.gamma_multiply(0.5), th.text) };
-    let label = format!("{} {}", h.total, tr("hitches"));
-    let chip_text = format!("{} / {} S", h.new, h.window_s);
-    // label, gap, chip (padding, Σ, its gap, text) shrink together to fit the line
+    let label = format!("{} {}", h.latest, tr("hitches"));
+    let chip_text = format!("{} / {} S", h.sum, h.window_s);
+    // label, gap, chip (padding, Σ, its gap, text) shrink together to fit the line; measured with the
+    // widest chip, so the size stays the same whichever window is chosen and however many there were
     let natural = |size: f32| {
-        let w = |t: &str| p.layout_no_wrap(steady(t), font(size), Color32::WHITE).size().x;
-        w(&label) + size * 0.5 + size * 0.4 * 2.0 + size * 0.6 + size * 0.3 + w(&chip_text)
+        let w = |t: &str, size: f32| p.layout_no_wrap(steady(t), font(size), Color32::WHITE).size().x;
+        w(&label, size) + size * 0.5 + size * 0.4 * 2.0 + size * 0.6 + size * 0.3 + w("888 / 120 S", size * 0.78)
     };
     let size = line.height() * (line.width() / natural(line.height())).min(1.0);
     let text_col = th.text.gamma_multiply(0.8);

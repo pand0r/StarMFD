@@ -55,6 +55,7 @@ pub struct Monitor {
     dead_since: Option<f64>,
     had_network: bool,
     network_lost_since: Option<f64>,
+    /// When a server report came in, and the hitches it counted. Reports without any are left out.
     hitches: VecDeque<(f64, u32)>,
 }
 
@@ -82,17 +83,17 @@ impl Monitor {
             let key = (s.fps, s.min_frame_time_ms, s.max_frame_time_ms, s.hitch_count);
             if self.server.is_none_or(|(k, _)| k != key) {
                 self.server = Some((key, t));
+                // a new report: its count covers only the second since the one before (seen in the game, 5.0.4)
+                if s.hitch_count > 0 {
+                    self.hitches.push_back((t, s.hitch_count));
+                }
             }
             if s.fps < SERVER_FPS_DEAD {
                 self.dead_since.get_or_insert(t);
             } else {
                 self.dead_since = None;
             }
-            if self.hitches.back().is_none_or(|(_, h)| *h != s.hitch_count) {
-                self.hitches.push_back((t, s.hitch_count));
-            }
-            // keep one entry older than the longest window as its baseline
-            while self.hitches.get(1).is_some_and(|(at, _)| t - at >= HISTORY as f64) {
+            while self.hitches.front().is_some_and(|(at, _)| t - at >= HISTORY as f64) {
                 self.hitches.pop_front();
             }
         }
@@ -128,12 +129,11 @@ impl Monitor {
         self.latest = Some(d.clone());
     }
 
-    /// New server hitches in the last `secs` seconds (at most `HISTORY`), read as the growth of the
-    /// game's counter. Covers less while the monitor is younger than `secs`.
+    /// Server hitches in the last `secs` seconds (at most `HISTORY`), summed over the server's reports.
+    /// Covers less while the monitor is younger than `secs`.
     pub fn hitches_in(&self, secs: f64) -> u32 {
-        let (Some(now), Some((_, last))) = (self.last_seen, self.hitches.back()) else { return 0 };
-        let base = self.hitches.iter().rev().find(|(at, _)| now - at >= secs).or(self.hitches.front());
-        base.map_or(0, |(_, h)| last.saturating_sub(*h))
+        let Some(now) = self.last_seen else { return 0 };
+        self.hitches.iter().filter(|(at, _)| now - at < secs).map(|(_, n)| n).sum()
     }
 
     /// `None` while there is nothing to judge (no debug info, not in game, data too old).
@@ -248,14 +248,15 @@ mod tests {
     #[test]
     fn hitches_count_per_window() {
         let mut m = Monitor::default();
-        for k in 0..=150 {
-            let mut d = info(30.0, k * 1000, 200_000);
-            d.server.as_mut().unwrap().hitch_count = 100 + k as u32 / 10;
-            m.update(Some(&d), true, k as f64);
+        // one report a second, repeated in every frame; every tenth counts two hitches, the others none
+        for k in 0..=150 * 20 {
+            let s = k / 20;
+            let mut d = info(30.0 + (s % 3) as f32, s * 1000, 200_000);
+            d.server.as_mut().unwrap().hitch_count = if s % 10 == 5 { 2 } else { 0 };
+            m.update(Some(&d), true, k as f64 / 20.0);
         }
-        // counter is 115 at 150 s, 112 at 120 s, 109 at 90 s, 103 at 30 s
-        assert_eq!((m.hitches_in(30.0), m.hitches_in(60.0), m.hitches_in(120.0)), (3, 6, 12));
-        assert_eq!(m.health(150.0).unwrap().level, Level::Ok);
+        assert_eq!((m.hitches_in(30.0), m.hitches_in(60.0), m.hitches_in(120.0)), (6, 12, 24));
+        assert_eq!(m.health(150.0).unwrap().reasons, ["Many server hitches"]);
     }
 
     #[test]
