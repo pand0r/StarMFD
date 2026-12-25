@@ -5,6 +5,16 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
 for a waiting update.
 
+## 0.4.3
+- DEBUG page: the server hitches of the last 30, 60 or 120 seconds are added up correctly instead of dropping back at once
+- Server hitches, the curves and the crash warning keep running while the window is minimized
+- The hitch line keeps its text size when you tap to another time span
+
+### Deutsch
+- DEBUG-Seite: die Server-Hänger der letzten 30, 60 oder 120 Sekunden werden richtig summiert, statt sofort wieder abzufallen
+- Server-Hänger, Kurven und Crash-Warnung laufen bei minimiertem Fenster weiter
+- Die Hänger-Zeile behält ihre Schriftgröße, wenn du auf einen anderen Zeitraum tippst
+
 ## 0.4.2
 - Mining and salvage ships have a picture of their own: a work ship with containers and tool arms
 - Hydrogen and quantum fuel stay on display when you switch the ship off, marked with a small clock
