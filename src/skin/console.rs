@@ -180,12 +180,7 @@ impl Skin for Console {
                 group("Modules", 4, 80.0, 130.0, &[("Module 1", 1), ("Module 2", 1), ("Module 3", 1), ("Perm. module", 1)]),
                 keys(1, 84.0, 104.0, &[("Jettison volatile cargo", 1)]),
             ],
-            PageId::Salvage => {
-                let mut b = parts::salvage(3, 58.0, 92.0);
-                let tail = b.split_off(3);
-                b.push(Block::Side { min_w: 470.0, parts: tail.into_iter().map(|g| (1.0, vec![g])).collect() });
-                b
-            }
+            PageId::Salvage => parts::salvage(3, 58.0, 92.0),
             PageId::Scanning => vec![
                 keys(1, 190.0, 420.0, &[("Scan", 1)]),
                 keys(2, 84.0, 140.0, &[("Focus -", 1), ("Focus +", 1)]),

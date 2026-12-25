@@ -116,8 +116,6 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         "v_salvage_focus_right" => salvage!("heads_right"),
         "v_salvage_focus_fracture" => salvage!("fracture"),
         "v_salvage_focus_disintegrate" => salvage!("disintegrate"),
-        "tractor_beam_vehicle_increase_distance" => icon!("tractor_beam_vehicle_increase_distance"),
-        "tractor_beam_vehicle_decrease_distance" => icon!("tractor_beam_vehicle_decrease_distance"),
         "v_set_scan_mode" => icon!("v_set_scan_mode"),
         "v_scanning_trigger_scan" => icon!("v_scanning_trigger_scan"),
         "v_inc_scan_focus_level" | "v_dec_scan_focus_level" => icon!("scan_focus"),

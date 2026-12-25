@@ -681,9 +681,6 @@ fn salvage() -> Vec<Tile> {
         button("Fracture", "v_salvage_focus_fracture"),
         button("Disintegrate", "v_salvage_focus_disintegrate"),
         button("Modifier", "v_salvage_cycle_modifiers_focused"),
-        button("Tractor +", "tractor_beam_vehicle_increase_distance"),
-        button("Tractor -", "tractor_beam_vehicle_decrease_distance"),
-        OPERATOR,
     ]
 }
 

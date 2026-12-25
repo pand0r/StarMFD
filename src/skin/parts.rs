@@ -440,6 +440,5 @@ pub fn salvage(cols: usize, h: f32, max_h: f32) -> Vec<Block> {
         group("Heads", cols, h, max_h, &[("Activate left head", 1), ("Activate all heads", 1), ("Activate right head", 1)]),
         group("Beam", cols, h, max_h, &[("Spacing -", 1), ("Axis", 1), ("Spacing +", 1)]),
         group("Gimbal", cols, h, max_h, &[("Gimbal mode", 1), ("Gimbal reset", 1)]),
-        group("Tractor beam", cols, h, max_h, &[("Tractor -", 1), ("Tractor +", 1)]),
     ]
 }
