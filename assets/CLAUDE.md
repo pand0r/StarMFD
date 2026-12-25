@@ -37,6 +37,11 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
 - **They are generated, do not edit the paths by hand.** `design/emotes/` (git-ignored, only on the maintainer's machine) holds the tool (a posed 3D model, traced into curves), the other four directions and a README. After a change run its `export.mjs` and copy `icons/ruestung/*.svg` here.
 - Judge them at tile size, not large: about 36 px in the HUD (`classic.rs` gives emotes a larger share of the tile than other icons), 28 px and up in the others. The set is about 290 KB; an icon of 10 KB takes well under a millisecond to rasterise.
 
+## Figure (`body/`)
+
+- A marine like the one of the emotes, standing, from the front, as a line drawing for the SELF page of the theme Manual (requested by the user: the two should look alike). Same helmet and gloves, but a person in a soft suit with human proportions and few plates: the emotes' fully plated body looked like a robot in outline (user feedback). Two files, because outlines (`lines`) and glass (`visor`) get different tints. Our own drawing, MIT.
+- Generated like the emotes: `design/emotes/tool/body.mjs` (git-ignored). `figure` in `skin/manual.rs` places the numbered notes by hand, so check them after a change.
+
 ## Salvage icons (`salvage/`)
 
 - Our own drawings, MIT like the code, in their own folder for the same reason as the emotes. The official set has no icon for the salvage heads and their focus modes.

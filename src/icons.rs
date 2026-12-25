@@ -41,6 +41,11 @@ pub fn landing_gear() -> (ImageSource<'static>, ImageSource<'static>) {
     (icon!("landing_wheel"), icon!("landing_arrow"))
 }
 
+/// A marine like the one of the emotes, standing, from the front: outlines, and the glass of the visor.
+pub fn body() -> (ImageSource<'static>, ImageSource<'static>) {
+    (include_image!("../assets/body/lines.svg"), include_image!("../assets/body/visor.svg"))
+}
+
 /// Generic ship silhouette (the licensed set has no per-ship images).
 pub fn ship() -> ImageSource<'static> {
     icon!("ship")

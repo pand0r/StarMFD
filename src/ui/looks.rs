@@ -55,6 +55,8 @@ impl Rig {
                 entry(1290, "JURISDICTION", "Hurston Dynamics", true),
             ],
             log_rev: 6,
+            h2_held: Some(0.62),
+            qt_held: Some(0.73),
             ..Default::default()
         };
         rig
@@ -373,6 +375,10 @@ fn texts_are_legible_and_apart() {
                     };
                     rig.app.show_debug = page == PageId::Debug;
                     rig.stall = j / 3 == 2;
+                    if j / 3 == 2 || (page == PageId::Ship && scenario != Scenario::Pilot) {
+                        // switched off: the tanks show what is remembered, coolers and the like stand out
+                        rig.sim.apply("v_power_toggle");
+                    }
                     if j >= 3 {
                         for a in ["v_toggle_landing_system", "v_master_mode_cycle", "v_toggle_qdrive_engagement"] {
                             rig.sim.apply(a);

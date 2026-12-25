@@ -26,6 +26,8 @@ pub struct Theme {
     pub accent: Color32,
     pub warn: Color32,
     pub alert: Color32,
+    /// Ground behind a system that should run but is off: red, yellow where the maker's own colour is red.
+    pub off: Color32,
     pub text: Color32,
     /// `primary` as a type colour: headings and quiet names. It reads on `bg` and `panel`, where
     /// `primary` itself may only be good for fills.
@@ -107,6 +109,7 @@ pub const fn rgb(hex: u32) -> Color32 {
 // The game's "Moderate" yellow. ALERT stays brighter than its "Critical" (CE2127) for legibility.
 const WARN: Color32 = rgb(0xFEE752);
 const ALERT: Color32 = rgb(0xFF3B30);
+const OFF: Color32 = rgb(0xD5281C);
 
 pub const NEUTRAL: Theme = Theme {
     name: "Neutral (HUD)",
@@ -116,6 +119,7 @@ pub const NEUTRAL: Theme = Theme {
     accent: rgb(0xC8F4FA),
     warn: WARN,
     alert: ALERT,
+    off: OFF,
     text: rgb(0xD8F6FA),
     ink: rgb(0x5FD4E6),
     corner: Corner::Chamfer(8.0),
@@ -143,6 +147,7 @@ const fn maker(
         let (b, p) = ((bg >> shift) & 0xFF, (primary >> shift) & 0xFF);
         (if p > b { b + (p - b) / 12 } else { b }) << shift
     }
+    let (r, g, b) = (primary >> 16, (primary >> 8) & 0xFF, primary & 0xFF);
     Theme {
         name,
         bg: rgb(bg),
@@ -151,6 +156,7 @@ const fn maker(
         accent: rgb(accent),
         warn: WARN,
         alert: ALERT,
+        off: if g * 2 < r && b * 2 < r { WARN } else { OFF },
         text: rgb(text),
         ink: rgb(primary),
         corner,
@@ -250,6 +256,7 @@ impl Fader {
             ink: c(a.ink, b.ink),
             warn: c(a.warn, b.warn),
             alert: c(a.alert, b.alert),
+            off: c(a.off, b.off),
             stroke: a.stroke + (b.stroke - a.stroke) * t,
             ..*shape
         }
@@ -267,6 +274,12 @@ mod tests {
         assert_eq!(for_vehicle("Roberts Space Industries", "").name, "RSI");
         assert_eq!(for_vehicle("Musashi Industrial & Starflight Concern", "").name, "MISC");
         assert_eq!(for_vehicle("CNOU", "").name, "Consolidated Outland");
+    }
+
+    #[test]
+    fn a_red_maker_marks_what_is_off_in_yellow() {
+        let yellow: Vec<_> = THEMES.iter().filter(|(_, t)| t.off == WARN).map(|(_, t)| t.name).collect();
+        assert_eq!(yellow, ["Argo", "Esperia", "Banu", "Tumbril"]);
     }
 
     #[test]

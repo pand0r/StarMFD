@@ -1,7 +1,7 @@
 //! MFD pages as data: each tile reads a value from the frame and/or triggers a game action.
 
 use crate::proto::v1::{
-    vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge,
+    vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge, QuantumTravelState,
     VehicleComponentDeploymentState, VehicleFlight, VehicleFlightInstruments,
     VehicleMasterMode, VehiclePowerState, VehicleState, VehicleType, WeaponsFrame,
 };
@@ -260,8 +260,13 @@ pub fn instr(f: &Frame) -> Option<&VehicleFlightInstruments> {
 }
 
 /// Far from any planet: no altitude, RADAR at f32::MAX, V/S 0 and a frozen heading (seen in 5.0.4).
+/// In quantum travel the instruments can keep a stale RADAR (seen in 5.0.4), so that counts as space too.
 pub fn in_space(f: &Frame) -> bool {
-    instr(f).is_some_and(|i| i.altitude.is_none() && i.radar_altitude >= 1e9)
+    travelling(f) || instr(f).is_some_and(|i| i.altitude.is_none() && i.radar_altitude >= 1e9)
+}
+/// On the way through quantum.
+pub fn travelling(f: &Frame) -> bool {
+    veh(f).and_then(|v| v.quantum_travel.as_ref()).is_some_and(|q| q.state() == QuantumTravelState::Traveling)
 }
 fn weapons(f: &Frame) -> Option<&WeaponsFrame> {
     f.weapons.as_ref()

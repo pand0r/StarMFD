@@ -73,6 +73,8 @@ pub struct Tank {
     pub tone: Tone,
     /// Time left at the current burn rate: "18 min".
     pub left: Option<String>,
+    /// The ship is switched off and reports nothing: `level` is the last one known (mark it with `paint::remembered`).
+    pub held: bool,
 }
 
 impl Tank {
@@ -298,7 +300,7 @@ impl<'a> Data<'a> {
             ground,
             space: in_space(self.f),
             // in quantum travel the game's speed freezes: the derived one takes over
-            quantum: v.quantum_travel.as_ref().filter(|q| q.state() == QuantumTravelState::Traveling).and_then(|q| self.quantum_speed(q)),
+            quantum: v.quantum_travel.as_ref().filter(|_| pages::travelling(self.f)).and_then(|q| self.quantum_speed(q)),
             boost: i.boost.as_ref().map(|b| Boost { reserves: b.reserves, engaged: b.engaged, critical: b.critical }),
             altitude: i.altitude,
             // in space the game sends f32::MAX (no terrain below, seen in 5.0.4)
@@ -316,17 +318,21 @@ impl<'a> Data<'a> {
     pub fn fuel(&self) -> Vec<Tank> {
         let Some(i) = instr(self.f) else { return Vec::new() };
         // how long each fuel lasts at the rate of the last minute (`stats`), `None` while it holds
-        let (h2_left, qt_left) = stats::with(|st| (st.h2_left_s, st.qt_left_s));
+        let (h2_left, qt_left, h2_held, qt_held) = stats::with(|st| (st.h2_left_s, st.qt_left_s, st.h2_held, st.qt_held));
         let boost = i.boost.as_ref();
         [
-            ("H2", Some(i.hydrogen_fuel), h2_left, false),
-            ("QT", i.quantum_fuel, qt_left, false),
-            ("Boost", boost.map(|b| b.reserves), None, boost.is_some_and(|b| b.critical)),
+            ("H2", Some(i.hydrogen_fuel), h2_left, h2_held, false),
+            ("QT", i.quantum_fuel, qt_left, qt_held, false),
+            ("Boost", boost.map(|b| b.reserves), None, None, boost.is_some_and(|b| b.critical)),
         ]
         .into_iter()
-        .filter_map(|(name, level, left, critical)| {
-            let level = level?;
-            Some(Tank { name, level, tone: if critical { Tone::Alert } else { level_tone(level) }, left: left.map(span) })
+        .filter_map(|(name, level, left, last, critical)| {
+            // switched off the game sends 0 for H2 and nothing at all for QT (seen in 5.0.4)
+            let level = level.or(last.map(|_| 0.0))?;
+            // a tank that really runs dry passes through the smallest levels, so its last one is next to nothing
+            let kept = last.filter(|l| level <= 0.0 && *l >= 0.005);
+            let level = kept.unwrap_or(level);
+            Some(Tank { name, level, tone: if critical { Tone::Alert } else { level_tone(level) }, left: left.filter(|_| kept.is_none()).map(span), held: kept.is_some() })
         })
         .collect()
     }
@@ -595,6 +601,28 @@ mod tests {
         assert_eq!(weapon_name("KLWE_LaserRepeater_S3_1003628084142"), "KLWE Laser Repeater S3");
         assert_eq!(weapon_name("APAR_BallisticGatling_S4"), "APAR Ballistic Gatling S4");
         assert_eq!(weapon_name("CF-227 Badger Laser Repeater"), "CF-227 Badger Laser Repeater");
+    }
+
+    #[test]
+    fn a_ship_switched_off_shows_the_last_fuel_and_says_so() {
+        let mut sim = crate::demo::Sim::new();
+        sim.scenario = crate::demo::Scenario::Pilot;
+        sim.apply("v_power_toggle");
+        let (f, ctx, mon) = (sim.frame(), Context::default(), Monitor::default());
+        let fuel = |h2_held, qt_held| {
+            stats::set(stats::Stats { h2_held, qt_held, h2_left_s: Some(600.0), ..Default::default() });
+            Data::new(&f, &ctx, &mon, 0.0, false).fuel()
+        };
+        let qt = fuel(Some(0.8), Some(0.7)).remove(1);
+        assert_eq!((qt.name, qt.level, qt.held), ("QT", 0.7, true), "the game leaves the value out");
+        assert!(fuel(None, None).iter().all(|t| t.name != "QT"), "no quantum drive, or never seen");
+        let shown = |h2_held| {
+            let tank = fuel(h2_held, None).remove(0);
+            (tank.level, tank.held, tank.left.is_some())
+        };
+        assert_eq!(shown(Some(0.8)), (0.8, true, false));
+        assert_eq!(shown(Some(0.0001)), (0.0, false, true), "run dry");
+        assert_eq!(shown(None), (0.0, false, true));
     }
 
     #[test]

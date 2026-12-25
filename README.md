@@ -135,7 +135,7 @@ cargo build --release
 - StarMFD's own code: [MIT](LICENSE).
 - Uses the crates of the [Star Citizen SDK](https://github.com/cig-oss/starcitizen-sdk) under the *Star Citizen Developer Terms and Licence* (see [`LICENSES/`](LICENSES) and [`NOTICE`](NOTICE)): free, non-commercial, for Star Citizen projects only.
 - `assets/icons/`: official Star Citizen icons from the StarDeck plugin under the CIG asset licence ([`assets/icons/LICENSE.md`](assets/icons/LICENSE.md)). They may only be used in free software for Star Citizen and must not be redistributed on their own. Our copies are renamed and recoloured white.
-- `assets/emotes/`, `assets/salvage/`: the emote and salvage icons are our own drawings, MIT like the code.
+- `assets/emotes/`, `assets/salvage/`, `assets/body/`: the emote and salvage icons and the figure of the Manual are our own drawings, MIT like the code.
 - `assets/fonts/`: Orbitron, Saira, B612, Barlow, Doto and National Park under the SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt), also in [`LICENSES/`](LICENSES)).
 - Theme colours and shapes are our own approximations, not game graphics. No CIG or manufacturer logos are included.
 - Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of Cloud Imperium Games.

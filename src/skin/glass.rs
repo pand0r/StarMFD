@@ -9,7 +9,7 @@ use super::{Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
-use crate::paint::{arc, display, font, heading_name, icon, lines, outline, star, text_in};
+use crate::paint::{arc, display, fitted, font, heading_name, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Flight, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{Look, TileView};
@@ -486,7 +486,14 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let name = tr(if tank.name == "H2" { "Hydrogen" } else { "Quantum" });
         let y = r.bottom() - px(14.0);
         let value = tank.left.clone().unwrap_or_else(|| percent(tank.level));
-        let vw = p.layout_no_wrap(value.clone(), display(px(13.5)), SCALE).size().x;
+        let mut vw = p.layout_no_wrap(value.clone(), display(px(13.5)), SCALE).size().x;
+        if tank.held {
+            let mark = px(4.8);
+            remembered(p, pos2(at + w - vw - 5.0 - mark, y - 4.0 - px(8.0)), mark, Color32::WHITE);
+            vw += 5.0 + 2.6 * mark;
+        }
+        // no room for the word beside the sign: the short name keeps readable type
+        let name = if fitted(p, name, px(13.0), w - vw - 6.0, font) < MIN_TEXT { tank.name } else { name };
         text_in(p, pos2(at, y - 4.0), Align2::LEFT_BOTTOM, name, px(13.0), w - vw - 6.0, font, SCALE);
         p.text(pos2(at + w, y - 4.0), Align2::RIGHT_BOTTOM, value, display(px(13.5)), Color32::WHITE);
         let bar = Rect::from_min_size(pos2(at, y), vec2(w, 5.0));
@@ -631,13 +638,16 @@ fn synoptic(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     if let Some(w) = &pw {
         // what the game only reports, no switch
         let size = px(14.0);
-        let names: Vec<_> = w.lamps.iter().map(|(n, on)| (p.layout_no_wrap(tr(parts::system(n)).to_owned(), font(size), if *on { th.text } else { th.ink }), *on)).collect();
+        let names: Vec<_> = w.lamps.iter().map(|(n, on)| (p.layout_no_wrap(tr(parts::system(n)).to_owned(), font(size), if *on { th.text } else { Theme::over(th.off) }), *on)).collect();
         let total: f32 = names.iter().map(|(g, _)| g.size().x + 46.0).sum::<f32>() - 28.0;
         let mut x = r.center().x - total / 2.0;
         let y = r.bottom() - 18.0 * s.max(0.8);
         for (g, on) in names {
-            p.circle(pos2(x + 6.0, y), 5.5, if on { th.accent } else { th.bg }, Stroke::new(1.5, if on { th.accent } else { th.ink }));
             let w = g.size().x;
+            if !on {
+                p.rect_filled(Rect::from_min_max(pos2(x - 6.0, y - size * 0.85), pos2(x + w + 26.0, y + size * 0.85)), 6.0, th.off);
+            }
+            p.circle(pos2(x + 6.0, y), 5.5, if on { th.accent } else { th.off }, Stroke::new(1.5, if on { th.accent } else { Theme::over(th.off) }));
             p.galley(pos2(x + 18.0, y - g.size().y / 2.0), g, th.text);
             x += w + 46.0;
         }

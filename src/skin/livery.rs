@@ -10,7 +10,7 @@ use super::{Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
-use crate::paint::{display, ease, font, heading_name, icon_turned, lines, outline, star, text_in};
+use crate::paint::{display, ease, font, heading_name, icon_turned, lines, outline, remembered, star, text_in};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{Look, TileView};
@@ -363,7 +363,8 @@ fn quantum(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
 
 /// A level as a block that is filled from below; the number turns dark where the paint covers it.
 /// Low levels stand in warning yellow, critical ones have their whole header in it.
-fn level(p: &Painter, r: Rect, name: &str, note: Option<&str>, v: f32, th: &Theme) {
+#[allow(clippy::too_many_arguments)]
+fn level(p: &Painter, r: Rect, name: &str, note: Option<&str>, held: bool, v: f32, th: &Theme) {
     let tone = level_tone(v);
     let low = tone != Tone::Normal;
     let head = Rect::from_min_size(r.min, vec2(r.width(), (r.height() * 0.21).clamp(19.0, 32.0)));
@@ -372,7 +373,11 @@ fn level(p: &Painter, r: Rect, name: &str, note: Option<&str>, v: f32, th: &Them
     let size = head.height() * 0.78;
     let col = if crit { over_warn(th) } else if low { th.warn } else { th.text };
     let room = head.width() - 12.0;
-    let note_w = note.map_or(0.0, |_| room * 0.52);
+    let mark = size * 0.32;
+    let note_w = if held { 2.0 * mark + 5.0 } else { note.map_or(0.0, |_| room * 0.52) };
+    if held {
+        remembered(p, pos2(head.right() - 6.0 - mark, head.center().y), mark, col);
+    }
     text_in(p, pos2(head.left() + 6.0, head.center().y), Align2::LEFT_CENTER, &th.label(name), size, room - note_w, display, col);
     if let Some(note) = note {
         text_in(p, pos2(head.right() - 6.0, head.center().y), Align2::RIGHT_CENTER, note, size * 0.8, note_w - 4.0, font, col);
@@ -479,17 +484,17 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     }
 
     // the levels, with a wider joint between hull and tanks
-    let mut hull: Vec<(&str, Option<String>, f32)> = Vec::new();
+    let mut hull: Vec<(&str, Option<String>, bool, f32)> = Vec::new();
     if let Some(s) = d.shields() {
         let names: &[&str] = match s.faces.len() {
             1 => &["Shield"],
             2 => &["Front", "Back"],
             _ => &["Front", "Back", "Left", "Right"],
         };
-        hull.extend(names.iter().zip(&s.faces).map(|(n, v)| (*n, None, *v)));
-        hull.extend(s.hull.map(|h| ("Hull", None, h)));
+        hull.extend(names.iter().zip(&s.faces).map(|(n, v)| (*n, None, false, *v)));
+        hull.extend(s.hull.map(|h| ("Hull", None, false, h)));
     }
-    let tanks: Vec<_> = d.fuel().into_iter().map(|t| (t.name, t.left, t.level)).collect();
+    let tanks: Vec<_> = d.fuel().into_iter().map(|t| (t.name, t.left, t.held, t.level)).collect();
     let n = hull.len() + tanks.len();
     if n == 0 {
         return;
@@ -497,9 +502,9 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let joint = if hull.is_empty() || tanks.is_empty() { 0.0 } else { 8.0 };
     let bw = (r.width() - joint - 4.0 * (n - 1) as f32) / n as f32;
     let split = hull.len();
-    for (k, (name, note, v)) in hull.into_iter().chain(tanks).enumerate() {
+    for (k, (name, note, held, v)) in hull.into_iter().chain(tanks).enumerate() {
         let x = r.left() + k as f32 * (bw + 4.0) + if k >= split { joint } else { 0.0 };
-        level(p, Rect::from_min_size(pos2(x, r.bottom() - low), vec2(bw, low)), tr(name), note.as_deref(), v, th);
+        level(p, Rect::from_min_size(pos2(x, r.bottom() - low), vec2(bw, low)), tr(name), note.as_deref(), held, v, th);
     }
 }
 
@@ -550,8 +555,8 @@ fn ship(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let cell = (r.width() - 4.0 * (n - 1.0)) / n;
         for (k, (name, on)) in pw.lamps.iter().enumerate() {
             let c = Rect::from_min_size(pos2(r.left() + k as f32 * (cell + 4.0), r.bottom() - sys_h), vec2(cell, sys_h));
-            p.rect_filled(c, 0.0, if *on { th.primary } else { th.panel });
-            let col = if *on { over(th) } else { th.ink };
+            p.rect_filled(c, 0.0, if *on { th.primary } else { th.off });
+            let col = if *on { over(th) } else { Theme::over(th.off) };
             let state = th.word(tr(if *on { "On" } else { "Off" }));
             let sw = p.layout_no_wrap(state.clone(), display(20.0), col).size().x;
             text_in(p, pos2(c.left() + 12.0, c.center().y), Align2::LEFT_CENTER, &th.label(tr(parts::system(name))), 20.0, cell - 34.0 - sw, display, col);
@@ -643,7 +648,7 @@ fn body(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     }
     let bw = (r.width() + 4.0) / vitals.len().max(1) as f32;
     for (k, v) in vitals.iter().enumerate() {
-        level(p, Rect::from_min_size(pos2(r.left() + k as f32 * bw, r.bottom() - low), vec2(bw - 4.0, low)), tr(v.name), None, v.level, th);
+        level(p, Rect::from_min_size(pos2(r.left() + k as f32 * bw, r.bottom() - low), vec2(bw - 4.0, low)), tr(v.name), None, false, v.level, th);
     }
 }
 

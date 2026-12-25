@@ -236,6 +236,16 @@ pub fn star(p: &Painter, c: Pos2, r: f32, col: Color32) {
     p.add(Shape::mesh(mesh));
 }
 
+/// A clock running backwards: the value beside it is remembered, not measured.
+pub fn remembered(p: &Painter, c: Pos2, r: f32, col: Color32) {
+    let stroke = Stroke::new((r * 0.26).max(1.0), col);
+    arc(p, c, r, 180.0, 460.0, stroke);
+    let tip = c - vec2(r, 0.0);
+    p.add(Shape::convex_polygon(vec![tip + vec2(-0.6, -0.15) * r, tip + vec2(0.6, -0.15) * r, tip + vec2(0.0, 0.65) * r], col, Stroke::NONE));
+    p.line_segment([c - vec2(0.0, r * 0.55), c], stroke);
+    p.line_segment([c, c + vec2(r * 0.45, r * 0.25)], stroke);
+}
+
 /// A word on a dark plate between two brackets, centred on `c`; `a` 0..1 fades it.
 #[allow(clippy::too_many_arguments)]
 pub fn plate(p: &Painter, c: Pos2, text: &str, size: f32, col: Color32, edge: Color32, bg: Color32, a: f32) {

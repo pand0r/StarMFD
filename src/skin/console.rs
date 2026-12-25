@@ -10,7 +10,7 @@ use super::{Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
-use crate::paint::{arc, display, ease, font, heading_name, icon, matrix, outline, star, text_in};
+use crate::paint::{arc, display, ease, font, heading_name, icon, matrix, outline, remembered, star, text_in};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{Look, TileView};
@@ -830,12 +830,12 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let low = r.width() < 470.0;
     let low_h = if low { 62.0 } else { (r.height() * 0.24).clamp(62.0, 92.0) };
     let mut up = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() - low_h - 16.0));
-    let tanks: Vec<(&str, f32, Option<String>)> = d
+    let tanks: Vec<(&str, f32, Option<String>, bool)> = d
         .shields()
         .and_then(|s| s.hull)
-        .map(|h| ("Hull", h, None))
+        .map(|h| ("Hull", h, None, false))
         .into_iter()
-        .chain(d.fuel().into_iter().map(|t| (t.name, t.level, t.left)))
+        .chain(d.fuel().into_iter().map(|t| (t.name, t.level, t.left, t.held)))
         .collect();
     let tubes = !low || shields.is_none();
     if !tubes {
@@ -844,12 +844,15 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         up.max.y -= 54.0;
         let w = glass(p, w, 7.0).shrink2(vec2(10.0, 4.0));
         let cell = (w.width() + 14.0) / tanks.len().max(1) as f32;
-        for (k, (name, v, _)) in tanks.iter().enumerate() {
+        for (k, (name, v, _, held)) in tanks.iter().enumerate() {
             let (x0, x1) = (w.left() + k as f32 * cell, w.left() + (k + 1) as f32 * cell - 14.0);
             let col = if level_tone(*v) == Tone::Normal { th.accent } else { YELLOW };
             let y = w.top() + w.height() * 0.36;
             dots(p, pos2(x0, y), Align2::LEFT_CENTER, tr(name), 15.0, (x1 - x0) * 0.54, th.accent.lerp_to_gamma(DARK, 0.28));
             dots(p, pos2(x1, y), Align2::RIGHT_CENTER, &format!("{:.0}", v * 100.0), 16.0, (x1 - x0) * 0.38, col);
+            if *held {
+                remembered(p, pos2(x0 + (x1 - x0) * 0.6, y), 4.5, col);
+            }
             dot_row(p, x0, x1, w.bottom() - 3.0, *v, col);
         }
     }
@@ -935,13 +938,20 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let tube_w = (step * 0.62).clamp(10.0, 26.0);
     let tall = (up.height()).min(rad * 2.2);
     let size = (step * 0.42).clamp(10.0, 14.0);
-    for (k, (name, v, left)) in tanks.iter().enumerate().filter(|_| tubes) {
+    for (k, (name, v, left, held)) in tanks.iter().enumerate().filter(|_| tubes) {
         let x = x0 + (k as f32 + 0.5) * step;
         let body = Rect::from_center_size(pos2(x, cy), vec2(tube_w, tall - 2.0 * size - 22.0));
         tube(p, body, *v, th.accent);
         // level and time left take turns
         let value = left.as_ref().filter(|_| (d.now * 0.25).fract() > 0.5).cloned().unwrap_or_else(|| format!("{:.0}", v * 100.0));
-        text_in(p, pos2(x, body.top() - 6.0 - size * 0.6), Align2::CENTER_CENTER, &value, size, step - 2.0, display, th.text);
+        // number and sign stand in the middle together
+        let mark = if *held { size * 0.34 } else { 0.0 };
+        let (y, room) = (body.top() - 6.0 - size * 0.6, if *held { 2.0 * mark + 3.0 } else { 0.0 });
+        let vw = p.layout_no_wrap(value.clone(), display(size), th.text).size().x.min(step - 2.0 - room);
+        if *held {
+            remembered(p, pos2(x - (vw + room) / 2.0 + mark, y), mark, th.text);
+        }
+        text_in(p, pos2(x + room / 2.0, y), Align2::CENTER_CENTER, &value, size, step - 2.0 - room, display, th.text);
         text_in(p, pos2(x, body.bottom() + 6.0 + size * 0.6), Align2::CENTER_CENTER, tr(name), size, step - 2.0, font, th.text);
     }
 
@@ -1053,8 +1063,11 @@ fn nameplate_and_lamps(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             let g = p.layout_no_wrap(name.to_owned(), font(15.5), th.text);
             let w = g.size().x.min(cell - 34.0);
             let x = r.left() + (k as f32 + 0.5) * cell - (w + 26.0) / 2.0;
+            if !on {
+                p.rect_filled(Rect::from_min_max(pos2(x - 5.0, y - 13.0), pos2(x + w + 32.0, y + 13.0)), 5.0, th.off);
+            }
             led(p, pos2(x + 8.0, y), 7.0, on.then_some(th.accent));
-            text_in(p, pos2(x + 26.0, y), Align2::LEFT_CENTER, name, 15.5, cell - 34.0, font, th.text);
+            text_in(p, pos2(x + 26.0, y), Align2::LEFT_CENTER, name, 15.5, cell - 34.0, font, if *on { th.text } else { Theme::over(th.off) });
         }
     }
 }

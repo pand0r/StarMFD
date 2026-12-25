@@ -62,6 +62,11 @@ pub struct Stats {
     /// On the wire: `log` is the current one; without it the last one stays (like the action list).
     #[prost(bool, tag = "10")]
     pub has_log: bool,
+    /// The last fuel levels above zero since the player sat down: a ship switched off reports 0.
+    #[prost(float, optional, tag = "11")]
+    pub h2_held: Option<f32>,
+    #[prost(float, optional, tag = "12")]
+    pub qt_held: Option<f32>,
 }
 
 impl Stats {
@@ -204,6 +209,8 @@ mod tracker {
                 }
                 self.vehicle = vehicle;
                 self.burn = Default::default();
+                // the game has no id for a single ship, so the next one may be another of the same model
+                (self.stats.h2_held, self.stats.qt_held) = (None, None);
             }
 
             // 0 until the server sends the balance
@@ -212,8 +219,12 @@ mod tracker {
             }
 
             let instr = pages::instr(f).filter(|_| self.vehicle.is_some());
-            self.stats.h2_left_s = self.burn[0].left(instr.map(|i| i.hydrogen_fuel), t);
-            self.stats.qt_left_s = self.burn[1].left(instr.and_then(|i| i.quantum_fuel), t);
+            let (h2, qt) = (instr.map(|i| i.hydrogen_fuel), instr.and_then(|i| i.quantum_fuel));
+            self.stats.h2_held = h2.filter(|l| *l > 0.0).or(self.stats.h2_held);
+            self.stats.qt_held = qt.filter(|l| *l > 0.0).or(self.stats.qt_held);
+            // the 0 of a ship switched off is no burn
+            self.stats.h2_left_s = self.burn[0].left(h2.and(self.stats.h2_held), t);
+            self.stats.qt_left_s = self.burn[1].left(qt.and(self.stats.qt_held), t);
 
             // an unknown location is no change of place
             if let Some(loc) = state.location.as_ref().filter(|l| !l.hierarchy.is_empty()) {
@@ -296,6 +307,28 @@ mod tracker {
             // refuelled: the old rate is gone
             assert_eq!(at(31.0, 1.0), None);
             assert_eq!(at(60.0, 1.0), None, "a level that holds never runs out");
+        }
+
+        #[test]
+        fn a_ship_switched_off_keeps_its_fuel_until_the_player_gets_up() {
+            let mut tr = Tracker::default();
+            let seated = |h2: f32, qt: f32| {
+                let mut f = frame(ActorLocomotionState::Seated, ActorCrewRole::Pilot, Some(VehicleType::Spaceship));
+                f.vehicle.as_mut().unwrap().state.as_mut().unwrap().flight = Some(VehicleFlight {
+                    instruments: Some(VehicleFlightInstruments { hydrogen_fuel: h2, quantum_fuel: Some(qt), ..Default::default() }),
+                    ..Default::default()
+                });
+                f
+            };
+            let mut kept = |f: Frame, t: f64| {
+                let s = tr.absorb(&f, t);
+                (s.h2_held, s.qt_held)
+            };
+            assert_eq!(kept(seated(0.8, 0.6), 0.0), (Some(0.8), Some(0.6)));
+            assert_eq!(kept(seated(0.0, 0.0), 1.0), (Some(0.8), Some(0.6)), "switched off");
+            assert_eq!(kept(seated(0.9, 0.7), 2.0), (Some(0.9), Some(0.7)), "on again, refuelled");
+            kept(on_foot(), 3.0);
+            assert_eq!(kept(seated(0.0, 0.0), 4.0), (None, None), "may be another ship");
         }
 
         #[test]

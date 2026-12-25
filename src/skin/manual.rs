@@ -2,7 +2,7 @@
 //! checklists and ruled tables, on white paper by day and on dark paper by night.
 
 use eframe::egui::epaint::ClippedShape;
-use eframe::egui::{Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, emath::GuiRounding as _, pos2, vec2};
 
 use super::classic;
 use super::layout::{arrange, group, hero, keys, Block, Grid, Hero};
@@ -10,8 +10,9 @@ use super::leaf;
 use super::parts::{self, based, button_text, hold_fill, ship, stripes, words, words_mid, Ink};
 use super::{Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
+use crate::icons;
 use crate::pages::{self, PageId, Widget};
-use crate::paint::{arc, display, ease, font, lines, outline, star, text_in};
+use crate::paint::{arc, display, ease, font, icon, lines, outline, remembered, star, text_in};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Flight, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
@@ -42,14 +43,6 @@ const ROVER_SIDE: [[f32; 2]; 12] = [
 const BIKE_SIDE: [[f32; 2]; 14] = [
     [46.0, 22.0], [38.0, 29.0], [26.0, 34.0], [17.0, 36.0], [11.0, 30.0], [-2.0, 28.0], [-14.0, 30.0], [-20.0, 36.0], [-44.0, 38.0],
     [-49.0, 34.0], [-46.0, 28.0], [-22.0, 22.0], [14.0, 19.0], [40.0, 18.0],
-];
-
-/// Right half of a standing figure in a suit, from the neck round the arm and down the leg to
-/// the crotch; 256 high, the middle at 0 (own drawing).
-const FIGURE: [[f32; 2]; 25] = [
-    [8.0, 38.0], [14.0, 45.0], [33.0, 50.0], [41.0, 60.0], [46.0, 94.0], [51.0, 130.0], [52.0, 146.0], [46.0, 152.0], [41.0, 145.0],
-    [40.0, 131.0], [34.0, 100.0], [30.0, 78.0], [28.0, 102.0], [29.0, 126.0], [32.0, 144.0], [32.0, 180.0], [29.0, 212.0], [30.0, 240.0],
-    [38.0, 252.0], [36.0, 256.0], [15.0, 256.0], [13.0, 240.0], [13.0, 204.0], [8.0, 164.0], [0.0, 152.0],
 ];
 
 fn line(p: &Painter, pts: &[Pos2], w: f32, col: Color32) {
@@ -95,8 +88,13 @@ fn balloon(p: &Painter, c: Pos2, r: f32, n: usize, th: &Theme) {
 
 /// Level on a ruler: name and value above, the fill standing on the scale.
 #[allow(clippy::too_many_arguments)]
-fn ruler(p: &Painter, r: Rect, name: &str, value: &str, v: f32, mark: Option<f32>, size: f32, th: &Theme) {
-    let vw = p.layout_no_wrap(value.to_owned(), display(size), th.text).size().x;
+fn ruler(p: &Painter, r: Rect, name: &str, value: &str, held: bool, v: f32, mark: Option<f32>, size: f32, th: &Theme) {
+    let mut vw = p.layout_no_wrap(value.to_owned(), display(size), th.text).size().x;
+    if held {
+        let mark = size * 0.34;
+        remembered(p, pos2(r.right() - vw - 5.0 - mark, r.top() + size * 0.62), mark, th.text);
+        vw += 5.0 + 2.6 * mark;
+    }
     text_in(p, r.left_top(), Align2::LEFT_TOP, name, size, r.width() - vw - 8.0, font, th.ink);
     p.text(r.right_top(), Align2::RIGHT_TOP, value, display(size), th.text);
     let base = r.bottom() - (r.height() * 0.24).clamp(7.0, 12.0);
@@ -497,9 +495,9 @@ fn quantum(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
 fn views(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let Some(f) = d.flight() else { return };
     let low = r.width() < 480.0;
-    let mut scales: Vec<(String, String, f32, Option<f32>)> = Vec::new();
+    let mut scales: Vec<(String, String, bool, f32, Option<f32>)> = Vec::new();
     if let Some(h) = d.shields().and_then(|s| s.hull) {
-        scales.push((tr("Hull").into(), format!("{:.0} %", h * 100.0), h, None));
+        scales.push((tr("Hull").into(), format!("{:.0} %", h * 100.0), false, h, None));
     }
     for t in d.fuel() {
         let name = tr(match t.name {
@@ -507,10 +505,10 @@ fn views(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             "QT" => "Quantum",
             n => n,
         });
-        scales.push((name.into(), t.left.unwrap_or_else(|| format!("{:.0} %", t.level * 100.0)), t.level, None));
+        scales.push((name.into(), t.left.unwrap_or_else(|| format!("{:.0} %", t.level * 100.0)), t.held, t.level, None));
     }
     if let Some((g, max)) = f.g {
-        scales.push((format!("G, max {max:.1}"), format!("{g:.1}"), g / 8.0, Some(max / 8.0)));
+        scales.push((format!("G, max {max:.1}"), format!("{g:.1}"), false, g / 8.0, Some(max / 8.0)));
     }
     let cols = if low { 3 } else { scales.len().max(1) };
     let rows = scales.len().div_ceil(cols);
@@ -519,9 +517,9 @@ fn views(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let page = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() - foot));
     sheet(p, page, th);
     let cw = (r.width() + 14.0) / cols as f32;
-    for (k, (name, value, v, mark)) in scales.iter().enumerate() {
+    for (k, (name, value, held, v, mark)) in scales.iter().enumerate() {
         let at = pos2(r.left() + (k % cols) as f32 * cw, page.bottom() + 8.0 + (k / cols) as f32 * (row_h + 6.0));
-        ruler(p, Rect::from_min_size(at, vec2(cw - 14.0, row_h - 4.0)), name, value, *v, *mark, 15.5, th);
+        ruler(p, Rect::from_min_size(at, vec2(cw - 14.0, row_h - 4.0)), name, value, *held, *v, *mark, 15.5, th);
     }
     let split = if low { page.top() + page.height() * 0.62 } else { page.left() + page.width() * 0.57 };
     if low {
@@ -976,16 +974,23 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let n = w.lamps.len().max(1) as f32;
         for (k, (name, on)) in w.lamps.iter().enumerate() {
             let state = tr(if *on { "On" } else { "Off" });
+            let col = if *on { th.text } else { Theme::over(th.off) };
             if low {
                 let cell = lamps_at.width() / n;
                 let c = pos2(lamps_at.left() + (k as f32 + 0.5) * cell, lamps_at.center().y);
-                text_in(p, c, Align2::CENTER_CENTER, &format!("{}: {state}", tr(parts::system(name))), 14.0, cell - 6.0, font, th.text);
+                if !on {
+                    p.rect_filled(Rect::from_center_size(c, vec2(cell - 2.0, lamps_at.height())), 0.0, th.off);
+                }
+                text_in(p, c, Align2::CENTER_CENTER, &format!("{}: {state}", tr(parts::system(name))), 14.0, cell - 6.0, font, col);
                 continue;
             }
             let step = (lamps_at.height() / n).min(36.0);
             let y = lamps_at.top() + (k as f32 + 0.5) * step;
-            text_in(p, pos2(lamps_at.left() + 12.0, y), Align2::LEFT_CENTER, tr(parts::system(name)), 17.0, lamps_at.width() - 70.0, font, th.text);
-            p.text(pos2(lamps_at.right() - 12.0, y), Align2::RIGHT_CENTER, state, display(17.0), th.text);
+            if !on {
+                p.rect_filled(Rect::from_x_y_ranges(lamps_at.x_range(), y - step / 2.0 + 1.0..=y + step / 2.0), 0.0, th.off);
+            }
+            text_in(p, pos2(lamps_at.left() + 12.0, y), Align2::LEFT_CENTER, tr(parts::system(name)), 17.0, lamps_at.width() - 70.0, font, col);
+            p.text(pos2(lamps_at.right() - 12.0, y), Align2::RIGHT_CENTER, state, display(17.0), col);
             line(p, &[pos2(lamps_at.left(), y + step / 2.0), pos2(lamps_at.right(), y + step / 2.0)], 1.0, hair(th));
         }
     }
@@ -1053,29 +1058,26 @@ fn guns(p: &Painter, r: Rect, d: &Data, th: &Theme) {
 fn figure(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let p = &p.with_clip_rect(r.intersect(p.clip_rect()));
     sheet(p, r, th);
-    let k = (r.height() - 28.0) / 258.0;
-    let x0 = r.left() + (r.width() * 0.17).max(56.0 * k + 6.0);
-    let at = |x: f32, y: f32| pos2(x0 + x * k, r.top() + 14.0 + y * k);
-    centre(p, at(0.0, -6.0), at(0.0, 262.0), th);
-    let mut body: Vec<Pos2> = FIGURE.iter().map(|[x, y]| at(*x, *y)).collect();
-    body.extend(FIGURE.iter().rev().skip(1).map(|[x, y]| at(-x, *y)));
-    p.add(Shape::line(body, Stroke::new(2.0, th.text)));
-    // helmet, visor, and the pack's straps
-    p.circle(at(0.0, 20.0), 19.0 * k, th.panel, Stroke::new(2.0, th.text));
-    p.rect(Rect::from_center_size(at(0.0, 19.0), vec2(26.0, 14.0) * k), 6.0 * k, th.primary.gamma_multiply(0.4), Stroke::new(1.4, th.text), StrokeKind::Middle);
-    line(p, &[at(-17.0, 47.0), at(-14.0, 96.0), at(14.0, 96.0), at(17.0, 47.0)], 1.2, th.text);
-    line(p, &[at(-29.0, 126.0), at(29.0, 126.0)], 1.2, th.text);
-
     let x1 = r.left() + r.width() * 0.42;
+    // 256 units high, 110 wide: as large as the space left of the notes allows
+    let k = ((r.height() - 28.0) / 256.0).min((x1 - r.left() - 14.0) / 110.0);
+    let c = pos2((r.left() + x1) / 2.0, r.center().y);
+    let at = |x: f32, y: f32| c + vec2(x, y - 128.0) * k;
+    centre(p, pos2(c.x, r.top() + 8.0), pos2(c.x, r.bottom() - 8.0), th);
+    let suit = Rect::from_center_size(c, Vec2::splat((273.0 * k).round())).round_ui();
+    let (lines, visor) = icons::body();
+    icon(p, visor, suit.size(), suit, th.primary.gamma_multiply(0.4));
+    icon(p, lines, suit.size(), suit, th.text);
+
     let pulse_h = r.height() * 0.34;
     let list = Rect::from_min_max(pos2(x1, r.top() + 12.0), pos2(r.right() - 14.0, r.bottom() - pulse_h - 6.0));
     // where on the body each value belongs, from top to bottom
     let mut notes: Vec<_> = d.vitals().into_iter().map(|v| {
         let spot: (f32, f32) = match v.name {
-            "O2" => (12.0, 14.0),
-            "Thirst" => (4.0, 44.0),
-            "Health" => (9.0, 72.0),
-            _ => (6.0, 112.0),
+            "O2" => (11.0, 20.0),
+            "Thirst" => (5.0, 46.0),
+            "Health" => (12.0, 65.0),
+            _ => (8.0, 99.0),
         };
         (v, spot)
     }).collect();
@@ -1090,7 +1092,7 @@ fn figure(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         line(p, &[from, pos2(c.x - b - 16.0, c.y), c], 1.2, th.text);
         balloon(p, c, b, n + 1, th);
         let scale = Rect::from_min_max(pos2(c.x + b + 12.0, row.top() + 3.0), pos2(row.right(), row.bottom() - 5.0));
-        ruler(p, scale, tr(v.name), &format!("{:.0} %", v.level * 100.0), v.level, None, (step * 0.32).clamp(13.0, 18.0), th);
+        ruler(p, scale, tr(v.name), &format!("{:.0} %", v.level * 100.0), false, v.level, None, (step * 0.32).clamp(13.0, 18.0), th);
     }
 
     let Some(pulse) = d.pulse() else { return };

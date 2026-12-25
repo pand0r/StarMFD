@@ -6,7 +6,7 @@ use super::{Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::pages::{distance, Kind, Switch, Tile, Widget, POWER_BUTTONS};
 use crate::paint::{
-    arc, bar, display, ease, fit, fitted, font, glow_arc, icon, left_of, level_col, lines, outline, plate, sparkline, star, steady, swell, text_in, track, MIN_TEXT,
+    arc, bar, display, ease, fit, fitted, font, glow_arc, icon, left_of, level_col, lines, outline, plate, remembered, sparkline, star, steady, swell, text_in, track, MIN_TEXT,
 };
 use crate::readings::{heartbeat, Data, Hitches, Lamp, Stat};
 use crate::theme::{Theme, Tone};
@@ -768,11 +768,15 @@ fn fuel(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
     let label_w = s.small * 4.0;
     // one column for all readings, as wide as the longest needs
     let wide = |t: &str| p.layout_no_wrap(steady(t), display(s.small), Color32::WHITE).size().x;
-    let pct_w = rows.iter().map(|r| wide(&r.text()) + 6.0).fold(s.small * 3.2, f32::max);
+    let mark = s.small * 0.36;
+    let pct_w = rows.iter().map(|r| wide(&r.text()) + 6.0 + if r.held { 3.0 * mark + 4.0 } else { 0.0 }).fold(s.small * 3.2, f32::max);
     for (k, tank) in rows.iter().enumerate() {
         let y = body.top() + k as f32 * row_h + row_h / 2.0;
         p.text(pos2(body.left(), y), Align2::LEFT_CENTER, th.word(tank.name), font(s.small), th.primary);
-        p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, tank.text(), display(s.small), th.text);
+        let text = p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, tank.text(), display(s.small), th.text);
+        if tank.held {
+            remembered(p, pos2(text.left() - 4.0 - mark, y), mark, th.text);
+        }
         let h = (row_h * 0.38).clamp(5.0, 14.0);
         let r = Rect::from_min_max(pos2(body.left() + label_w, y - h / 2.0), pos2(body.right() - pct_w, y + h / 2.0));
         bar(p, r, tank.level, th.tone(tank.tone), th);
@@ -1169,12 +1173,15 @@ fn power(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes, unit: f32, ke
         let at = if lay.stacked { vec2(0.0, k as f32 * (lh + gap)) } else { vec2(k as f32 * (lw + gap), 0.0) };
         let r = Rect::from_min_size(lay.lamps.min + at, vec2(lw, lh));
         let t = ease(label, *on, 0.35) * (0.35 + 0.65 * live);
-        p.rect(r, 2.0, th.panel.lerp_to_gamma(th.primary, 0.22 * t), Stroke::new(1.0, th.text.gamma_multiply(0.2).lerp_to_gamma(th.primary, t)), StrokeKind::Inside);
+        // a group with a button may be off on purpose, the others always should run
+        let off = if POWER_BUTTONS.iter().any(|b| b.0 == *label) { 0.0 } else { 1.0 - ease(label, *on, 0.35) };
+        let fill = th.panel.lerp_to_gamma(th.primary, 0.22 * t).lerp_to_gamma(th.off, off);
+        p.rect(r, 2.0, fill, Stroke::new(1.0, th.text.gamma_multiply(0.2).lerp_to_gamma(th.primary, t).lerp_to_gamma(th.off, off)), StrokeKind::Inside);
         let led = pos2(r.left() + 9.0, r.center().y);
         p.circle_filled(led, 5.5, th.accent.gamma_multiply(0.22 * t));
-        p.circle_stroke(led, 3.0, Stroke::new(1.0, th.text.gamma_multiply(0.4 * (1.0 - t))));
+        p.circle_stroke(led, 3.0, Stroke::new(1.0, th.text.gamma_multiply(0.4 * (1.0 - t)).lerp_to_gamma(Theme::over(th.off), off)));
         p.circle_filled(led, 3.0 * t, th.accent);
-        p.text(pos2((r.left() + 16.0 + r.right()) / 2.0, r.center().y), Align2::CENTER_CENTER, th.word(tr(label)), font(size), th.text.gamma_multiply(0.45 + 0.55 * t));
+        p.text(pos2((r.left() + 16.0 + r.right()) / 2.0, r.center().y), Align2::CENTER_CENTER, th.word(tr(label)), font(size), th.text.gamma_multiply(0.45 + 0.55 * t).lerp_to_gamma(Theme::over(th.off), off));
     }
 }
 

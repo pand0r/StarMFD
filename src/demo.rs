@@ -370,8 +370,9 @@ impl Sim {
                     instruments: Some(VehicleFlightInstruments {
                         speed,
                         // burns down in ten minutes, then the tank is full again
-                        hydrogen_fuel: 0.95 - 0.4 * (t / 600.0).fract(),
-                        quantum_fuel: (!ground).then_some(0.73),
+                        // a ship switched off reports 0 hydrogen and no quantum fuel (seen in 5.0.4)
+                        hydrogen_fuel: if self.power[0] { 0.95 - 0.4 * (t / 600.0).fract() } else { 0.0 },
+                        quantum_fuel: (!ground && self.power[0]).then_some(0.73),
                         g_meter: gauge(1.0 + 2.0 * wave(5.0), 4.2),
                         boost: Some(VehicleThrusterBoost { engaged: false, output: 0.0, reserves: 0.4 + 0.6 * wave(15.0), critical: false }),
                         // as the game sends it far from any planet (seen in 5.0.4)
@@ -386,11 +387,11 @@ impl Sim {
                     powerplants: self.power[0],
                     engines: self.power[1],
                     weapons: self.power[2],
-                    coolers: true,
-                    life_support: true,
+                    coolers: self.power[0],
+                    life_support: self.power[0],
                     // no ship in the game has a gravity generator yet (5.0.4): the demo shows what players see
                     gravity_generators: false,
-                    sensors: true,
+                    sensors: self.power[0],
                     shield_generators: self.power[3],
                     shield_emitters: self.power[3],
                 }),
@@ -539,5 +540,9 @@ mod tests {
             assert_eq!(context(Some(&frame)), want, "{s:?}");
             assert_eq!(crate::pages::in_space(&frame), s == Scenario::Space, "{s:?}");
         }
+        // in quantum travel the height readings are stale, even with a planet's values in the frame
+        sim.scenario = Scenario::Pilot;
+        sim.qt = QuantumTravelState::Traveling;
+        assert!(crate::pages::in_space(&sim.frame()));
     }
 }
