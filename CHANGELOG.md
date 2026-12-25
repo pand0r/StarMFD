@@ -5,6 +5,24 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
 for a waiting update.
 
+## 0.4.2
+- Mining and salvage ships have a picture of their own: a work ship with containers and tool arms
+- Hydrogen and quantum fuel stay on display when you switch the ship off, marked with a small clock
+- Coolers, life support and radar stand out in red while they are off, in yellow with makers whose colour is red
+- Quantum travel shows your destination instead of a stale altitude and heading, and no longer skews the fuel time left
+- Theme Manual: the SELF page shows a person in a space suit that matches the emotes
+- Salvage page: the mode button and the tractor beam distance are gone
+- Flares and chaff are now called Decoy and Noise
+
+### Deutsch
+- Mining- und Salvage-Schiffe haben ein eigenes Bild: ein Arbeitsschiff mit Containern und Werkzeugarmen
+- Wasserstoff und Quantum-Treibstoff bleiben beim Ausschalten des Schiffs stehen, markiert mit einer kleinen Uhr
+- Kühler, Lebenserhaltung und Radar leuchten rot, solange sie aus sind, bei Herstellern mit roter Farbe gelb
+- Im Quantumsprung steht das Ziel statt veralteter Höhe und Kurs, und die Treibstoff-Restzeit bleibt davon unberührt
+- Theme Handbuch: die Seite SELF zeigt einen Menschen im Raumanzug, passend zu den Emotes
+- Salvage-Seite: die Modus-Taste und der Abstand des Traktorstrahls sind weg
+- Flares und Chaff heißen jetzt Decoy und Noise
+
 ## 0.4.1
 - Sitting down in a pilot's seat or getting up no longer shows the MINING page for a few seconds
 
