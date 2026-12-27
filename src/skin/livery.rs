@@ -1,12 +1,12 @@
 //! Livery: the maker's colours laid on flat and large, like paint on a hull. No outlines, no
 //! light effects; what is on is painted, what matters most is biggest.
 
-use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 use super::classic;
 use super::layout::{arrange, hero, keys, Block, Grid, Hero};
 use super::parts::{self, based, button_text, hold_fill, ship_rect, stacked, stripes, words, Ink};
-use super::{Face, Fonts, Page, Plan, Skin, Tab};
+use super::{Alarm, Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
@@ -19,6 +19,7 @@ pub struct Livery;
 
 const GRID: Grid = Grid { gap: 4.0, block: 4.0, min_w: 104.0, title: 34.0, pad: 0.0 };
 const RED: Color32 = rgb(0xC4231A);
+const YELLOW: Color32 = rgb(0xFFD42A);
 
 /// The unpainted hull: what is off, or not to be pressed.
 fn bare(th: &Theme) -> Color32 {
@@ -195,6 +196,38 @@ impl Skin for Livery {
             PageId::Mining => {}
             _ => flight(p, r, d, th),
         }
+    }
+
+    fn missile(&self, p: &Painter, _window: Rect, band: Rect, a: &Alarm, th: &Theme) {
+        let col = parts::danger(th, RED, YELLOW).0;
+        let ink = Theme::over(col);
+        p.rect_filled(band, 0.0, Color32::WHITE);
+        let r = Rect::from_min_max(band.min + vec2(0.0, 5.0), band.max);
+        p.rect_filled(r, 0.0, col);
+        stripes(p, r, 54.0, Color32::BLACK.gamma_multiply(0.15), (a.now * 0.3).fract() as f32);
+        let (main, side) = parts::alarm_parts(r, a, 30.0);
+        parts::call(p, main, a, r.height() * 1.05, ink);
+        if let Some(side) = side {
+            p.rect_filled(side, 0.0, th.bg);
+            parts::rounds(p, side.shrink2(vec2(16.0, 3.0)), a, 32.0, th.text, Color32::WHITE, th, display);
+        }
+    }
+
+    fn hit_edge(&self, p: &Painter, window: Rect, th: &Theme) {
+        let col = parts::danger(th, RED, YELLOW).1;
+        p.rect_stroke(window, 0.0, Stroke::new(11.0, col), StrokeKind::Inside);
+        let cut = (window.width().min(window.height()) * 0.12).min(90.0);
+        for (c, x, y) in [(window.left_top(), 1.0, 1.0), (window.right_top(), -1.0, 1.0), (window.right_bottom(), -1.0, -1.0), (window.left_bottom(), 1.0, -1.0)] {
+            p.add(Shape::convex_polygon(vec![c, c + vec2(x * cut, 0.0), c + vec2(0.0, y * cut)], col, Stroke::NONE));
+        }
+    }
+
+    fn hit_plate(&self, p: &Painter, r: Rect, word: &str, th: &Theme) {
+        let col = parts::danger(th, RED, YELLOW).1;
+        let lean = r.height() * 0.22;
+        let pts = vec![r.left_top() + vec2(lean, 0.0), r.right_top(), r.right_bottom() - vec2(lean, 0.0), r.left_bottom()];
+        p.add(Shape::convex_polygon(pts, col, Stroke::new(4.0, th.bg)));
+        text_in(p, r.center(), Align2::CENTER_CENTER, word, r.height() * 1.05, r.width() * 0.8, display, Theme::over(col));
     }
 
     fn tile(&self, p: &Painter, t: &TileView, d: &Data, th: &Theme) {

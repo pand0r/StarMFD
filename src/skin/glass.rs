@@ -5,7 +5,7 @@ use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, St
 use super::classic;
 use super::layout::{arrange, group, hero, keys, Block, Grid, Hero};
 use super::parts::{self, faces, gradient, hold_fill, ship, ship_rect, words, Ink};
-use super::{Face, Fonts, Page, Plan, Skin, Tab};
+use super::{Alarm, Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
@@ -19,6 +19,9 @@ pub struct Glass;
 const GRID: Grid = Grid { gap: 8.0, block: 8.0, min_w: 112.0, title: 28.0, pad: 0.0 };
 /// Light type on the flight display.
 const SCALE: Color32 = rgb(0xE6E6E6);
+/// Missile and hit.
+const RED: Color32 = rgb(0xD5281C);
+const YELLOW: Color32 = rgb(0xFFC22E);
 
 /// The maker's colour at a set luminance, loud ones greyed: every maker's sky is as calm and carries white type as well.
 fn shade(th: &Theme, lum: f32) -> Color32 {
@@ -178,6 +181,34 @@ impl Skin for Glass {
             PageId::Mission => contract(p, r, d, th),
             _ => flight_display(p, r, d, th),
         }
+    }
+
+    fn missile(&self, p: &Painter, window: Rect, band: Rect, a: &Alarm, th: &Theme) {
+        let col = parts::danger(th, RED, YELLOW).0;
+        p.rect_stroke(window, 8.0, Stroke::new(5.0, col.gamma_multiply(parts::beat(a.now))), StrokeKind::Inside);
+        p.rect_filled(band, 0.0, th.bg);
+        let r = band.shrink(7.0);
+        p.rect_filled(r, 8.0, col);
+        let ink = Theme::over(col);
+        let (main, side) = parts::alarm_parts(r, a, 40.0);
+        parts::call(p, parts::alarm_middle(r, main), a, r.height() * 0.7, ink);
+        if let Some(side) = side {
+            // a readout window like that of the tapes
+            let w = side.shrink2(vec2(10.0, (r.height() * 0.12).min(12.0)));
+            p.rect(w, 5.0, self::plate(th), Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+            parts::rounds(p, w.shrink2(vec2(14.0, 3.0)), a, 19.0, SCALE, Color32::WHITE, th, display);
+        }
+    }
+
+    fn hit_edge(&self, p: &Painter, window: Rect, th: &Theme) {
+        p.rect_stroke(window, 12.0, Stroke::new(12.0, parts::danger(th, RED, YELLOW).1), StrokeKind::Inside);
+    }
+
+    fn hit_plate(&self, p: &Painter, r: Rect, word: &str, th: &Theme) {
+        let col = parts::danger(th, RED, YELLOW).1;
+        p.rect_filled(r.expand(5.0), 12.0, self::plate(th));
+        p.rect_filled(r, 8.0, col);
+        text_in(p, r.center(), Align2::CENTER_CENTER, word, r.height() * 0.62, r.width() * 0.86, display, Theme::over(col));
     }
 
     fn tile(&self, p: &Painter, t: &TileView, d: &Data, th: &Theme) {

@@ -443,6 +443,18 @@ impl<'a> Data<'a> {
         })
     }
 
+    /// Decoys and noise left, all pods together.
+    pub fn counters(&self) -> Vec<(&'static str, u32)> {
+        let mut sums: Vec<(&'static str, u32)> = Vec::new();
+        for (name, n) in self.weapons().map(|w| w.counters).unwrap_or_default() {
+            match sums.iter_mut().find(|s| s.0 == name) {
+                Some(s) => s.1 += n,
+                None => sums.push((name, n)),
+            }
+        }
+        sums
+    }
+
     pub fn vitals(&self) -> Vec<Vital> {
         let Some(v) = actor(self.f).and_then(|a| a.vitals.as_ref()) else { return Vec::new() };
         [("Health", v.health.as_ref()), ("O2", v.oxygen.as_ref()), ("Hunger", v.hunger.as_ref()), ("Thirst", v.thirst.as_ref())]

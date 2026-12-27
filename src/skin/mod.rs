@@ -79,6 +79,14 @@ pub struct Tab {
     pub on: f32,
 }
 
+/// A missile on its way, as the band over the bottom of the window shows it.
+pub struct Alarm<'a> {
+    pub word: &'a str,
+    /// Countermeasures: name and how many are left. Empty when the game reports none.
+    pub counters: &'a [(&'static str, u32)],
+    pub now: f64,
+}
+
 pub trait Skin: Sync {
     /// Stored in the profile, so it never changes.
     fn id(&self) -> &'static str;
@@ -123,6 +131,13 @@ pub trait Skin: Sync {
     fn power_zones(&self, _t: &Tile, _r: Rect, _unit: f32) -> Option<[Rect; 4]> {
         None
     }
+
+    /// Missile warning: fills `band`; what it paints elsewhere in the window stays at the very edge.
+    fn missile(&self, p: &Painter, window: Rect, band: Rect, a: &Alarm, th: &Theme);
+    /// The ship was hit: the edge of the window lights up …
+    fn hit_edge(&self, p: &Painter, window: Rect, th: &Theme);
+    /// … and the word stands on a plate. The caller fades both.
+    fn hit_plate(&self, p: &Painter, r: Rect, word: &str, th: &Theme);
 
     /// Seconds a page takes to turn like the leaf of a book (`leaf`); 0: the next one is simply there.
     fn turn_time(&self) -> f64 {

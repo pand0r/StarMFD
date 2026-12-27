@@ -8,7 +8,7 @@ use super::classic;
 use super::layout::{arrange, group, hero, keys, Block, Grid, Hero};
 use super::leaf;
 use super::parts::{self, based, button_text, hold_fill, ship, stripes, words, words_mid, Ink};
-use super::{Face, Fonts, Page, Plan, Skin, Tab};
+use super::{Alarm, Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
@@ -298,6 +298,44 @@ impl Skin for Manual {
             PageId::Mission => order(p, r, d, th),
             _ => views(p, r, d, th),
         }
+    }
+
+    fn missile(&self, p: &Painter, _window: Rect, band: Rect, a: &Alarm, th: &Theme) {
+        let col = parts::danger(th, RED, YELLOW).0;
+        let ink = if col == RED { Color32::WHITE } else { DARK };
+        p.rect_filled(band, 0.0, th.panel);
+        stripes(p, band, 13.0, col, 0.0);
+        p.line_segment([band.left_top(), band.right_top()], Stroke::new(2.0, th.text));
+        let r = band.shrink((band.height() * 0.12).clamp(4.0, 14.0));
+        p.rect(r, 0.0, col, Stroke::new(2.0, th.text), StrokeKind::Outside);
+        let (main, side) = parts::alarm_parts(r, a, 30.0);
+        parts::call(p, main, a, r.height() * 0.95, ink);
+        if let Some(side) = side {
+            p.rect_filled(side, 0.0, th.panel);
+            p.line_segment([side.left_top(), side.left_bottom()], Stroke::new(2.0, th.text));
+            // dotted leaders, as in the check lists
+            for gap in parts::rounds(p, side.shrink2(vec2(14.0, 3.0)), a, 23.0, th.text, th.text, th, display) {
+                let mut x = gap.left() + 7.0;
+                while x < gap.right() - 6.0 {
+                    p.circle_filled(pos2(x, gap.bottom() - 4.0), 0.9, th.text);
+                    x += 5.0;
+                }
+            }
+        }
+    }
+
+    fn hit_edge(&self, p: &Painter, window: Rect, th: &Theme) {
+        for r in parts::rim(window, 15.0) {
+            p.rect_filled(r, 0.0, rgb(0x17212B));
+            stripes(p, r, 10.0, parts::danger(th, RED, YELLOW).1, 0.0);
+        }
+    }
+
+    fn hit_plate(&self, p: &Painter, r: Rect, word: &str, th: &Theme) {
+        let col = parts::danger(th, RED, YELLOW).1;
+        p.rect_filled(r.expand(3.0), 0.0, col);
+        p.rect(r, 0.0, col, Stroke::new(3.0, DARK), StrokeKind::Inside);
+        text_in(p, r.center(), Align2::CENTER_CENTER, word, r.height() * 0.78, r.width() * 0.86, display, DARK);
     }
 
     fn tile(&self, p: &Painter, t: &TileView, d: &Data, th: &Theme) {

@@ -1,7 +1,7 @@
 //! MFD pages as data: each tile reads a value from the frame and/or triggers a game action.
 
 use crate::proto::v1::{
-    vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge, QuantumTravelState,
+    vehicle_annunciator::AnnunciatorState, vehicle_door_state::{DoorLockState, DoorOpenState}, ActorFrame, ActorOperatorMode, Availability, Gauge, QuantumTravelState,
     VehicleComponentDeploymentState, VehicleFlight, VehicleFlightInstruments,
     VehicleMasterMode, VehiclePowerState, VehicleState, VehicleType, WeaponsFrame,
 };
@@ -283,6 +283,20 @@ pub fn stall(f: &Frame) -> bool {
     f.force_feedback.as_ref().is_some_and(|x| x.stick_shaker > 0.1)
 }
 
+// shortcut: any light counts, minor or major: when the game uses which is not known. If MISSILE shows
+// for a mere lock-on, take only the major ones.
+fn lit(s: AnnunciatorState) -> bool {
+    !matches!(s, AnnunciatorState::Unspecified | AnnunciatorState::Nominal | AnnunciatorState::Off)
+}
+/// The missile warning lamp is on. The game tells neither distance nor direction.
+pub fn missile(f: &Frame) -> bool {
+    veh(f).and_then(|v| v.annunciators.as_ref()).is_some_and(|a| lit(a.misl()))
+}
+/// The lamp for hits is on.
+pub fn hit(f: &Frame) -> bool {
+    veh(f).and_then(|v| v.annunciators.as_ref()).is_some_and(|a| lit(a.hit()))
+}
+
 /// Blood oxygen below this ratio is a warning.
 // shortcut: a guess, untested in the game.
 const LOW_O2: f32 = 0.75;
@@ -291,6 +305,9 @@ const LOW_O2: f32 = 0.75;
 /// state, so missing air shows only once the blood oxygen drops.
 pub fn alerts(f: &Frame) -> Vec<&'static str> {
     let mut v = Vec::new();
+    if missile(f) {
+        v.push("MISSILE");
+    }
     if stall(f) {
         v.push("STALL");
     }
@@ -891,6 +908,25 @@ mod tests {
         assert_eq!(a(true, false), Some(false));
         assert_eq!(a(false, false), Some(false));
         assert_eq!(avail(None), None);
+    }
+
+    #[test]
+    fn missile_and_hit_follow_their_lamps() {
+        use crate::proto::v1::{VehicleAnnunciator, VehicleFrame};
+        let with = |misl: AnnunciatorState, hit: AnnunciatorState| Frame {
+            vehicle: Some(VehicleFrame {
+                state: Some(VehicleState { annunciators: Some(VehicleAnnunciator { misl: misl as i32, hit: hit as i32, ..Default::default() }), ..Default::default() }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        use AnnunciatorState as A;
+        let f = with(A::MajorFlashing, A::Off);
+        assert_eq!((missile(&f), hit(&f), alerts(&f)), (true, false, vec!["MISSILE"]));
+        let f = with(A::Nominal, A::MinorOn);
+        assert_eq!((missile(&f), hit(&f)), (false, true));
+        assert!(alerts(&f).is_empty());
+        assert!(!missile(&Frame::default()) && !hit(&with(A::Unspecified, A::Unspecified)));
     }
 
     #[test]

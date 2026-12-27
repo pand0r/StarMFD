@@ -2,14 +2,14 @@
 
 use eframe::egui::{Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, emath::GuiRounding as _, pos2, vec2};
 
-use super::{Face, Fonts, Page, Plan, Skin, Tab};
+use super::{parts, Alarm, Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::pages::{distance, Kind, Switch, Tile, Widget, POWER_BUTTONS};
 use crate::paint::{
     arc, bar, display, ease, fit, fitted, font, glow_arc, icon, left_of, level_col, lines, outline, plate, remembered, sparkline, star, steady, swell, text_in, track, MIN_TEXT,
 };
 use crate::readings::{heartbeat, Data, Hitches, Lamp, Stat};
-use crate::theme::{Theme, Tone};
+use crate::theme::{legible, Corner, Theme, Tone};
 use crate::tiles::{is_emote, Look, PowerKeys, TileView};
 
 pub struct Classic;
@@ -141,6 +141,34 @@ impl Skin for Classic {
     }
 
     // the tiles dim their own colours
+    fn missile(&self, p: &Painter, window: Rect, band: Rect, a: &Alarm, th: &Theme) {
+        let col = parts::danger(th, th.alert, th.warn).0;
+        let beat = parts::beat(a.now);
+        parts::edge_glow(p, window, 46.0, col.gamma_multiply(0.5 * beat));
+        p.rect_stroke(window, 0.0, Stroke::new(3.0, col.gamma_multiply(beat)), StrokeKind::Inside);
+        p.rect_filled(band, 0.0, th.bg);
+        let r = band.shrink(5.0);
+        let ink = screen_plate(p, r, 18.0, col, 0.55 * beat, th);
+        let (main, side) = parts::alarm_parts(r, a, 30.0);
+        let middle = parts::alarm_middle(r, main);
+        sweep(p, middle.shrink(3.0), a.now, col);
+        parts::call(p, middle, a, r.height() * 0.68, ink);
+        if let Some(side) = side {
+            parts::rounds(p, side.shrink2(vec2(14.0, 4.0)), a, 24.0, ink, Color32::WHITE, th, font);
+        }
+    }
+
+    fn hit_edge(&self, p: &Painter, window: Rect, th: &Theme) {
+        let col = parts::danger(th, th.alert, th.warn).1;
+        parts::edge_glow(p, window, 70.0, col.gamma_multiply(0.6));
+        p.rect_stroke(window, 0.0, Stroke::new(4.0, col), StrokeKind::Inside);
+    }
+
+    fn hit_plate(&self, p: &Painter, r: Rect, word: &str, th: &Theme) {
+        let ink = screen_plate(p, r, 16.0, parts::danger(th, th.alert, th.warn).1, 0.25, th);
+        text_in(p, r.center(), Align2::CENTER_CENTER, word, r.height() * 0.62, r.width() * 0.86, display, ink);
+    }
+
     fn veil(&self, _p: &Painter, _r: Rect, _th: &Theme) {}
 
     /// MFD reboot: the panel flashes and goes dark, a scan line sweeps down and reveals the new
@@ -403,6 +431,40 @@ fn frame_shape(painter: &Painter, r: Rect, th: &Theme, fill: Color32, edge: Colo
         painter.add(Shape::closed_line(pts.clone(), Stroke::new(th.stroke + 4.0, edge.gamma_multiply(0.25 * glow))));
     }
     painter.add(Shape::closed_line(pts, Stroke::new(th.stroke, edge)));
+}
+
+/// Two beams that run from the ends of `r` towards its middle and fade out before the word there.
+fn sweep(p: &Painter, r: Rect, now: f64, col: Color32) {
+    let k = (now / 1.5).fract() as f32;
+    let (len, way) = (r.width() * 0.16, r.width() * 0.3);
+    let col = col.gamma_multiply(0.6 * swell(k));
+    let p = p.with_clip_rect(r.intersect(p.clip_rect()));
+    for (end, dir) in [(r.left(), 1.0), (r.right(), -1.0)] {
+        let head = end + dir * way * ease(k);
+        let mut mesh = Mesh::default();
+        for (x, c) in [(head - dir * len, Color32::TRANSPARENT), (head, col)] {
+            mesh.colored_vertex(pos2(x, r.top()), c);
+            mesh.colored_vertex(pos2(x, r.bottom()), c);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 2, 3);
+        p.add(Shape::mesh(mesh));
+        p.line_segment([pos2(head, r.top()), pos2(head, r.bottom())], Stroke::new(2.0, col));
+    }
+}
+
+/// A plate glowing in `col` (`glow` 0..1), dark inside with the lines of a screen. Returns the colour for type on it.
+fn screen_plate(p: &Painter, r: Rect, cut: f32, col: Color32, glow: f32, th: &Theme) -> Color32 {
+    let ground = th.bg.lerp_to_gamma(col, 0.1);
+    let pts = outline(r, Corner::Chamfer(cut));
+    p.add(Shape::closed_line(pts.clone(), Stroke::new(8.0, col.gamma_multiply(glow))));
+    p.add(Shape::convex_polygon(pts, ground, Stroke::new(2.5, col)));
+    let mut y = r.top() + 6.0;
+    while y < r.bottom() - 3.0 {
+        p.line_segment([pos2(r.left() + 4.0, y), pos2(r.right() - 4.0, y)], Stroke::new(1.0, col.gamma_multiply(0.1)));
+        y += 4.0;
+    }
+    legible(col, Color32::WHITE, &[ground], 4.6)
 }
 
 /// Faint HUD grid behind the panels.

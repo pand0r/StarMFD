@@ -16,10 +16,11 @@ pub enum Scenario {
     Salvage,
     Dead,
     ServerCrash,
+    Attack,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 11] = [
+    pub const ALL: [Scenario; 12] = [
         Scenario::OnFoot,
         Scenario::Eva,
         Scenario::Pilot,
@@ -31,6 +32,7 @@ impl Scenario {
         Scenario::Salvage,
         Scenario::Dead,
         Scenario::ServerCrash,
+        Scenario::Attack,
     ];
 
     pub fn label(self) -> &'static str {
@@ -46,6 +48,7 @@ impl Scenario {
             Scenario::Salvage => "Salvage",
             Scenario::Dead => "Dead",
             Scenario::ServerCrash => "Server crash",
+            Scenario::Attack => "Under attack",
         }
     }
 }
@@ -223,7 +226,7 @@ impl Sim {
             self.scenario_at = self.seq;
         }
 
-        let seated = matches!(s, Scenario::Pilot | Scenario::Space | Scenario::Ground | Scenario::Hover | Scenario::Gunner | Scenario::Mining | Scenario::Salvage | Scenario::ServerCrash);
+        let seated = matches!(s, Scenario::Pilot | Scenario::Space | Scenario::Ground | Scenario::Hover | Scenario::Gunner | Scenario::Mining | Scenario::Salvage | Scenario::ServerCrash | Scenario::Attack);
         let (role, mode) = match s {
             Scenario::Gunner => (ActorCrewRole::Gunner, Some(ActorOperatorMode::Turret)),
             Scenario::Mining => (ActorCrewRole::Pilot, Some(ActorOperatorMode::Mining)),
@@ -298,7 +301,10 @@ impl Sim {
         let ground = matches!(s, Scenario::Ground | Scenario::Hover);
         let spooled = self.nav_at == 0 || self.seq - self.nav_at >= 40;
         // in space there is no ground to stand on, whatever the gear does
-        let landed = self.gear && !space && !ground;
+        let landed = self.gear && !space && !ground && s != Scenario::Attack;
+        // a missile every 12 s, which then hits
+        let attack = (s == Scenario::Attack).then(|| (self.seq - self.scenario_at) as f32 * 0.05 % 12.0);
+        let lamp = |from: f32, to: f32| ann(attack.is_some_and(|t| (from..to).contains(&t)) as u8 as f32);
         let dash = if self.nav && spooled && !ground && !landed { 650.0 } else { 0.0 };
         self.dash += (dash - self.dash).clamp(-7.0, 7.0);
         let speed = match (landed, ground) {
@@ -339,8 +345,8 @@ impl Sim {
                     qdrv: ann(0.0),
                     radr: ann(0.0),
                     prox: ann(wave(11.0)),
-                    hit: ann(wave(7.0)),
-                    misl: ann(0.0),
+                    hit: lamp(8.0, 9.0),
+                    misl: lamp(1.0, 8.0),
                 }),
                 flight: Some(VehicleFlight {
                     state: Some(VehicleFlightState {
@@ -421,7 +427,7 @@ impl Sim {
             }),
         });
 
-        let weapons = matches!(s, Scenario::Pilot | Scenario::Gunner).then(|| WeaponsFrame {
+        let weapons = matches!(s, Scenario::Pilot | Scenario::Gunner | Scenario::Attack).then(|| WeaponsFrame {
             settings: Some(WeaponsSettings {
                 gimbals_locked: self.gimbals,
                 staggered_fire: on("v_weapon_staggered_fire_toggle", true),

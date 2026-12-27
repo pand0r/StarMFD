@@ -525,3 +525,93 @@ fn every_skin_draws_every_situation() {
         }
     });
 }
+
+/// Missile and hit in every skin at every size: the words read, nothing runs into them, and a tap
+/// puts the band away. The smallest window meets the most makers: it is the quickest to look at.
+#[test]
+fn warnings_are_legible_and_go_on_a_tap() {
+    let part = |n: usize, skin: &'static dyn Skin, half: usize| {
+        let mut bad = Vec::new();
+        for (j, size) in [vec2(1600.0, 760.0), vec2(1280.0, 720.0), vec2(1024.0, 600.0), vec2(600.0, 900.0), vec2(372.0, 660.0)].into_iter().enumerate().filter(|(j, _)| (*j == 0 || *j == 4) == (half == 0)) {
+            for m in 0..if j == 4 { 5 } else { 1 } {
+                let maker = theme::THEMES[(j * 3 + m * 7 + n * 2) % theme::THEMES.len()].1.name;
+                let mut rig = Rig::dressed(size, skin, Scenario::Attack, maker);
+                i18n::set_german((j + m) % 2 == 0);
+                let at = format!("{} {maker} {size:?}", skin.id());
+                // what lies below the warning is covered: its texts do not count
+                let mut look = |rig: &Rig, mut shapes: Vec<ClippedShape>, word: &str| {
+                    let is = |s: &ClippedShape| matches!(&s.shape, Shape::Text(t) if t.galley.text() == word);
+                    let first = shapes.iter().rposition(is).unwrap_or_else(|| panic!("{at}: no {word}"));
+                    for s in &mut shapes[..first] {
+                        if matches!(s.shape, Shape::Text(_)) {
+                            s.shape = Shape::Noop;
+                        }
+                    }
+                    check(rig, shapes, &at, &mut bad);
+                };
+                (0..60).for_each(|_| drop(rig.step(vec![])));
+                let shapes = rig.settle();
+                look(&rig, shapes, tr("MISSILE"));
+                // the band is the topmost thing at its place; its area says where it is
+                let band = rig.ctx.memory(|m| m.area_rect(egui::Id::unique("missile"))).unwrap();
+                let layer = |rig: &Rig| rig.ctx.layer_id_at(pos2(size.x / 2.0, size.y - 6.0)).map(|l| l.id);
+                assert_eq!(layer(&rig), Some(egui::Id::unique("missile")), "{at}");
+                assert!(band.height() >= BAR_H - 0.1 && band.bottom() >= size.y - 0.1, "{at}: {band:?}");
+                rig.press(band.center(), true);
+                rig.press(band.center(), false);
+                assert!(rig.app.threat.seen, "{at}: the tap did not put it away");
+                // 8 s after the start it hits
+                let mut hit = Vec::new();
+                while rig.app.threat.hit.is_none() {
+                    hit = rig.step(vec![]);
+                }
+                look(&rig, hit, tr("HIT"));
+            }
+        }
+        bad
+    };
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = SKINS.iter().copied().enumerate().flat_map(|(n, skin)| [0, 1].map(|half| s.spawn(move || part(n, skin, half)))).collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The band lies over the page: nothing on it moves when a missile comes, whatever the screen.
+/// In the skins without a border inside the band its word stands in the middle of the window.
+#[test]
+fn a_missile_moves_nothing_on_the_page() {
+    // iPads in both directions, a phone, a desktop window
+    let sizes = [vec2(1024.0, 768.0), vec2(768.0, 1024.0), vec2(1366.0, 1024.0), vec2(1180.0, 820.0), vec2(390.0, 800.0), vec2(1600.0, 760.0)];
+    let run = |skin: &'static dyn Skin| {
+        for size in sizes {
+            let mut rig = Rig::dressed(size, skin, Scenario::Pilot, "Aegis");
+            rig.sim.apply("v_toggle_landing_system");
+            let at = format!("{} {size:?}", skin.id());
+            // the page's names (no readings, no letters of the compass, not whether a gun is ready) and where they stand, above the status bar
+            let names = |shapes: &[ClippedShape]| -> Vec<(String, egui::Pos2)> {
+                // the middle: a lamp that lights up gets bolder type
+                let all = texts(shapes).into_iter().map(|(_, t)| (t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()).center()));
+                all.filter(|(s, c)| s.len() > 1 && !s.eq_ignore_ascii_case("ready") && s.chars().all(|c| c.is_alphabetic() || c == ' ') && c.y < size.y - BAR_H).collect()
+            };
+            // the gear is up and the page has settled; the missile comes 1 s after the attack begins
+            (0..80).for_each(|_| drop(rig.step(vec![])));
+            rig.sim.scenario = Scenario::Attack;
+            (0..10).for_each(|_| drop(rig.step(vec![])));
+            let before = names(&rig.step(vec![]));
+            assert!(rig.app.threat.missile.is_none() && before.len() > 8, "{at}: {before:?}");
+            (0..12).for_each(|_| drop(rig.step(vec![])));
+            let shapes = rig.step(vec![]);
+            assert!(rig.app.threat.missile.is_some(), "{at}");
+            let after = names(&shapes);
+            let gone: Vec<_> = before.iter().filter(|b| !after.iter().any(|a| a.0 == b.0 && a.1.distance(b.1) < 1.5)).collect();
+            assert!(gone.is_empty(), "{at}: moved: {gone:?}");
+            if ["classic", "glass"].contains(&skin.id()) {
+                let word = texts(&shapes).into_iter().rev().find(|(_, t)| t.galley.text() == tr("MISSILE")).unwrap().1;
+                let x = word.pos.x + word.galley.rect.center().x;
+                assert!((x - size.x / 2.0).abs() < 1.0, "{at}: the word stands at {x}");
+            }
+        }
+    };
+    std::thread::scope(|s| SKINS.iter().copied().for_each(|skin| drop(s.spawn(move || run(skin)))));
+}

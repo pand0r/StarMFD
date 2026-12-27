@@ -109,7 +109,8 @@ pub fn heading_name(deg: i32) -> &'static str {
 
 /// 0 at both ends, 1 halfway: for effects that live only during a change.
 pub fn swell(k: f32) -> f32 {
-    (k.clamp(0.0, 1.0) * std::f32::consts::PI).sin()
+    // the sine of PI is a hair below zero, and egui panics on a colour times that
+    (k.clamp(0.0, 1.0) * std::f32::consts::PI).sin().max(0.0)
 }
 
 /// Ease-out cubic, 0..1.
@@ -312,6 +313,12 @@ pub fn outline(r: Rect, corner: Corner) -> Vec<Pos2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swell_never_goes_below_zero() {
+        assert_eq!((swell(0.0), swell(1.0)), (0.0, 0.0));
+        assert!(swell(0.5) > 0.99);
+    }
 
     #[test]
     fn text_size_follows_the_digit_count_not_the_digits() {

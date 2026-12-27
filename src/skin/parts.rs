@@ -7,6 +7,7 @@ use eframe::egui::epaint::{PathShape, PathStroke};
 use eframe::egui::{text::LayoutJob, Align, Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
 use super::layout::{group, Block};
+use super::Alarm;
 use crate::i18n::tr;
 use crate::readings::Data;
 use crate::paint::{display, ease, fitted, font, left_of, steady, text_in, MIN_TEXT};
@@ -428,6 +429,107 @@ fn hull(p: &Painter, half: &[[f32; 2]], at: impl Fn(f32, f32) -> Pos2, fill: Col
 pub fn trace(p: &Painter, pts: Vec<Pos2>, width: f32, col: Color32) {
     let fade = move |r: Rect, at: Pos2| col.gamma_multiply(0.12 + 0.88 * ((at.x - r.left()) / r.width().max(1.0)).clamp(0.0, 1.0));
     p.add(Shape::Path(PathShape { points: pts, closed: false, fill: Color32::TRANSPARENT, stroke: PathStroke::new_uv(width, fade) }));
+}
+
+// ---- missile and hit ----
+
+/// Colours of a missile and of a hit. Where the maker's own colour is red (`Theme::off`), red would
+/// not stand out: there it is yellow and white.
+pub fn danger(th: &Theme, red: Color32, yellow: Color32) -> (Color32, Color32) {
+    if th.off.g() > th.off.r() / 2 { (yellow, Color32::WHITE) } else { (red, yellow) }
+}
+
+/// Calm beat of a warning, once a second; never dark, so it is no flicker.
+pub fn beat(now: f64) -> f32 {
+    0.78 + 0.22 * (now * std::f64::consts::TAU).cos() as f32
+}
+
+/// The band's room for the word, and on the right that for the countermeasures: they need the
+/// height `min_h` to be readable, otherwise they are left out.
+pub fn alarm_parts(r: Rect, a: &Alarm, min_h: f32) -> (Rect, Option<Rect>) {
+    if a.counters.is_empty() || r.width() < 420.0 || r.height() < min_h {
+        return (r, None);
+    }
+    let x = r.right() - (r.width() * 0.14).clamp(134.0, 180.0);
+    (Rect::from_min_max(r.min, pos2(x, r.bottom())), Some(Rect::from_min_max(pos2(x, r.top()), r.max)))
+}
+
+/// Room for the word in the middle of the whole band `r`, for a skin that draws no border between
+/// word and countermeasures: there the word has to stand in the middle of the window.
+pub fn alarm_middle(r: Rect, main: Rect) -> Rect {
+    r.shrink2(vec2(r.right() - main.right(), 0.0))
+}
+
+/// The alarm's word in the middle of `r`, with arrows running towards it from both sides.
+pub fn call(p: &Painter, r: Rect, a: &Alarm, size: f32, col: Color32) {
+    // where it is tight, rather a larger word than more arrows
+    let share = if r.width() < 400.0 { 0.62 } else { 0.52 };
+    let size = fitted(p, a.word, size, r.width() * share, display);
+    let half = p.text(r.center(), Align2::CENTER_CENTER, a.word, display(size), col).width() / 2.0;
+    let h = size * 0.56;
+    let (w, step, near) = (h * 0.3, h * 0.58, half + size * 0.4);
+    let n = ((r.width() / 2.0 - near - h * 0.7) / step).floor().clamp(0.0, 4.0) as usize;
+    // the clip cuts the ends level
+    let p = p.with_clip_rect(Rect::from_center_size(r.center(), vec2(r.width(), h)).intersect(p.clip_rect()));
+    for side in [-1.0, 1.0] {
+        for k in 0..n {
+            let tip = pos2(r.center().x + side * (near + k as f32 * step), r.center().y);
+            // the light runs inwards
+            let dim = (a.now * 1.2 + k as f64 * 0.22).fract() as f32;
+            let arm = |up: f32| tip + vec2(side * h * 0.56, up * h * 0.7);
+            p.add(Shape::line(vec![arm(-1.0), tip, arm(1.0)], Stroke::new(w, col.gamma_multiply(1.0 - 0.7 * dim))));
+        }
+    }
+}
+
+/// Countermeasures left, one below the other; returns where each row's gap between name and number is.
+pub fn rounds(p: &Painter, r: Rect, a: &Alarm, size: f32, name: Color32, number: Color32, th: &Theme, font_of: fn(f32) -> FontId) -> Vec<Rect> {
+    let n = a.counters.len().max(1) as f32;
+    let row = (r.height() / n).min(size * 1.35);
+    let names: Vec<String> = a.counters.iter().map(|c| th.label(tr(c.0))).collect();
+    // one size for all rows
+    let size = a.counters.iter().zip(&names).map(|(c, name)| fitted(p, &format!("{name}  {}", c.1), size.min(row / 1.2), r.width(), font_of)).fold(size, f32::min);
+    let top = r.center().y - row * n / 2.0;
+    let row_at = |k: usize| top + row * (k as f32 + 0.5);
+    a.counters
+        .iter()
+        .zip(names)
+        .enumerate()
+        .map(|(k, ((_, left), what))| {
+            let y = row_at(k);
+            let count = p.text(pos2(r.right(), y), Align2::RIGHT_CENTER, left, font_of(size), number);
+            let what = p.text(pos2(r.left(), y), Align2::LEFT_CENTER, what, font_of(size), name);
+            Rect::from_min_max(pos2(what.right(), y - size / 2.0), pos2(count.left(), y + size / 2.0))
+        })
+        .collect()
+}
+
+/// Light that falls inwards from the edges of `r`.
+pub fn edge_glow(p: &Painter, r: Rect, w: f32, col: Color32) {
+    let inner = r.shrink(w);
+    let (o, i) = ([r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()], [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()]);
+    let mut mesh = Mesh::default();
+    for k in 0..4 {
+        mesh.colored_vertex(o[k], col);
+        mesh.colored_vertex(i[k], Color32::TRANSPARENT);
+    }
+    for k in 0..4u32 {
+        let (a, b) = (2 * k, 2 * ((k + 1) % 4));
+        mesh.add_triangle(a, a + 1, b);
+        mesh.add_triangle(a + 1, b, b + 1);
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+/// The four strips along the edges of `r`.
+pub fn rim(r: Rect, w: f32) -> [Rect; 4] {
+    let (l, t, b) = (r.left(), r.top(), r.bottom());
+    [
+        Rect::from_min_max(r.min, pos2(r.right(), t + w)),
+        Rect::from_min_max(pos2(l, b - w), r.max),
+        Rect::from_min_max(pos2(l, t + w), pos2(l + w, b - w)),
+        Rect::from_min_max(pos2(r.right() - w, t + w), pos2(r.right(), b - w)),
+    ]
 }
 
 /// Full names of the systems the power reading abbreviates.

@@ -20,7 +20,7 @@ use crate::demo::Sim;
 use crate::pages::{self, PageId};
 use crate::paint::{display, ease, glow_arc, outline, plate};
 use crate::readings::Data;
-use crate::skin::{self, Page, Skin, Tab};
+use crate::skin::{self, Alarm, Page, Skin, Tab};
 use crate::stats;
 // The desktop app talks to the game; the web client (iPad) to the desktop app.
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,6 +45,10 @@ const REBOOT_STAGGER: f32 = 0.12;
 const STALE_AFTER: f64 = 5.0;
 /// Seconds a change of the law stays over the panels.
 const TOAST_TIME: f64 = 4.0;
+/// Seconds the missile band outlasts its lamp, so a lamp that flickers does not make it jump.
+const MISSILE_HOLD: f64 = 1.0;
+/// Seconds a hit lights up.
+const HIT_TIME: f64 = 1.4;
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Options {
@@ -62,6 +66,64 @@ struct PanelState {
     /// Only for a skin that turns its pages (`Skin::turn_time`).
     shown: Option<Shown>,
     turn: Option<Turn>,
+}
+
+#[derive(Default)]
+struct OnScreen {
+    /// Lower end of the lowest instrument.
+    instruments: f32,
+    /// Upper ends of all tiles.
+    rows: Vec<f32>,
+}
+
+impl OnScreen {
+    /// Place of the missile band: at the bottom, below every instrument, at least as high as the status bar.
+    fn band(self, window: Rect) -> Rect {
+        let top = window.bottom() - (window.height() * 0.18).clamp(96.0, 140.0);
+        // rather the whole row of keys than a sliver of it
+        let top = self.rows.into_iter().filter(|y| (top - 18.0..top).contains(y)).fold(top, f32::min) - 2.0;
+        let top = top.max(self.instruments + 4.0).min(window.bottom() - BAR_H);
+        Rect::from_min_max(pos2(window.left(), top), window.max)
+    }
+}
+
+/// Missile and hit: when their lamps came on, and what the player did about it.
+#[derive(Default)]
+struct Threat {
+    /// When the missile lamp was last on.
+    missile: Option<f64>,
+    /// The player tapped the band away; the next missile brings it back.
+    seen: bool,
+    hit_lamp: bool,
+    /// When the last hit began.
+    hit: Option<f64>,
+}
+
+impl Threat {
+    fn update(&mut self, missile: bool, hit: bool, now: f64) {
+        if missile {
+            self.seen &= self.incoming(now);
+            self.missile = Some(now);
+        }
+        // a lamp that stays on is one hit
+        if hit && !self.hit_lamp {
+            self.hit = Some(now);
+            // it was the missile: the hit takes the band's place at once
+            if !missile {
+                self.missile = None;
+            }
+        }
+        self.hit_lamp = hit;
+    }
+
+    fn incoming(&self, now: f64) -> bool {
+        self.missile.is_some_and(|at| now - at < MISSILE_HOLD)
+    }
+
+    /// How far the flash of a hit has come, 0..1.
+    fn flash(&self, now: f64) -> Option<f32> {
+        self.hit.map(|at| ((now - at) / HIT_TIME) as f32).filter(|k| *k < 1.0)
+    }
 }
 
 /// What a panel painted in the last frame: the tabs, then from `body` on the page.
@@ -104,6 +166,9 @@ pub struct App {
     toast: Option<(String, bool, f64)>,
     /// Log revision already looked at for `toast`; `None` while no frames arrive (see `news`).
     seen_log: Option<u32>,
+    threat: Threat,
+    /// What the pages show in this frame, for the missile band (`warn`).
+    shown: std::cell::RefCell<OnScreen>,
     /// Newest frame sequence number and when it changed, for STALE.
     seq: (Option<u64>, f64),
     show_debug: bool,
@@ -252,6 +317,8 @@ impl App {
             notice: None,
             toast: None,
             seen_log: None,
+            threat: Threat::default(),
+            shown: Default::default(),
             seq: (None, 0.0),
             show_debug: prefs.debug,
             monitor: {
@@ -491,6 +558,7 @@ impl App {
             }
         }
 
+        self.shown.take();
         self.status_bar(ui, &th, frame.as_ref(), stale, now);
         self.show_notice(&ctx, &th, now);
 
@@ -571,7 +639,38 @@ impl App {
                 }
             });
 
+        self.warn(&ctx, &th, frame.as_ref().filter(|_| !stale), now);
         self.settings(&ctx, &th);
+    }
+
+    /// A missile on its way: a band over the status bar and the keys above it, never over an
+    /// instrument. A tap puts it away, the status bar goes on blinking. A hit: a short flash.
+    fn warn(&mut self, ctx: &egui::Context, th: &Theme, frame: Option<&Frame>, now: f64) {
+        self.threat.update(frame.is_some_and(pages::missile), frame.is_some_and(pages::hit), now);
+        let window = ctx.content_rect();
+        let band = self.shown.take().band(window);
+        let incoming = self.threat.incoming(now) && !self.threat.seen;
+        if incoming {
+            let id = egui::Id::unique("missile");
+            let tap = egui::Area::new(id).order(egui::Order::Middle).fixed_pos(band.min).constrain(false).show(ctx, |ui| ui.allocate_rect(band, Sense::click()));
+            let counters = frame.map(|f| Data::new(f, ctx, &self.monitor, now, false).counters()).unwrap_or_default();
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, id));
+            self.skin.missile(&p, window, band, &Alarm { word: tr("MISSILE"), counters: &counters, now }, th);
+            self.threat.seen = tap.inner.clicked();
+            ctx.request_repaint();
+        }
+        if let Some(k) = self.threat.flash(now) {
+            let mut p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("hit")));
+            p.set_opacity(1.0 - k);
+            self.skin.hit_edge(&p, window, th);
+            // the band has the same place, and a missile matters more
+            if !incoming {
+                p.set_opacity(((1.0 - k) / 0.3).min(1.0));
+                let size = vec2((window.width() * 0.6).min(480.0), (band.height() - 16.0).min(92.0));
+                self.skin.hit_plate(&p, Rect::from_center_size(band.center(), size), tr("HIT"), th);
+            }
+            ctx.request_repaint();
+        }
     }
 
     fn status_bar(&mut self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>, stale: bool, now: f64) {
@@ -939,6 +1038,13 @@ impl App {
         let at = area.min.to_vec2();
         let ctx = ui.ctx().clone();
         let data = Data::new(f, &ctx, &self.monitor, now, dim);
+        let instruments = plan.tiles.iter().filter(|(t, _)| matches!(t.kind, pages::Kind::Widget(_))).map(|(_, r)| r).chain(&plan.heroes);
+        {
+            let mut shown = self.shown.borrow_mut();
+            // a page that scrolls ends where its panel does
+            shown.instruments = instruments.map(|r| (r.bottom() + at.y).min(ui.clip_rect().bottom())).fold(shown.instruments, f32::max);
+            shown.rows.extend(plan.tiles.iter().map(|(_, r)| r.top() + at.y));
+        }
         for (title, r) in &plan.groups {
             self.skin.group(ui.painter(), &th.word(tr(title)), r.translate(at), th);
         }
@@ -1359,6 +1465,37 @@ mod tests {
         // offline and back
         assert_eq!(news(&mut seen, false, &log(0)).len(), 0);
         assert_eq!(news(&mut seen, true, &log(11)).len(), 0);
+    }
+
+    #[test]
+    fn the_missile_band_leaves_the_instruments_free() {
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
+        let top = |instruments, rows: &[f32]| OnScreen { instruments, rows: rows.to_vec() }.band(window).top();
+        assert_eq!(top(300.0, &[]), 572.0);
+        assert_eq!(top(300.0, &[100.0, 560.0, 640.0]), 558.0, "takes the whole row");
+        assert_eq!(top(600.0, &[560.0]), 604.0, "below the instrument");
+        // one that reaches down to the status bar: the band has that bar to itself
+        assert_eq!(top(656.0, &[]), 700.0 - BAR_H);
+    }
+
+    #[test]
+    fn a_missile_put_away_stays_away_until_the_next_one() {
+        let mut t = Threat::default();
+        let shown = |t: &Threat, now| t.incoming(now) && !t.seen;
+        t.update(true, false, 10.0);
+        assert!(shown(&t, 10.0));
+        t.seen = true;
+        // the lamp flickers: still the same missile
+        t.update(false, false, 10.5);
+        t.update(true, false, 10.9);
+        assert!(!shown(&t, 10.9));
+        t.update(true, false, 20.0);
+        assert!(shown(&t, 20.0));
+        // it hits: the hit takes over at once, and a lamp that stays on is one hit
+        t.update(false, true, 20.1);
+        assert!(!shown(&t, 20.1) && t.flash(20.1) == Some(0.0));
+        t.update(false, true, 20.1 + HIT_TIME);
+        assert_eq!(t.flash(20.1 + HIT_TIME), None);
     }
 
     #[test]

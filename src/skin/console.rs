@@ -6,7 +6,7 @@ use eframe::egui::{lerp, Align2, Color32, Context, Id, Painter, Pos2, Rect, Shap
 use super::classic;
 use super::layout::{arrange, group, hero, keys, Block, Grid, Hero};
 use super::parts::{self, based, button_text, faces, gradient, hold_fill, stacked, stripes, tapered, words, words_mid, Ink};
-use super::{Face, Fonts, Page, Plan, Skin, Tab};
+use super::{Alarm, Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
@@ -47,6 +47,7 @@ const LETTER: Color32 = rgb(0xD0DADD);
 const FAINT: Color32 = rgb(0x9FADB2);
 const RIM: Color32 = rgb(0x15191B);
 const DARK: Color32 = rgb(0x0B0E0F);
+const AMBER: Color32 = rgb(0xFFC22E);
 
 impl Skin for Console {
     fn id(&self) -> &'static str {
@@ -262,6 +263,37 @@ impl Skin for Console {
         }
     }
 
+    fn missile(&self, p: &Painter, _window: Rect, band: Rect, a: &Alarm, th: &Theme) {
+        p.rect_filled(band, 0.0, th.bg);
+        let r = band.shrink(4.0);
+        p.rect_filled(r.expand(2.0).translate(vec2(0.0, 1.0)), 6.0, Color32::BLACK.gamma_multiply(0.4));
+        p.rect_filled(r, 5.0, rgb(0x17191A));
+        hazard(p, r.shrink(1.5), 16.0);
+        let well = r.shrink((r.height() * 0.12).clamp(4.0, 13.0));
+        p.rect_filled(well.expand(2.0), 8.0, rgb(0x17191A));
+        let (main, side) = parts::alarm_parts(well.shrink(4.0), a, 44.0);
+        lens(p, main, [rgb(0xE8452F), rgb(0xD0301D), rgb(0x9E1C10)], parts::beat(a.now));
+        parts::call(p, main, a, main.height() * 0.78, Color32::WHITE);
+        if let Some(side) = side {
+            let w = glass(p, Rect::from_min_max(side.min + vec2(12.0, 4.0), side.max - vec2(4.0, 4.0)), 5.0);
+            parts::rounds(p, w.shrink2(vec2(14.0, 2.0)), a, 25.0, AMBER, AMBER, th, matrix);
+        }
+    }
+
+    fn hit_edge(&self, p: &Painter, window: Rect, _th: &Theme) {
+        for r in parts::rim(window, 15.0) {
+            p.rect_filled(r, 0.0, rgb(0x17191A));
+            hazard(p, r, 13.0);
+        }
+    }
+
+    fn hit_plate(&self, p: &Painter, r: Rect, word: &str, _th: &Theme) {
+        p.rect_filled(r.expand(8.0).translate(vec2(0.0, 1.5)), 13.0, Color32::WHITE.gamma_multiply(0.22));
+        p.rect_filled(r.expand(8.0), 13.0, RIM);
+        lens(p, r, [rgb(0xFFE08A), rgb(0xFFC22E), rgb(0xE09A10)], 1.0);
+        text_in(p, r.center(), Align2::CENTER_CENTER, word, r.height() * 0.64, r.width() * 0.86, display, DARK);
+    }
+
     fn tile(&self, p: &Painter, t: &TileView, d: &Data, th: &Theme) {
         let r = t.rect;
         match t.look {
@@ -399,6 +431,16 @@ fn rivet(p: &Painter, c: Pos2) {
 
 fn hazard(p: &Painter, r: Rect, w: f32) {
     stripes(p, r, w, rgb(0xF3C21B), 0.0);
+}
+
+/// A large lamp behind coloured glass; `glow` 0..1 is its light.
+fn lens(p: &Painter, r: Rect, tones: [Color32; 3], glow: f32) {
+    gradient(p, r, 7.0, &[(0.0, tones[0]), (0.5, tones[1]), (1.0, tones[2])]);
+    for k in 1..=4 {
+        let size = r.size() * vec2(0.36, 0.3) * (k as f32 / 4.0);
+        p.add(Shape::ellipse_filled(r.center(), size, tones[0].gamma_multiply(0.22 * glow)));
+    }
+    p.line_segment([r.left_top() + vec2(7.0, 1.0), r.right_top() + vec2(-7.0, 1.0)], Stroke::new(1.5, Color32::WHITE.gamma_multiply(0.45)));
 }
 
 /// Brushed aluminium for name plates.
