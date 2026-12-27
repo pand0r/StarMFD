@@ -5,6 +5,18 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
 for a waiting update.
 
+## 0.4.4
+- An incoming missile shows as a large MISSILE band across the bottom of the window, in every theme; the instruments stay free
+- Decoys and noise left stand right beside the warning; a tap puts it away until the next missile
+- A hit flashes around the edge of the whole window
+- New demo scenario "Under attack" to see both without the game
+
+### Deutsch
+- Eine anfliegende Rakete erscheint in jedem Theme als großes Band RAKETE am unteren Fensterrand, die Instrumente bleiben frei
+- Übrige Decoys und Noise stehen direkt neben der Warnung; ein Tipp blendet sie bis zur nächsten Rakete aus
+- Ein Treffer blitzt am Rand des ganzen Fensters auf
+- Neues Demo-Szenario „Unter Beschuss“, um beides ohne das Spiel zu sehen
+
 ## 0.4.3
 - DEBUG page: the server hitches of the last 30, 60 or 120 seconds are added up correctly instead of dropping back at once
 - Server hitches, the curves and the crash warning keep running while the window is minimized
