@@ -277,6 +277,8 @@ struct Host {
     making: Option<std::sync::mpsc::Receiver<Made>>,
     /// The game's data are to be read, which takes the player's word.
     ask: Option<Ask>,
+    /// The question the player said yes to, while the data are being read.
+    reading: Option<Ask>,
     /// `Ask::stamp` of the question the player said no to; not asked again for that one.
     refused: String,
     /// The game was connected at the last look.
@@ -305,14 +307,35 @@ struct Ask {
     game: std::path::PathBuf,
     /// They were read before, for the game before a patch or by an older StarMFD.
     again: bool,
+    /// Why the last try came to nothing.
+    failed: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Ask {
     /// `usable`: there are data from before to go on with.
     fn new(stamp: String, game: std::path::PathBuf, again: bool, usable: bool) -> Self {
-        Self { stamp: if usable { stamp } else { format!("{stamp} v{}", env!("CARGO_PKG_VERSION")) }, game, again }
+        Self { stamp: if usable { stamp } else { format!("{stamp} v{}", env!("CARGO_PKG_VERSION")) }, game, again, failed: None }
     }
+}
+
+/// What a look or a read came to: the question that is open now, and what takes the catalogue's place, if
+/// anything. `reading`: the question the player said yes to. `have`: the text of the catalogue in use.
+#[cfg(not(target_arch = "wasm32"))]
+fn settle(made: Made, reading: Option<Ask>, have: Option<&str>) -> (Option<Ask>, Option<Result<String, String>>) {
+    let (ask, new) = match made {
+        Made::Catalogue(text) => (None, Ok(text)),
+        // the question comes back with the reason, or the old data would count as up to date
+        Made::Failed(e) => (reading.map(|a| Ask { failed: Some(e.clone()), ..a }), Err(e)),
+        Made::Ask(ask, old) => (Some(ask), old.ok_or_else(|| Catalogue::UNREAD.into())),
+    };
+    let same = match (&new, have) {
+        (Ok(text), Some(have)) => text == have,
+        // the one for the game before the patch is better than none
+        (Err(_), have) => have.is_some(),
+        (Ok(_), None) => false,
+    };
+    (ask, (!same).then_some(new))
 }
 
 /// What belongs to one group of release channels.
@@ -384,6 +407,7 @@ impl Host {
             catalogue: if cfg!(test) { Ok(catalogue()) } else { Err(catalogue().note.into()) },
             making: None,
             ask: None,
+            reading: None,
             refused: get("refused").unwrap_or_default(),
             linked: false,
             // for all profiles: they share the game
@@ -426,7 +450,7 @@ impl Host {
         self.catalogue = Err(Catalogue::READING.into());
         self.show_catalogue();
         self.making = None;
-        self.ask = None;
+        (self.ask, self.reading) = (None, None);
         self.look_for_catalogue(false);
         self.text_job(Job::Look);
         true
@@ -462,8 +486,6 @@ impl Host {
         let ctx = self.ctx.clone();
         self.making = Some(rx);
         std::thread::spawn(move || {
-            // the first version had one for all channels
-            let _ = std::fs::remove_file(folder.join("catalogue.tsv"));
             let made = match game.and_then(|g| Some((crate::gamedata::stamp(&g)?, g))) {
                 None => Made::Failed(tr("No game found").into()),
                 Some((stamp, game)) => {
@@ -487,7 +509,7 @@ impl Host {
             self.refused = ask.stamp.clone();
             return;
         }
-        self.ask = None;
+        self.reading = self.ask.take();
         if self.catalogue.is_err() {
             self.catalogue = Err(Catalogue::READING.into());
             self.show_catalogue();
@@ -505,23 +527,12 @@ impl Host {
             Some(Err(TryRecvError::Disconnected)) => Made::Failed(tr("Data.p4k is not laid out as expected").into()),
         };
         self.making = None;
-        self.ask = None;
-        let made = match made {
-            Made::Catalogue(text) => Ok(text),
-            Made::Failed(e) => Err(e),
-            Made::Ask(ask, old) => {
-                self.ask = Some(ask);
-                old.ok_or_else(|| Catalogue::UNREAD.into())
-            }
-        };
-        match (made, &self.catalogue) {
-            (Ok(text), Ok(old)) if text == old.text => return,
-            // the one for the game before the patch is better than none
-            (Err(_), Ok(_)) => return,
-            (Ok(text), _) => self.catalogue = Ok(Catalogue::read(text)),
-            (Err(e), _) => self.catalogue = Err(e),
+        let (ask, new) = settle(made, self.reading.take(), self.catalogue.as_ref().ok().map(|c| c.text));
+        self.ask = ask;
+        if let Some(new) = new {
+            self.catalogue = new.map(Catalogue::read);
+            self.show_catalogue();
         }
-        self.show_catalogue();
     }
 
     /// The game's, also in the demo; without a game the demo has made-up things to show.
@@ -1713,6 +1724,27 @@ mod tests {
         let want = Prefs { debug: false, ..theirs };
         assert_eq!((app.prefs(), app.host.prefs.borrow().clone()), (want.clone(), want));
         i18n::set_german(false);
+    }
+
+    #[test]
+    fn a_read_that_fails_leaves_the_question_open() {
+        let ask = || Ask::new("6 LIVE 200".into(), "C:/Games/LIVE".into(), true, true);
+        let read = |made, reading: bool, have| settle(made, reading.then(ask), have);
+        let (new, old) = (|| Made::Catalogue("new".into()), Some("old"));
+        // read, with and without data from before
+        for have in [None, old] {
+            assert_eq!(read(new(), true, have), (None, Some(Ok("new".into()))));
+            let failed = Some(Ask { failed: Some("broken".into()), ..ask() });
+            let shown = have.is_none().then(|| Err("broken".into()));
+            assert_eq!(read(Made::Failed("broken".into()), true, have), (failed, shown), "{have:?} must not count as up to date");
+        }
+        assert_eq!(read(new(), false, Some("new")), (None, None), "the same again changes nothing");
+        // it asks: with the data from before the patch, if there are any
+        assert_eq!(read(Made::Ask(ask(), Some("old".into())), false, None), (Some(ask()), Some(Ok("old".into()))));
+        assert_eq!(read(Made::Ask(ask(), None), false, None), (Some(ask()), Some(Err(Catalogue::UNREAD.into()))));
+        assert_eq!(read(Made::Ask(ask(), None), false, old), (Some(ask()), None));
+        // no game at all: nothing to ask for
+        assert_eq!(read(Made::Failed("no game".into()), false, None), (None, Some(Err("no game".into()))));
     }
 
     #[derive(Default)]

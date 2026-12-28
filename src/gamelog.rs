@@ -46,7 +46,7 @@ impl Game {
     /// `pick`: the channel the player chose; empty for the one the launcher started last, which is
     /// also the way out when the chosen one is no longer there.
     pub fn find(pick: &str) -> Self {
-        Self::beside(started(), pick)
+        Self::beside(Launcher::new().started(), pick)
     }
 
     fn beside(started: Option<PathBuf>, pick: &str) -> Self {
@@ -63,13 +63,14 @@ impl Game {
 pub fn watch(rt: &Handle, first: Game, mut pick: watch::Receiver<String>, changed: impl Fn() + Send + 'static) -> watch::Receiver<Game> {
     let (tx, rx) = watch::channel(first);
     rt.spawn(async move {
+        let mut launcher = Launcher::new();
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(LOOK_AGAIN) => {}
                 done = pick.changed() => if done.is_err() { return },
             }
             let chosen = pick.borrow_and_update().clone();
-            let now = Game::find(&chosen);
+            let now = Game::beside(launcher.started(), &chosen);
             if tx.send_if_modified(|g| std::mem::replace(g, now.clone()) != now) {
                 changed();
             }
@@ -182,12 +183,32 @@ fn stamp(t: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", s / 3_600 % 24, s / 60 % 60, s % 60)
 }
 
-/// The folder of the last start in the launcher's log, e.g. `D:\StarCitizen\StarCitizen\LIVE`.
-fn started() -> Option<PathBuf> {
-    let log = Path::new(&std::env::var_os("APPDATA")?).join("rsilauncher").join("logs").join("log.log");
-    let started = std::fs::read(log).ok().and_then(|b| last_start(&String::from_utf8_lossy(&b)));
-    // shortcut: a fresh launcher log knows no start yet; then only the default folder is tried.
-    started.or_else(|| Some(PathBuf::from(r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE")))
+/// What the launcher's logs tell, some MB: read again only when they changed.
+struct Launcher {
+    logs: PathBuf,
+    /// Size and time of each when it was read.
+    seen: Option<[Option<(u64, SystemTime)>; 2]>,
+    dir: Option<PathBuf>,
+}
+
+impl Launcher {
+    /// The log in use, and the full one it took the place of: a new one knows no start yet.
+    const LOGS: [&str; 2] = ["log.log", "log.old.log"];
+
+    fn new() -> Self {
+        let roaming = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
+        Self { logs: roaming.join("rsilauncher").join("logs"), seen: None, dir: None }
+    }
+
+    /// The folder of the last start, e.g. `D:\StarCitizen\StarCitizen\LIVE`. The default one while no log knows any.
+    fn started(&mut self) -> Option<PathBuf> {
+        let logs = Self::LOGS.map(|f| self.logs.join(f));
+        let now = logs.each_ref().map(|p| std::fs::metadata(p).and_then(|m| Ok((m.len(), m.modified()?))).ok());
+        if self.seen.replace(now) != Some(now) {
+            self.dir = logs.iter().find_map(|p| last_start(&String::from_utf8_lossy(&std::fs::read(p).ok()?)));
+        }
+        Some(self.dir.clone().unwrap_or_else(|| r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE".into()))
+    }
 }
 
 fn last_start(log: &str) -> Option<PathBuf> {
@@ -442,6 +463,24 @@ mod tests {
 { "t":"27", "[main][info] ": "something else"  },"#;
         assert_eq!(last_start(log), Some(PathBuf::from(r"D:\Star Citizen (x86)\StarCitizen\LIVE")));
         assert_eq!(last_start("nothing"), None);
+    }
+
+    /// The launcher begins a new log once one is full. The game must not get lost over it.
+    #[test]
+    fn a_full_launcher_log_still_tells_where_the_game_is() {
+        let logs = std::env::temp_dir().join(format!("starmfd-launcher-{}", std::process::id()));
+        std::fs::create_dir_all(&logs).unwrap();
+        let start = |channel: &str| format!("\"[Launcher::launch] Launching Star Citizen {channel} from (D:\\\\SC\\\\{channel})\"\n");
+        let mut l = Launcher { logs: logs.clone(), seen: None, dir: None };
+        let mut dir = |file: &str, text: String| {
+            std::fs::write(logs.join(file), text).unwrap();
+            channel(&l.started().unwrap())
+        };
+        assert_eq!(dir("log.log", start("PTU")), "PTU");
+        assert_eq!(dir("log.old.log", start("EPTU") + &start("PTU")), "PTU");
+        assert_eq!(dir("log.log", "a new log\n".into()), "PTU", "nothing started since");
+        assert_eq!(dir("log.log", start("HOTFIX") + "more\n"), "HOTFIX");
+        std::fs::remove_dir_all(&logs).unwrap();
     }
 
     /// `cargo test real_log -- --ignored --nocapture`: every step the newest log of this PC tells.

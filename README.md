@@ -113,14 +113,14 @@ StarMFD asks GitHub for the latest release once at start. When a newer version e
 - Game telemetry is read from the game on your own PC (`127.0.0.1:2942`) and never sent anywhere.
 - Where your helmet is comes from the game's own log file (`Game.log`), because the telemetry does not say it. StarMFD finds the folder through the RSI Launcher's log. The blueprints you receive come from the same log and the older ones beside it. All of them are only read, and nothing in them leaves your PC except the helmet's place and your blueprints, to your own iPad.
 - The lists of blueprints, minerals and contracts come from your own `Data.p4k`. StarMFD asks before it reads that file, the first time and again after every patch; it changes nothing in it, and reading takes a few seconds in the background. The result stays on your PC and goes only to your own iPad.
-- StarMFD changes nothing in the game's folder on its own. Only when you press *Write into the game* does it put a `global.ini` into `data\Localization\english`, the place Cloud Imperium opened for community translations, and the line `g_language = english` into `user.cfg` if it is missing. The original texts are read from your own `Data.p4k`, which stays untouched. A file that was there before is kept and comes back with *Restore the original*.
+- StarMFD changes nothing in the game's folder on its own. Only when you press *Write into the game* does it put a `global.ini` into `data\Localization\english`, the place Cloud Imperium opened for community translations, and the line `g_language = english` into `user.cfg` if it is missing. The original texts are read from your own `Data.p4k`, which stays untouched. A file that was there before is kept and comes back with *Restore the original*. Press that before you uninstall StarMFD: the texts would stay in the game, and new ones would show as raw keys after its next patch.
 - The only outside connection is the update check to `api.github.com` (and the download from GitHub when you click update). It sends nothing about you or the game. You can turn it off.
 - The iPad server is off by default. When on, it listens on port 8942, answers only devices from your local network (private, loopback and link-local addresses) and only under the secret link. The passphrase is never sent to the iPad.
 - Settings, including the passphrase, are stored in plain text in `%APPDATA%\StarMFD…`, just as the game stores it in its own profile.
 
 ## ◢ Build from source
 
-You need Rust ≥ 1.88 and `protoc` (the Protobuf compiler) in your `PATH`, e.g. `winget install Google.Protobuf`.
+You need Rust ≥ 1.89 and `protoc` (the Protobuf compiler) in your `PATH`, e.g. `winget install Google.Protobuf`.
 
 ```sh
 cargo run --release -- --demo

@@ -482,6 +482,10 @@ fn german(en: &str) -> Option<&'static str> {
             "Am Spiel ändert sich dadurch nichts. Das Ergebnis bleibt auf diesem PC und geht nur an dein eigenes iPad."
         }
         "Yes, read it" => "Ja, lesen",
+        "StarMFD is already running with this profile. For another window start it with --profile <name>." => {
+            "StarMFD läuft mit diesem Profil bereits. Für ein weiteres Fenster starte es mit --profile <name>."
+        }
+        "The last try failed:" => "Der letzte Versuch ist gescheitert:",
         "Not now" => "Jetzt nicht",
         "You find this again under ⚙ › Game & channel." => "Du findest das später unter ⚙ › Spiel & Kanal.",
         "The game's data" => "Spieldaten",
@@ -567,8 +571,8 @@ fn german(en: &str) -> Option<&'static str> {
         "Every device with the old address loses access, home-screen icons included." => {
             "Jedes Gerät mit der alten Adresse verliert den Zugriff, auch Icons auf dem Home-Bildschirm."
         }
-        "No local network found. Connect this PC to the iPad's network, then switch the server off and on." => {
-            "Kein lokales Netzwerk gefunden. Diesen PC mit dem Netzwerk des iPads verbinden, dann den Server aus- und wieder einschalten."
+        "No local network found. Connect this PC to the iPad's network." => {
+            "Kein lokales Netzwerk gefunden. Verbinde diesen PC mit dem Netzwerk des iPads."
         }
         _ => return None,
     })

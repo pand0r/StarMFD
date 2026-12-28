@@ -4,7 +4,6 @@
 
 use eframe::egui::Align2;
 
-use super::browse::{percent_of, PLACES_MAX};
 use super::*;
 use crate::blueprints::{Groups, Material};
 use crate::signature::{hits, here, nearest, signals, Here, Hit, Signal, DIGITS, PINS};
@@ -51,8 +50,7 @@ enum Act {
     Open(Open),
     Close,
     Pin(&'static str),
-    Near(bool),
-    ThisSystem(bool),
+    Set(Change),
 }
 
 /// One line of the list.
@@ -107,7 +105,7 @@ impl Scan {
                     self.pins.drain(..over);
                 }
             },
-            Act::Digit(_) | Act::Letter(_) | Act::Near(_) | Act::ThisSystem(_) => {}
+            Act::Digit(_) | Act::Letter(_) | Act::Set(_) => {}
         }
         if matches!(act, Act::Digit(_) | Act::Letter(_) | Act::Back | Act::Clear) {
             self.open = None;
@@ -314,8 +312,8 @@ impl App {
         for act in &acts {
             self.scan.apply(act);
             match act {
-                Act::Near(on) => self.order.near = *on,
-                Act::ThisSystem(on) => self.order.this_system = *on,
+                Act::Set(Change::Near(on)) => self.order.near = *on,
+                Act::Set(Change::ThisSystem(on)) => self.order.this_system = *on,
                 _ => {}
             }
         }
@@ -456,7 +454,7 @@ impl App {
                 return self.scan_open(ui, th, data, f, signals, o, acts);
             }
             let here = here(f, c);
-            self.scan_ways(ui, th, here.as_ref(), acts);
+            self.scan_places(ui, th, data, f, None, acts);
             let typed = self.scan.typed.to_lowercase();
             let mut found: Vec<&Material> = c.materials.iter().filter(|m| self.scan.method.is_none_or(|x| is(m, x)) && tr(m.name).to_lowercase().contains(&typed)).collect();
             found.sort_by_key(|m| tr(m.name));
@@ -525,7 +523,7 @@ impl App {
         found.iter().for_each(|h| self.scan_row(ui, th, &row(h), acts));
         if let ([h], true) = (found, exact) {
             if let [one] = signals[h.signal].names[..] {
-                self.scan_places(ui, th, data, f, one, acts);
+                self.scan_places(ui, th, data, f, Some(one), acts);
             }
         }
     }
@@ -559,7 +557,7 @@ impl App {
             if let Open::One(n) = o {
                 self.scan_line(ui, th, tr(n), "");
                 self.scan_note(ui, th, &source(n));
-                self.scan_places(ui, th, data, f, n, acts);
+                self.scan_places(ui, th, data, f, Some(n), acts);
             }
             return;
         };
@@ -587,7 +585,7 @@ impl App {
             }
         }
         match o {
-            Open::One(n) => self.scan_places(ui, th, data, f, n, acts),
+            Open::One(n) => self.scan_places(ui, th, data, f, Some(n), acts),
             Open::Same(..) => {
                 self.scan_line(ui, th, tr("They read the same"), "");
                 for n in &s.names {
@@ -598,54 +596,12 @@ impl App {
         }
     }
 
-    /// The order of the places and the own system only; without a word while the game does not tell where the player is.
-    fn scan_ways(&self, ui: &mut Ui, th: &Theme, here: Option<&Here>, acts: &mut Vec<Act>) {
-        let Some(h) = here else { return };
-        let gap = ui.spacing().item_spacing.y;
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
-        let w = (r.width() - gap) / 2.0;
-        let chips = [("near", tr("Nearest first").to_string(), self.order.near, Act::Near(!self.order.near)), ("only", format!("{} {}", tr("Only"), h.system), self.order.this_system, Act::ThisSystem(!self.order.this_system))];
-        for (k, (id, label, on, act)) in chips.into_iter().enumerate() {
-            let r = Rect::from_min_size(r.min + vec2(k as f32 * (w + gap), 0.0), vec2(w, r.height()));
-            let (tapped, ink) = self.scan_plate(ui, th, r, ui.scope_id().with(id), on, &label);
-            text_in(ui.painter(), r.center(), Align2::CENTER_CENTER, &label, self.skin.type_size() + 1.0, w - 16.0, FontId::proportional, ink);
-            if tapped {
-                acts.push(act);
-            }
-        }
-    }
-
-    /// Where a material is found, in the order the player chose.
-    fn scan_places(&self, ui: &mut Ui, th: &Theme, data: &Data, f: &Frame, material: &str, acts: &mut Vec<Act>) {
+    /// Where a material is found, as on the BLUEPRINTS page; without one only the order of the places.
+    fn scan_places(&self, ui: &mut Ui, th: &Theme, data: &Data, f: &Frame, material: Option<&str>, acts: &mut Vec<Act>) {
         let c = catalogue();
-        let Some(m) = c.materials.iter().find(|m| m.name == material) else { return };
-        if m.places.is_empty() {
-            self.scan_line(ui, th, tr("No places known"), "");
-            return;
-        }
-        self.scan_line(ui, th, tr("Where to find it"), "");
-        if m.places.iter().any(|p| p.share.is_some()) {
-            self.scan_note(ui, th, tr("share of the deposits there"));
-        }
-        let here = here(f, c);
-        let gap = ui.spacing().item_spacing.y;
-        self.scan_ways(ui, th, here.as_ref(), acts);
-        let places = Here::sort(here.as_ref(), &m.places, self.order.near, self.order.this_system);
-        if places.is_empty() {
-            self.scan_note(ui, th, tr("Not found in this system"));
-        }
-        let cols = if ui.available_width() > 420.0 { 2 } else { 1 };
-        let w = (ui.available_width() + gap) / cols as f32 - gap;
-        for (row, pair) in places.iter().take(PLACES_MAX).collect::<Vec<_>>().chunks(cols).enumerate() {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
-            if !ui.is_rect_visible(r) {
-                continue;
-            }
-            for (k, p) in pair.iter().enumerate() {
-                let r = Rect::from_min_size(r.min + vec2(k as f32 * (w + gap), 0.0), vec2(w, ROW_H));
-                let t = TileView::card(r, ui.scope_id().with(("place", row, k)), percent_of(p), tr(p.name).into(), false, false);
-                self.skin.tile(ui.painter(), &t, data, th);
-            }
+        let m = material.and_then(|n| c.materials.iter().find(|m| m.name == n));
+        if material.is_none() || m.is_some() {
+            acts.extend(self.places(ui, th, data, here(f, c), m).map(Act::Set));
         }
     }
 

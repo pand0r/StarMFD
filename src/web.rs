@@ -55,8 +55,7 @@ pub struct Server {
     link: watch::Sender<Link>,
     task: tokio::task::JoinHandle<()>,
     clients: Arc<AtomicUsize>,
-    /// Address for the iPad; `None` when this PC has no network route (only loopback).
-    pub url: Option<String>,
+    token: String,
 }
 
 impl Server {
@@ -67,14 +66,19 @@ impl Server {
         let listener = listener.tap_io(|tcp| {
             let _ = tcp.set_nodelay(true);
         });
-        let url = lan_ip().map(|ip| format!("http://{ip}:{PORT}/{token}/"));
         let (link_tx, link_rx) = watch::channel(link);
         let clients = Arc::new(AtomicUsize::new(0));
-        let app = router(Shared { token, link: link_rx, prefs, blueprints, ctx, clients: Arc::clone(&clients) });
+        let app = router(Shared { token: token.clone(), link: link_rx, prefs, blueprints, ctx, clients: Arc::clone(&clients) });
         let task = rt.spawn(async move {
             let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
-        Ok(Self { link: link_tx, task, clients, url })
+        Ok(Self { link: link_tx, task, clients, token })
+    }
+
+    /// Address for the iPad; `None` while this PC has no network route (only loopback). Asked for anew each
+    /// time: the network may come up after StarMFD, or give this PC another address.
+    pub fn url(&self) -> Option<String> {
+        lan_ip().map(|ip| format!("http://{ip}:{PORT}/{}/", self.token))
     }
 
     /// Connected iPads (browsers).

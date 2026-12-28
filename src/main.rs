@@ -18,6 +18,8 @@ mod icons;
 mod pages;
 mod paint;
 mod proto;
+#[cfg(not(target_arch = "wasm32"))]
+mod profile;
 mod readings;
 #[cfg(target_arch = "wasm32")]
 mod remote;
@@ -54,6 +56,7 @@ fn main() -> eframe::Result {
             _ => {}
         }
     }
+    let Some(_claim) = profile::open(&opts.app_name) else { return Ok(()) };
     let native = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(opts.app_name.clone())

@@ -192,5 +192,5 @@ mod tests {
 
 /// Starts the replaced exe with the same arguments; the caller then closes this window.
 pub fn restart() -> std::io::Result<()> {
-    std::process::Command::new(std::env::current_exe()?).args(std::env::args_os().skip(1)).spawn().map(|_| ())
+    std::process::Command::new(std::env::current_exe()?).args(std::env::args_os().skip(1)).env(crate::profile::RESTART, "1").spawn().map(|_| ())
 }

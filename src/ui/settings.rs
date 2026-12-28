@@ -84,6 +84,9 @@ pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<bool> {
     ui.label(egui::RichText::new(tr(why)).color(th.text));
     ui.label(egui::RichText::new(tr("It changes nothing in the game. What it finds is kept on this PC and goes to your own iPad only.")).color(th.text));
     caption(ui, th, &ask.game.join("Data.p4k").display().to_string());
+    if let Some(e) = &ask.failed {
+        ui.label(egui::RichText::new(format!("{} {}", tr("The last try failed:"), tr(e))).color(theme::legible(th.alert, th.text, &[th.panel], 4.5)));
+    }
     let w = (ui.available_width() - 10.0) / 2.0;
     let (yes, no) = ui.horizontal(|ui| (action(ui, th, tr("Yes, read it"), w, true, false).clicked(), action(ui, th, tr("Not now"), w, false, false).clicked())).inner;
     caption(ui, th, tr("You find this again under ⚙ › Game & channel."));
@@ -268,12 +271,17 @@ impl App {
                 caption(ui, th, &dir.display().to_string());
                 head(ui, th, tr("The game's data"));
                 let h = &mut self.host;
-                if h.ask.is_some() {
+                if let Some(ask) = &h.ask {
+                    if let Some(e) = &ask.failed {
+                        ui.label(egui::RichText::new(format!("{} {}", tr("The last try failed:"), tr(e))).color(th.alert));
+                    }
                     caption(ui, th, tr(if h.catalogue.is_ok() { "They are from before the last update." } else { "Not read yet: blueprints, materials and scan signatures are missing." }));
                     caption(ui, th, tr("StarMFD reads Data.p4k only when you allow it, and changes nothing in it."));
                     if action(ui, th, tr("Read the game's data"), ui.available_width(), true, false).clicked() {
                         h.allow(true);
                     }
+                } else if h.reading.is_some() {
+                    caption(ui, th, tr(Catalogue::READING));
                 } else {
                     caption(ui, th, tr(h.catalogue.as_ref().map_or_else(String::as_str, |_| "Read and up to date.")));
                 }
@@ -373,7 +381,7 @@ impl App {
         let h = &mut self.host;
         let now = h.texts.now();
         // the contracts of the game before a patch must not go into the texts of the new one
-        let unread = h.ask.is_some();
+        let unread = h.ask.is_some() || h.reading.is_some();
         if unread {
             caption(ui, th, tr("First let StarMFD read the game's data: ⚙ › Game & channel."));
         }
@@ -492,14 +500,14 @@ impl App {
         }
         let mut new_address = false;
         if let Some(w) = &self.host.web {
-            match &w.url {
+            match &w.url() {
                 Some(url) => {
                     ui.label(egui::RichText::new(url).monospace().color(theme::legible(th.accent, th.text, &[th.bg.lerp_to_gamma(th.panel, 0.5), th.bg], 4.5)));
                     qr_code(ui, url);
                     ui.label(egui::RichText::new(tr("Scan with the iPad camera, then Share › Add to Home Screen.")).small());
                 }
                 None => {
-                    ui.label(egui::RichText::new(tr("No local network found. Connect this PC to the iPad's network, then switch the server off and on.")).color(th.warn));
+                    ui.label(egui::RichText::new(tr("No local network found. Connect this PC to the iPad's network.")).color(th.warn));
                 }
             }
             ui.label(format!("{}: {}", tr("Devices connected"), w.clients()));

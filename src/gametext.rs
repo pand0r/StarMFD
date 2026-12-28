@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -423,25 +424,7 @@ pub fn fingerprint(c: &Catalogue, o: Options, marks: &[bool]) -> u64 {
 impl Place {
     /// `keep`: our folder for all channels.
     fn new(game: PathBuf, keep: &std::path::Path) -> Self {
-        let p = Self { keep: keep.join(crate::gamelog::channel(&game)), game };
-        p.move_in(keep);
-        p
-    }
-
-    /// The first version, never released, had one folder for all channels. What lies there belongs to the channel its note names.
-    /// Copied first and taken away last, so nothing is lost on the way; the note goes over last, because
-    /// it says that the rest is there.
-    fn move_in(&self, old: &std::path::Path) {
-        const FILES: [&str; 2] = ["global.before.ini", "written.txt"];
-        let note = fs::read_to_string(old.join(FILES[1])).unwrap_or_default();
-        if note.lines().next() != Some(&*self.game.to_string_lossy()) || self.keep.join(FILES[1]).exists() || fs::create_dir_all(&self.keep).is_err() {
-            return;
-        }
-        let there: Vec<&str> = FILES.into_iter().filter(|f| old.join(f).exists()).collect();
-        let copied = |f: &&str| fs::copy(old.join(f), self.keep.join(f)).is_ok() && fs::read(old.join(f)).ok() == fs::read(self.keep.join(f)).ok();
-        if there.iter().all(copied) {
-            there.iter().rev().for_each(|f| drop(fs::remove_file(old.join(f))));
-        }
+        Self { keep: keep.join(crate::gamelog::channel(&game)), game }
     }
 
     fn target(&self) -> PathBuf {
@@ -488,7 +471,7 @@ impl Place {
 
     /// Writes the texts. The player's own file is put aside first; ours takes its place in one step.
     pub fn write(&self, c: &Catalogue, o: Options, marks: &[bool]) -> Result<(), String> {
-        let (cfg, language) = self.language()?;
+        let (_, language) = self.language()?;
         if let Some(other) = language.as_deref().filter(|l| !l.eq_ignore_ascii_case("english")) {
             return Err(format!("{} (g_language = {other})", tr("Only the English texts of the game can be changed")));
         }
@@ -526,10 +509,12 @@ impl Place {
             let _ = fs::remove_file(&fresh);
             return Err(io(e));
         }
-        // without this line the game does not look for the file
-        if language.is_none() {
+        // without this line the game does not look for the file. Looked at anew, and only added to: the
+        // player may have changed theirs meanwhile
+        if let (cfg, None) = self.language()? {
             let gap = if cfg.is_empty() || cfg.ends_with('\n') { "" } else { "\r\n" };
-            fs::write(self.game.join("user.cfg"), format!("{cfg}{gap}g_language = english\r\n")).map_err(io)?;
+            let file = fs::OpenOptions::new().append(true).create(true).open(self.game.join("user.cfg"));
+            file.and_then(|mut f| f.write_all(format!("{gap}g_language = english\r\n").as_bytes())).map_err(io)?;
         }
         Ok(())
     }
@@ -541,7 +526,8 @@ impl Place {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(format!("user.cfg: {e}")),
         };
-        let set = cfg.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim().eq_ignore_ascii_case("g_language")).last();
+        // some editors put a mark in front, and the first line may be the one that counts
+        let set = cfg.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim().eq_ignore_ascii_case("g_language")).last();
         let language = set.map(|(_, v)| v.trim().trim_matches('"').to_string());
         Ok((cfg, language))
     }
@@ -854,26 +840,22 @@ mod tests {
     #[test]
     fn every_channel_keeps_its_own_file() {
         let (c, o) = (sample(), Options::default());
-        let live = place("channels");
-        let (root, keep) = (live.game.parent().unwrap().to_path_buf(), live.keep.clone());
+        let p = place("channels");
+        let (root, keep) = (p.game.parent().unwrap().to_path_buf(), p.keep);
+        let live = Place::new(p.game, &keep);
         let theirs = |channel: &str| format!("\u{feff}ui_hello={channel}\r\n").into_bytes();
-        // written by a version that knew one folder for all
         fs::create_dir_all(live.target().parent().unwrap()).unwrap();
         fs::write(live.target(), theirs("LIVE")).unwrap();
         live.write(c, o, &marks(&[])).unwrap();
-        assert!(keep.join("written.txt").exists());
 
         let ptu = root.join("PTU");
         fs::create_dir_all(&ptu).unwrap();
         fs::write(ptu.join("Data.p4k"), archive(&stock())).unwrap();
         let ptu = Place::new(ptu, &keep);
-        assert!(keep.join("written.txt").exists(), "that one is LIVE's");
         fs::create_dir_all(ptu.target().parent().unwrap()).unwrap();
         fs::write(ptu.target(), theirs("PTU")).unwrap();
         ptu.write(c, o, &marks(&[])).unwrap();
 
-        let live = Place::new(live.game, &keep);
-        assert!(!keep.join("written.txt").exists() && !keep.join("global.before.ini").exists());
         assert!(matches!(live.status(), Status::Written { patched: false, .. }), "it still knows its own file");
         for (p, name) in [(&ptu, "PTU"), (&live, "LIVE")] {
             p.restore().unwrap();
@@ -888,6 +870,8 @@ mod tests {
         let write = || p.write(sample(), Options::default(), &marks(&[]));
         fs::write(p.game.join("user.cfg"), "Con_Restricted = 0\ng_language = german_(germany)").unwrap();
         assert!(write().unwrap_err().contains("german_(germany)"));
+        fs::write(p.game.join("user.cfg"), "\u{feff}g_language = german_(germany)\r\nCon_Restricted = 0").unwrap();
+        assert!(write().unwrap_err().contains("german_(germany)"), "also behind the mark of an editor");
         fs::write(p.game.join("user.cfg"), "Con_Restricted = 0").unwrap();
         for bad in [&b"no archive"[..], &archive(&stock())[60..], b""] {
             fs::write(p.archive(), bad).unwrap();

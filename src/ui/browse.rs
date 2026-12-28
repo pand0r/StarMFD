@@ -6,7 +6,7 @@
 use eframe::egui::{Rect, pos2, vec2};
 
 use super::*;
-use crate::blueprints::{catalogue, Blueprint, Catalogue, Collection, Contract, Need, Place, GROUPS};
+use crate::blueprints::{catalogue, Blueprint, Catalogue, Collection, Contract, Material, Need, GROUPS};
 use crate::icons;
 use crate::signature::{here, Here};
 use crate::tiles::TileView;
@@ -365,19 +365,41 @@ fn materials(s: &mut Sheet, have: &Collection) {
     s.grid(146.0, 6, 72.0, cards.collect());
 }
 
-/// Places shown of a material; the ones after them are the poorest.
-pub(super) const PLACES_MAX: usize = 24;
-
-/// "Stanton · 12 %": where a place is and what share of the deposits there is of the material.
-pub(super) fn percent_of(p: &Place) -> String {
-    p.with_share(p.system)
-}
-
 /// How the player wants the places, and where they are.
 #[derive(Default)]
 struct Way {
     order: Order,
     here: Option<Here>,
+}
+
+/// The order of the places, and only those of the own system; nothing while the game does not tell where the player is.
+fn ways(s: &mut Sheet, way: &Way) {
+    let Some(h) = &way.here else { return };
+    let key = |label: String, on, change| Card { label, on, tap: Some(Tap::Set(change)), look: Face::Key, ..Default::default() };
+    let (near, only) = (way.order.near, way.order.this_system);
+    s.row(48.0, vec![(1.0, key(tr("Nearest first").into(), near, Change::Near(!near))), (1.0, key(format!("{} {}", tr("Only"), h.system), only, Change::ThisSystem(!only)))]);
+}
+
+/// Where a material is found, in the order the player chose.
+fn places(s: &mut Sheet, m: &Material, way: &Way) {
+    /// The ones after them are the poorest.
+    const MOST: usize = 24;
+    if m.places.is_empty() {
+        s.head(tr("No places known").into());
+        return;
+    }
+    let share = if m.places.iter().any(|p| p.share.is_some()) { format!(" · {}", tr("share of the deposits there")) } else { String::new() };
+    s.head(format!("{}{share}", tr("Where to find it")));
+    ways(s, way);
+    let places = Here::sort(way.here.as_ref(), &m.places, way.order.near, way.order.this_system);
+    if places.is_empty() {
+        s.head(tr("Not found in this system").into());
+    }
+    // "Stanton · 12 %": what share of the deposits there is of the material
+    s.grid(160.0, 6, 58.0, places.iter().take(MOST).map(|p| Card { label: p.with_share(p.system), value: tr(p.name).into(), ..Default::default() }).collect());
+    if let Some(rest) = places.len().checked_sub(MOST).filter(|n| *n > 0) {
+        s.head(format!("+ {rest} {}", tr("more places")));
+    }
 }
 
 /// Where a material is found, and what is crafted from it.
@@ -393,25 +415,7 @@ fn material(s: &mut Sheet, k: usize, group: Option<usize>, marks: &[bool], have:
     if !more.is_empty() {
         s.row(64.0, more);
     }
-    if m.places.is_empty() {
-        s.head(tr("No places known").into());
-    } else {
-        let share = if m.places.iter().any(|p| p.share.is_some()) { format!(" · {}", tr("share of the deposits there")) } else { String::new() };
-        s.head(format!("{}{share}", tr("Where to find it")));
-        if let Some(h) = &way.here {
-            let key = |label: String, on, change| Card { label, on, tap: Some(Tap::Set(change)), look: Face::Key, ..Default::default() };
-            let (near, only) = (way.order.near, way.order.this_system);
-            s.row(48.0, vec![(1.0, key(tr("Nearest first").into(), near, Change::Near(!near))), (1.0, key(format!("{} {}", tr("Only"), h.system), only, Change::ThisSystem(!only)))]);
-        }
-        let places = Here::sort(way.here.as_ref(), &m.places, way.order.near, way.order.this_system);
-        if places.is_empty() {
-            s.head(tr("Not found in this system").into());
-        }
-        s.grid(130.0, 6, 58.0, places.iter().take(PLACES_MAX).map(|p| Card { label: percent_of(p), value: tr(p.name).into(), ..Default::default() }).collect());
-        if let Some(rest) = places.len().checked_sub(PLACES_MAX).filter(|n| *n > 0) {
-            s.head(format!("+ {rest} {}", tr("more places")));
-        }
-    }
+    places(s, m, way);
     let uses = |b: &Blueprint| b.needs.iter().find(|n| n.material == k).copied();
     let all: Vec<(usize, Need)> = c.blueprints.iter().enumerate().filter_map(|(i, b)| Some((i, uses(b)?))).collect();
     s.head(format!("{} · {}", tr("Blueprints that take it"), all.len()));
@@ -532,10 +536,34 @@ impl App {
         let have = self.blueprints();
         let way = Way { order: self.order, here: here(f, c) };
         let s = nav.sheet(page, tracked.as_deref(), &have, &way, ui.available_width(), room, th.gap);
+        let ctx = ui.ctx().clone();
+        let data = Data::new(f, &ctx, &self.monitor, now, dim);
+        let tap = self.sheet(ui, th, &data, s, nav.path.len())?;
+        nav.follow(tap)
+    }
+
+    /// The places of a material for the SCAN page, or without one only their order. Returns what it changed.
+    pub(super) fn places(&self, ui: &mut Ui, th: &Theme, data: &Data, here: Option<Here>, material: Option<&Material>) -> Option<Change> {
+        let mut s = Sheet { w: ui.available_width(), gap: th.gap, y: 0.0, cards: Vec::new(), heads: Vec::new() };
+        let way = Way { order: self.order, here };
+        match material {
+            Some(m) => places(&mut s, m, &way),
+            None => ways(&mut s, &way),
+        }
+        if s.y == 0.0 {
+            return None;
+        }
+        match self.sheet(ui, th, data, s, usize::MAX)? {
+            Tap::Set(change) => Some(change),
+            _ => None,
+        }
+    }
+
+    /// Paints the cards and tells which one was tapped. `salt` keeps the views apart.
+    fn sheet(&self, ui: &mut Ui, th: &Theme, data: &Data, s: Sheet, salt: usize) -> Option<Tap> {
         let (area, _) = ui.allocate_exact_size(vec2(s.w, (s.y - s.gap).max(0.0)), Sense::hover());
         let at = area.min.to_vec2();
         let ctx = ui.ctx().clone();
-        let data = Data::new(f, &ctx, &self.monitor, now, dim);
         let size = self.skin.type_size() + 2.0;
         for (y, text) in &s.heads {
             text_in(ui.painter(), pos2(area.left() + 4.0, y + at.y), egui::Align2::LEFT_CENTER, &th.word(text), size, s.w - 8.0, FontId::proportional, th.ink);
@@ -548,9 +576,9 @@ impl App {
                 continue;
             }
             self.shown.borrow_mut().rows.push(r.top());
-            let id = ui.scope_id().with(("card", nav.path.len(), k));
+            let id = ui.scope_id().with(("card", salt, k));
             let resp = ui.interact(r, id, if card.tap.is_some() { Sense::click() } else { Sense::hover() });
-            if resp.clicked() && self.deck.flick_at != now {
+            if resp.clicked() && self.deck.flick_at != data.now {
                 tapped = card.tap.clone();
             }
             let mut t = TileView::card(r, id, card.label, card.value, card.on, card.tap.is_some());
@@ -564,9 +592,9 @@ impl App {
                 Face::Switch => t.as_switch(),
                 Face::Ring => t.as_ring(),
             }
-            self.skin.tile(ui.painter(), &t, &data, th);
+            self.skin.tile(ui.painter(), &t, data, th);
         }
-        nav.follow(tapped?)
+        tapped
     }
 }
 

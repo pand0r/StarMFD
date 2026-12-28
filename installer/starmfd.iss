@@ -34,6 +34,11 @@ WizardStyle=modern
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
+[CustomMessages]
+; no umlauts: without a byte order mark this file counts as ANSI
+en.TextsLeft=The game still has texts written by StarMFD. After its next patch new texts would show as raw keys.%n%nTo take them out, start StarMFD and press Settings > Texts in the game > Restore the original.%n%nUninstall anyway?
+de.TextsLeft=Im Spiel stehen noch Texte von StarMFD. Nach dem kommenden Patch zeigt es sonst Platzhalter statt neuer Texte.%n%nZum Entfernen StarMFD starten und Einstellungen > Texte im Spiel > Original wiederherstellen anklicken.%n%nTrotzdem deinstallieren?
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
@@ -56,3 +61,30 @@ Filename: "{app}\starmfd.exe"; Description: "{cm:LaunchProgram,StarMFD}"; Flags:
 Type: files; Name: "{app}\.starmfd.*.exe"
 Type: files; Name: "{app}\starmfd.old.exe"
 Type: files; Name: "{app}\starmfd.new.exe"
+
+[Code]
+{ StarMFD keeps a written.txt for every channel whose texts are its own; "Restore the original" removes it. }
+function TextsLeft(): Boolean;
+var
+  Found: TFindRec;
+  Dir: String;
+begin
+  Result := False;
+  Dir := ExpandConstant('{userappdata}\StarMFD\data\texts\');
+  if FindFirst(Dir + '*', Found) then
+  try
+    repeat
+      if FileExists(Dir + Found.Name + '\written.txt') then
+        Result := True;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  if TextsLeft() then
+    Result := SuppressibleMsgBox(CustomMessage('TextsLeft'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
+end;

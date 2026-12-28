@@ -291,7 +291,7 @@ fn here() -> tokio::sync::watch::Receiver<gamelog::Game> {
 }
 
 fn asked(again: bool) -> Ask {
-    Ask { stamp: "6 LIVE 100".into(), game: "C:/Games/StarCitizen/LIVE".into(), again }
+    Ask { stamp: "6 LIVE 100".into(), game: "C:/Games/StarCitizen/LIVE".into(), again, failed: again.then(|| "Data.p4k is not laid out as expected".into()) }
 }
 
 /// A no holds for the game as it is, but without any data only until the next version of StarMFD.
@@ -395,6 +395,11 @@ fn the_scanner_reads_and_works() {
             rig.tap("Copper");
             look(&mut rig, "finder, open");
             assert!(texts(&rig.step(vec![])).iter().any(|(_, t)| t.galley.text().contains(tr("Usually"))), "{}: no detail", skin.id());
+            // only with a catalogue of the systems the demo flies in
+            if texts(&rig.step(vec![])).iter().any(|(_, t)| t.galley.text().eq_ignore_ascii_case(tr("Nearest first"))) {
+                rig.tap(tr("Nearest first"));
+                assert!(rig.app.order.near, "{}: the order stays", skin.id());
+            }
             rig.app.scan = Default::default();
             rig.tap(tr("Signature scanner"));
             look(&mut rig, "empty");
