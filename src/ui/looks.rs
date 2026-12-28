@@ -267,6 +267,7 @@ fn the_settings_read() {
                     rig.app.host.swap_group("PTU".into());
                 }
                 rig.app.no_tracker = j == 1;
+                rig.app.alarm = [sound::BOTH, sound::PC, 0][j];
                 rig.app.host.game = here();
                 rig.app.host.ask = (j < 2).then(|| asked(j == 0));
                 rig.app.settings.wipe = if area == Area::Blueprints { j as u8 } else { 0 };
@@ -866,6 +867,31 @@ fn the_helmet_warning_fills_the_window_and_goes_on_a_tap() {
         runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
     });
     assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The alarm sounds once each time, only where the player wants it, and a tap on the warning is not needed.
+#[test]
+fn the_helmet_alarm_sounds_once_where_it_is_wanted() {
+    let sounds = |rig: &mut Rig, steps: usize| {
+        (0..steps)
+            .filter(|_| {
+                rig.step(vec![]);
+                let (frame, stats) = (rig.frame(), rig.stats.clone());
+                rig.app.alarm_due(Some(&frame), stats, rig.t)
+            })
+            .count()
+    };
+    for (who, want) in [(0, 0), (sound::PAD, 0), (sound::PC, 1), (sound::BOTH, 1)] {
+        let mut rig = Rig::dressed(vec2(600.0, 400.0), SKINS[0], Scenario::Eva, "Aegis");
+        rig.app.alarm = who;
+        assert_eq!(sounds(&mut rig, 40), 0, "the helmet is on");
+        for _ in 0..2 {
+            rig.sim.apply("toggleEquipHelmet");
+            assert_eq!(sounds(&mut rig, 100), want, "{who}: helmet off");
+            rig.sim.apply("toggleEquipHelmet");
+            assert_eq!(sounds(&mut rig, 100), 0, "{who}: helmet on again");
+        }
+    }
 }
 
 /// Missile and hit in every skin at every size: the words read, nothing runs into them, and a tap

@@ -29,6 +29,7 @@ use crate::demo::{Scenario, Sim};
 use crate::pages::{self, PageId};
 use crate::paint::{display, fitted, glow_arc, outline, plate, text_in};
 use crate::readings::Data;
+use crate::sound;
 use crate::skin::{self, Alarm, Page, Skin, Tab};
 use crate::stats;
 // The desktop app talks to the game; the web client (iPad) to the desktop app.
@@ -210,6 +211,10 @@ pub struct App {
     seen_log: Option<u32>,
     threat: Threat,
     exposure: Exposure,
+    /// Which devices sound an alarm then (`Prefs::alarm`).
+    alarm: u32,
+    /// When it is due, apart from `exposure`: also without a window, and a tap changes nothing.
+    siren: Exposure,
     /// What the pages show in this frame, for the missile band (`warn`).
     shown: std::cell::RefCell<OnScreen>,
     /// Newest frame sequence number and when it changed, for STALE.
@@ -622,6 +627,7 @@ impl App {
             pins: list("pins"),
             near: on("near"),
             this_system: on("this_system"),
+            alarm: get("alarm").and_then(|a| a.parse().ok()).unwrap_or(sound::PC),
         };
         i18n::set_german(prefs.german);
         #[cfg(not(target_arch = "wasm32"))]
@@ -649,6 +655,8 @@ impl App {
             seen_log: None,
             threat: Threat::default(),
             exposure: Exposure::default(),
+            alarm: prefs.alarm,
+            siren: Exposure::default(),
             shown: Default::default(),
             seq: (None, 0.0),
             show_debug: prefs.debug,
@@ -717,6 +725,7 @@ impl App {
             pins: self.scan.pins.clone(),
             near: self.order.near,
             this_system: self.order.this_system,
+            alarm: self.alarm,
         }
     }
 
@@ -733,6 +742,7 @@ impl App {
         self.no_tracker = p.no_tracker;
         self.scan.pins = p.pins.clone();
         self.order = Order { near: p.near, this_system: p.this_system };
+        self.alarm = p.alarm;
     }
 
     /// Keeps the settings the same on the PC and every iPad: passes on what was changed here, takes
@@ -810,6 +820,7 @@ impl eframe::App for App {
         storage.set_string("pins", self.scan.pins.join(","));
         storage.set_string("near", flag(self.order.near));
         storage.set_string("this_system", flag(self.order.this_system));
+        storage.set_string("alarm", self.alarm.to_string());
         #[cfg(not(target_arch = "wasm32"))]
         {
             let h = &self.host;
@@ -873,6 +884,9 @@ impl eframe::App for App {
         }
         self.watch(self.session.frame().as_ref(), self.clock);
         self.sync(ctx);
+        if self.alarm_due(self.session.frame().as_ref(), self.session.stats(), self.clock) {
+            sound::alarm();
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -887,6 +901,17 @@ impl App {
         let game = frame.and_then(|f| f.game.as_ref());
         let in_game = game.is_some_and(|g| g.state() == GameState::InGame);
         self.monitor.update(game.and_then(|g| g.debug.as_ref()), in_game, now);
+    }
+
+    /// Whether this device is to sound the alarm now: once each time the player has no helmet on where there is no air.
+    /// Asked in `logic`, so it also sounds while the window is minimized and in server mode.
+    fn alarm_due(&mut self, frame: Option<&Frame>, stats: stats::Stats, now: f64) -> bool {
+        // `exposed` reads the helmet from there
+        stats::set(stats);
+        let up = !self.session.died() && !self.session.downed();
+        let due = self.siren.update(up && frame.is_some_and(pages::exposed), now);
+        self.siren.seen |= due;
+        due && self.alarm & sound::HERE != 0
     }
 
     /// The whole window for one frame of the game. Apart from `ui`, so tests can draw any frame.
@@ -1723,7 +1748,7 @@ mod tests {
         app.sync(&ctx);
         assert_eq!(app.skin.id(), skin::SKINS[0].id());
         // changed on the iPad
-        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true };
+        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH };
         app.host.prefs.send_replace(theirs.clone());
         app.sync(&ctx);
         assert_eq!(app.prefs(), theirs);

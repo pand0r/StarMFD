@@ -306,6 +306,16 @@ fn german(en: &str) -> Option<&'static str> {
         "Debug info" => "Debug-Infos",
         "show (FPS, server, network)" => "anzeigen (FPS, Server, Netzwerk)",
         "Smooth Motion on (FPS × 2)" => "Smooth Motion aktiv (FPS × 2)",
+        "Alarm sound" => "Alarmton",
+        "This PC" => "Dieser PC",
+        "Test the alarm" => "Alarm testen",
+        "This device can play it. If you hear nothing, turn up its volume." => "Dieses Gerät kann ihn abspielen. Hörst du nichts, stelle es lauter.",
+        "This device does not allow sound yet: tap the page once." => "Dieses Gerät erlaubt noch keinen Ton: Tippe die Seite einmal an.",
+        "No iPad or browser is connected at the moment." => "Zurzeit ist kein iPad oder Browser verbunden.",
+        "Both" => "Beide",
+        "Sounds when you have no helmet on where there is no air. An iPad or browser stays silent until you have tapped the page once." => {
+            "Ertönt, wenn du ohne Helm bist, wo es keine Atemluft gibt. Ein iPad oder Browser bleibt stumm, bis du die Seite einmal angetippt hast."
+        }
         "Server crash" => "Server-Crash",
         "Restart" => "Neu starten",
         "Update failed" => "Update fehlgeschlagen",

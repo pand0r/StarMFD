@@ -123,6 +123,9 @@ impl Session {
                                 u.prefs = None;
                             }
                             st.results.extend(u.result.clone());
+                            if u.ring {
+                                crate::sound::alarm();
+                            }
                             // the same one comes again with every new connection
                             if let Some(text) = u.catalogue.take().filter(|t| t != catalogue().text) {
                                 set_catalogue(Catalogue::read(text));

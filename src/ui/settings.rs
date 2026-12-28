@@ -238,6 +238,21 @@ impl App {
             ui.add_space(4.0);
             toggle(ui, th, &mut self.show_debug, tr("Debug info"), Some(tr("show (FPS, server, network)")));
             toggle(ui, th, &mut self.monitor.smooth, tr("Smooth Motion on (FPS × 2)"), None);
+            head(ui, th, tr("Alarm sound"));
+            let who = [(0, tr("Off")), (sound::PC, tr("This PC")), (sound::PAD, tr("iPad / Browser")), (sound::BOTH, tr("Both"))];
+            choices(ui, th, &mut self.alarm, &who, 2);
+            if self.alarm != 0 && action(ui, th, tr("Test the alarm"), ui.available_width(), false, false).clicked() {
+                if self.alarm & sound::HERE != 0 {
+                    sound::alarm();
+                }
+                if let Some(w) = self.host.web.as_ref().filter(|_| self.alarm & sound::PAD != 0) {
+                    w.ring();
+                }
+            }
+            if self.alarm & sound::PAD != 0 && self.host.web.as_ref().is_none_or(|w| w.clients() == 0) {
+                caption(ui, th, tr("No iPad or browser is connected at the moment."));
+            }
+            caption(ui, th, tr("Sounds when you have no helmet on where there is no air. An iPad or browser stays silent until you have tapped the page once."));
         });
     }
 
@@ -553,6 +568,11 @@ impl App {
                     section(ui, th, tr("Display"));
                     head(ui, th, tr("MFDs per window"));
                     segmented(ui, th, &mut app.one_panel, &[(false, "Auto (1–3)"), (true, "1")]);
+                    head(ui, th, tr("Alarm sound"));
+                    if action(ui, th, tr("Test the alarm"), w, false, false).clicked() {
+                        sound::alarm();
+                    }
+                    caption(ui, th, tr(if sound::ready() { "This device can play it. If you hear nothing, turn up its volume." } else { "This device does not allow sound yet: tap the page once." }));
                     ui.add_space(10.0);
                     ui.add_enabled_ui(reach, |ui| reload = action(ui, th, tr("Load the page again"), w, false, false).clicked());
                     caption(ui, th, tr(if reach { "Gets the page anew from the PC, if something looks out of date. Your settings stay." } else { "Only once the PC is reachable again: the page would stay empty." }));

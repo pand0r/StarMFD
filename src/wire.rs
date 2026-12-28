@@ -43,6 +43,9 @@ pub struct Prefs {
     pub near: bool,
     #[prost(bool, tag = "10")]
     pub this_system: bool,
+    /// Which devices sound the alarm: `sound::PC`, `sound::PAD`, `sound::BOTH` or 0.
+    #[prost(uint32, tag = "11")]
+    pub alarm: u32,
 }
 
 /// Desktop → web client: everything the MFD shows, sent with every new frame.
@@ -90,6 +93,9 @@ pub struct Update {
     /// Release channel of the game ("LIVE"); empty in demo mode.
     #[prost(string, tag = "17")]
     pub channel: String,
+    /// The player tries the alarm out: sound it now.
+    #[prost(bool, tag = "18")]
+    pub ring: bool,
 }
 
 impl Update {

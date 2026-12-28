@@ -47,6 +47,8 @@ struct Shared {
     prefs: watch::Sender<Prefs>,
     /// The player's blueprints, shared the same way.
     blueprints: watch::Sender<Collection>,
+    /// Marked as changed when every client is to sound the alarm.
+    ring: watch::Sender<()>,
     ctx: egui::Context,
     clients: Arc<AtomicUsize>,
 }
@@ -54,6 +56,7 @@ struct Shared {
 pub struct Server {
     link: watch::Sender<Link>,
     task: tokio::task::JoinHandle<()>,
+    ring: watch::Sender<()>,
     clients: Arc<AtomicUsize>,
     token: String,
 }
@@ -68,11 +71,12 @@ impl Server {
         });
         let (link_tx, link_rx) = watch::channel(link);
         let clients = Arc::new(AtomicUsize::new(0));
-        let app = router(Shared { token: token.clone(), link: link_rx, prefs, blueprints, ctx, clients: Arc::clone(&clients) });
+        let ring = watch::Sender::default();
+        let app = router(Shared { token: token.clone(), link: link_rx, prefs, blueprints, ring: watch::Sender::clone(&ring), ctx, clients: Arc::clone(&clients) });
         let task = rt.spawn(async move {
             let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
-        Ok(Self { link: link_tx, task, clients, token })
+        Ok(Self { link: link_tx, task, ring, clients, token })
     }
 
     /// Address for the iPad; `None` while this PC has no network route (only loopback). Asked for anew each
@@ -84,6 +88,11 @@ impl Server {
     /// Connected iPads (browsers).
     pub fn clients(&self) -> usize {
         self.clients.load(Ordering::Relaxed)
+    }
+
+    /// Lets every connected client sound the alarm once, to try it out.
+    pub fn ring(&self) {
+        self.ring.send_replace(());
     }
 
     /// Points the connected clients at a new session (after reconnecting or switching demo mode).
@@ -196,6 +205,8 @@ async fn client(mut socket: WebSocket, s: Shared) {
     prefs.mark_changed();
     let mut blueprints = s.blueprints.subscribe();
     blueprints.mark_changed();
+    // only what comes from now on
+    let mut ring = s.ring.subscribe();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let (results_tx, mut results) = tmpsc::unbounded_channel();
     // like the action list, the log goes out only when it changed
@@ -248,6 +259,8 @@ async fn client(mut socket: WebSocket, s: Shared) {
         if prefs.has_changed().unwrap_or(false) {
             update.prefs = Some(prefs.borrow_and_update().clone());
         }
+        update.ring = ring.has_changed().unwrap_or(false);
+        ring.mark_unchanged();
         let c = catalogue();
         if !sent_catalogue.replace(c).is_some_and(|old| std::ptr::eq(old, c)) {
             update.catalogue = Some(c.shared());
@@ -291,6 +304,7 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
         blueprints: None,
         catalogue: None,
         channel: link.channel.clone(),
+        ring: false,
     }
 }
 
@@ -339,9 +353,13 @@ mod tests {
 
     /// The router on a free loopback port with token "tok", fed by a demo session.
     async fn serve() -> (SocketAddr, watch::Sender<Link>, Session) {
+        serve_with(Default::default()).await
+    }
+
+    async fn serve_with(ring: watch::Sender<()>) -> (SocketAddr, watch::Sender<Link>, Session) {
         let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
         let (link_tx, link_rx) = watch::channel(session.link());
-        let shared = Shared { token: "tok".into(), link: link_rx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), ctx: egui::Context::default(), clients: Default::default() };
+        let shared = Shared { token: "tok".into(), link: link_rx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), ring, ctx: egui::Context::default(), clients: Default::default() };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router(shared).into_make_service_with_connect_info::<SocketAddr>()).await });
@@ -489,6 +507,25 @@ mod tests {
         // what is no action of the MFD does not get into the favourites
         let want = Prefs { favs: favs(&["emote_sit"]), ..prefs };
         assert_eq!((next_prefs(&mut a).await, next_prefs(&mut b).await), (want.clone(), want));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_test_of_the_alarm_rings_once_on_every_ipad() {
+        let ring = watch::Sender::default();
+        let (addr, _link, _session) = serve_with(watch::Sender::clone(&ring)).await;
+        ring.send_replace(());
+        let (_, mut a) = get(addr, "/tok/ws", UPGRADE).await;
+        let (_, mut b) = get(addr, "/tok/ws", UPGRADE).await;
+        for tcp in [&mut a, &mut b] {
+            assert!(!next(tcp, |u| Some(u.ring)).await, "it rang before this one came");
+        }
+        ring.send_replace(());
+        for tcp in [&mut a, &mut b] {
+            next(tcp, |u| u.ring.then_some(())).await;
+            for _ in 0..5 {
+                assert!(!next(tcp, |u| Some(u.ring)).await, "it rings once");
+            }
+        }
     }
 
     #[test]

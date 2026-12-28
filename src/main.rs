@@ -25,6 +25,7 @@ mod readings;
 mod remote;
 mod signature;
 mod skin;
+mod sound;
 mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 mod telemetry;

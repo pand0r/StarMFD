@@ -77,6 +77,39 @@
       setTimeout(function () { location.reload(); }, 1000);
     });
   </script>
+  <script>
+    // The app's alarm (src/sound.rs). A browser allows sound only after a touch, and iOS takes it away
+    // again in the background: so every touch wakes it.
+    var audio;
+    function wakeSound() {
+      try {
+        audio = audio || new AudioContext();
+        if (audio.state !== 'running') audio.resume().catch(function () {});
+      } catch (e) { /* no sound on this device */ }
+    }
+    ['pointerup', 'touchend', 'keydown'].forEach(function (type) { addEventListener(type, wakeSound, true); });
+    // iOS treats a page's sound like a ringtone: a muted device stays silent. As "playback" it is heard
+    // all the same, but pauses music on the device: so only while the alarm sounds.
+    function overMute(on) {
+      if (navigator.audioSession) navigator.audioSession.type = on ? 'playback' : 'auto';
+    }
+    function playSound(wav) {
+      if (!audio) return;
+      var asked = Date.now();
+      var copy = wav.slice().buffer; // `wav` lies in the app's own memory
+      audio.resume().then(function () { return audio.decodeAudioData(copy); }).then(function (sound) {
+        // the device was asleep until now: much too late
+        if (Date.now() - asked > 1000) return;
+        overMute(true);
+        var source = audio.createBufferSource();
+        source.buffer = sound;
+        source.connect(audio.destination);
+        source.onended = function () { overMute(false); };
+        source.start();
+      }).catch(function () {});
+    }
+    function soundReady() { return !!audio && audio.state === 'running'; }
+  </script>
   <div id="install" hidden>
     <div class="box" role="dialog" aria-modal="true" aria-labelledby="install-title">
       <h2 id="install-title"></h2>
