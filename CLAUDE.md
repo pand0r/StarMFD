@@ -46,7 +46,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 | `skin/{glass,console,livery,manual}.rs` | "Glass cockpit", "Switch panel", "Livery", "Manual" (day and night). |
 | `skin/layout.rs`, `skin/parts.rs` | Shared by the newer skins: pages as blocks (`arrange`), and pieces such as `key`, `words`, `trace`, `ship`. |
 | `skin/leaf.rs` | A page that turns like the leaf of a book: bends shapes that were already painted. |
-| `paint.rs` | Drawing helpers for every skin: `fitted`/`text_in` (shrink text to the available space), `fit`, `arc`/`glow_arc`, `icon`, `flip`, `plate`, `outline`. |
+| `paint.rs` | Drawing helpers for every skin: `fitted`/`text_in` (shrink text to the available space), `fit`, `arc`/`glow_arc`, `icon`, `shine`, `plate`, `outline`. |
 | `controls.rs` | Controls of the settings page. |
 | `ui.rs` | Window, status bar, STALE (5 s without a new frame) and DOWNED tracking, 1–3 panels, page choice, settings, saving. `ui/looks.rs` (tests only) runs the app without a window. |
 | `theme.rs` | `Theme`: the manufacturers' colours, and the cross-fade (`Fader`). Not the "Theme" of the settings, that is a `Skin`. |
@@ -163,7 +163,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - **Repaint:** by timer (marked `shortcut:`): 20 Hz (telemetry rate) while frames arrive, 4 Hz without, so an idle window costs little. Animations, the pulse curve and the power bus request repaints actively while running.
 - **Pulse curve** deliberately calm rather than realistic: soft wave, 0.6 waves/s up to 100 bpm, faster above (max. 2/s), red from 120 bpm. The phase is integrated over time; otherwise the curve jumps at every pulse change.
 - **Never animate a font size:** egui keeps every size in its font atlas and clears it only near the maximum texture size. The growing word in `reboot` cost over 200 MB after 37 context switches (measured in the web client).
-- **Icons by state:** doors, door lock and lights each have an official off/on icon (`icons::pair`); on change the icon flips like a card (`flip` in `paint.rs`). For animated sizes paint icons via `paint::icon` with a fixed grid size: every new size is otherwise a new texture in the cache. CrimeStat shows the HUD shield with 0–5 stars. Emotes use our own icons (`assets/emotes/`): the game has three for all thirty, so most tiles showed the same hand. The salvage heads and focus modes (fracture, disintegrate) have none in the game's set, so they use our own too (`assets/salvage/`).
+- **Icons by state:** `Motion` in `tiles.rs` says how an icon shows its state, for all skins. The gear's arrow turns, the padlock's shackle sinks into it (`icons::lock`, our own drawing), the doors slide apart (`icons::doors`, three layers of our own), and the lamp stays while its light fades in and out (all requested by the user on 2026-12-28; doors and lock were made for the website first). The website's section "Try it here" does the same. "Toggle ports" (`icons::ports`; named so by the user's wish because there is no state to show) releases and locks what hangs on the ship, weapons and components, not the docking ports: a ship from above whose weapons come off (picked by the user on 2026-12-28 from four). The game reports no state for it, so they only come off for a press and dock again. For animated sizes paint icons via `paint::icon` with a fixed grid size: every new size is otherwise a new texture in the cache. CrimeStat shows the HUD shield with 0–5 stars. Emotes use our own icons (`assets/emotes/`): the game has three for all thirty, so most tiles showed the same hand. The salvage heads and focus modes (fracture, disintegrate) have none in the game's set, so they use our own too (`assets/salvage/`).
 - **Emotes:** a listed action is not a working one. CIG's `actions.toml` has 34 emotes; `emote_bow`, `emote_dance`, `emote_sleep` and `emote_taunt` answer but play nothing in the game (5.0.4, tested by the user on 2026-12-21), so they have no tiles. Retest them with a new game version.
 - **Emote favourites** (`favs` in `tiles.rs`, storage key `fav_emotes`, shared by all devices): a 1 s hold on an emote tile stars it instead of sending it (`stars`; only a press that stayed in place, so scrolling stars nothing), on the PC also a right-click menu. Favourites lead the SOCIAL page in the order they were starred (`favs_first`); that order is the only sorting, requested as "at least favourites". A right click never sends an action, on any tile.
 - **Context switch** (e.g. on foot → pilot): every panel "reboots" (`reboot` in `skin/classic.rs`; the other skins have their own `switch_over`): short flash, a scan line reveals the new page from the top, context name in the middle. Panels staggered by `REBOOT_STAGGER`, duration `REBOOT_TIME`. DEAD and DOWNED use the same look (`casualty`: red wash, scan lines, the word on a `plate`); DOWNED pulses because it can still end.
@@ -231,6 +231,8 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - The update does not use `self-replace` (inside `self_update`): its helper, a copy of the exe under a random name that deletes itself, made Bitdefender's behaviour monitor quarantine the whole app (`Atc4.Detection`, 0.3.0). `self_update` downloads to `starmfd.new.exe` instead (`bin_install_path`), then `update::swap` renames the running exe to `starmfd.old.exe` and the new one into place. `update::sweep` removes the parked exe at a later start, and the `.starmfd.<random>.__selfdelete__.exe` leftovers of older versions. Whether Bitdefender accepts this is untested (first real run: the update from 0.3.1).
 - The exe is not signed (SmartScreen notice on first start).
 - Website (GitHub Pages from `main` › `/docs`): `docs/index.html`, one static file for beginners, reusing `docs/screenshots/` and a copy of the OFL fonts in `docs/fonts/`. The share preview `docs/social.png` (1200 × 630) is rendered from `docs/social.html` with headless Edge (command in its header). The download buttons ask the GitHub API for the latest release (button: installer, `a.dl-zip` links: portable zip) and fall back to `/releases/latest`, so a release needs no page edit. Feature changes go into README and the page.
+  - Section "Clearer contracts" (requested by the user on 2026-12-28): made-up titles before and after, in the forms `gametext.rs` writes; when `title` or `body` changes there, change `deals` and `meanings` here and the table in the README. No text of the game in it.
+  - Section "Try it here": a small copy of the HUD skin's tiles in CSS (frame, label, LED, amber while moving, power panel), after `skin/classic.rs` and `theme.rs`; follow them there when they change. Its icons are our own simple drawings: CIG's may only be used as part of the software.
   - Section "Six themes": the panel wears the theme picked in it. One set of CSS values per theme (`[data-look]`) dresses the panel and its button in the picker; a new theme needs such a set, a line in `looks`, its font in `docs/fonts/` and a `theme-<id>.png`.
 - README and website images: `docs/screenshots/` (see "Screenshots" below), banner `docs/banner.svg` (Orbitron embedded).
 
@@ -243,7 +245,7 @@ cargo build
 pwsh scripts/screenshots.ps1
 ```
 
-`pwsh scripts/screenshots.ps1 pilot touch` retakes only those. The script holds the list (file, size, scenario, manufacturer); keep this table in step with it. It starts one demo instance per shot with the profile `shots`, sizes the client area exactly, captures with `PrintWindow` and stops the instance. About 2 min in all.
+`pwsh scripts/screenshots.ps1 pilot touch` retakes only those. The script holds the list (file, size, scenario, manufacturer); keep this table in step with it. It starts one demo instance per shot with a new profile (removed again), sizes the client area exactly, captures with `PrintWindow` and stops the instance. About 2 min in all, or 40 s as four scripts side by side with other shots each. Screenshots always use the made-up `assets/sample.tsv`, never the game's data (`show_catalogue`).
 
 | File | Size | Shows | Used in |
 |---|---|---|---|
@@ -251,6 +253,8 @@ pwsh scripts/screenshots.ps1
 | `onfoot.png` | 1280 × 720 | On foot, neutral theme, SELF and SOCIAL | README gallery, website gallery |
 | `mining.png` | 1280 × 720 | Mining, Argo, mining page in front | README gallery, website gallery |
 | `gunner.png` | 1280 × 720 | Gunner, Crusader | README gallery, website gallery |
+| `blueprints.png` | 1280 × 720 | On foot, BLUEPRINTS and CONTRACT, made-up examples | README gallery, website gallery |
+| `scan.png` | 1280 × 720 | Scan mode, MISC, the signature scanner with "12" typed, made-up examples | README gallery, website gallery |
 | `server.png` | 1600 × 800 | Server crash, Drake, debug page on the third panel | README gallery, website gallery |
 | `touch.png` | 600 × 900 | Pilot, Aegis, one panel, portrait | README, website gallery |
 | `ipad.png` | 768 × 1024 | On foot, one panel, iPad format | website, "Use your iPad" |
@@ -264,7 +268,7 @@ pwsh scripts/screenshots.ps1
 - `docs/social.png` (share preview) embeds `pilot.png`; the script renders it again with headless Edge.
 - Keep file names and sizes: `docs/index.html` has width and height of every image in its markup (hero, iPad, gallery list `shots`, themes list `looks`).
 - A new screenshot needs a line in the script, a row here, and its place in `README.md` and/or `docs/index.html`.
-- The script sets the state through `SHOT_*` environment switches (`demo::shot`): start scenario, manufacturer, theme, debug page shown and in front on the third panel, one panel, gear up (`SHOT_FLYING`, on in every shot: a ship with its gear down counts as landed, so all speed readouts would show 0). They exist in debug builds only. A state they cannot reach (open settings, a pressed tile) still needs a temporary change in code.
+- The script sets the state through `SHOT_*` environment switches (`demo::shot`): start scenario, manufacturer, theme, debug page shown and in front on the third panel, one panel, the pages in front (`SHOT_PAGES`), a number in the signature scanner (`SHOT_TYPED`), gear up (`SHOT_FLYING`, on in every shot: a ship with its gear down counts as landed, so all speed readouts would show 0). They exist in debug builds only. A state they cannot reach (open settings, a pressed tile) still needs a temporary change in code.
 - `ipad.png` is the desktop app in iPad format, not the web client: same UI code, but it shows the FULLSCREEN button the web client lacks.
 
 ## Workflow and pitfalls (Windows)
@@ -277,7 +281,7 @@ pwsh scripts/screenshots.ps1
   - `Process.MainWindowHandle` can return a 16 px helper window right after start, which captures as a black image: wait until the window is wider than that (`scripts/screenshots.ps1` does).
   - Window size via `SetWindowPos` with `SWP_NOACTIVATE`. **PowerShell does not distinguish `$h` from `$H`.** A parameter `$H` (height) gets overwritten by `$h = …MainWindowHandle`. That produced an absurd window height and a wgpu crash ("Surface width and height must be within the maximum supported texture size") that looked like an app bug.
 - A second StarMFD with the same profile refuses to start (`profile.rs`): both would save, and the last one would undo what the other changed. The restart after an update waits for the old one (`STARMFD_RESTART`).
-- Use separate profiles for test runs (`--profile shotN`; the screenshot script uses `shots`) so the user's settings stay untouched. A profile with preset values can be prepared via `app.ron`, e.g. `{"lang": "de", "demo": "1", "debug": "1"}`.
+- Use separate profiles for test runs (`--profile shotN`; the screenshot script uses one of its own for each shot) so the user's settings stay untouched. A profile with preset values can be prepared via `app.ron`, e.g. `{"lang": "de", "demo": "1", "debug": "1"}`.
 - The user likes to try things in the running demo in parallel; screenshots may therefore show open settings or a maximised window.
 
 ## Open / not verified

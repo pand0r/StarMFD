@@ -74,7 +74,9 @@ const LINE_H: f32 = 26.0;
 
 impl Scan {
     pub fn pinned(pins: Vec<String>) -> Self {
-        Self { pins, ..Default::default() }
+        // screenshots: the scanner with a number half typed
+        let typed = crate::demo::shot("TYPED").unwrap_or_default();
+        Self { pins, tool: (!typed.is_empty()).then_some(Tool::Signature), typed, ..Default::default() }
     }
 
     pub fn signals(&self) -> Vec<Signal> {

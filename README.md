@@ -34,7 +34,7 @@
 | **📟 Real instruments** | Shield faces, speed and altitude, compass, fuel bars, warning lamps, quantum spool, vitals rings and a calm heart-rate line – drawn live, not just numbers. |
 | **⏱️ Keeps count** | The tracked contract with its countdown and progress, what you earned this session and per hour, how long the fuel lasts at the current burn, and a log of where you went and what happened. An incoming missile puts a band across the bottom of every page, with the decoys and noise you have left, and a hit makes the edge of the window flash. Without your helmet where there is no air, a warning fills the whole window; the SELF page shows whether it is on your head, in your hand or on your hip. Stall, empty boost, low oxygen and an overdose blink in the status bar; leaving an armistice zone or a new CrimeStat pops up over the panels. |
 | **📐 Tracks your blueprints** | The BLUEPRINTS page shows which crafting blueprints you have and which are missing, by kind, size and class, with the material, the crafting time and the contracts that give each one. New ones are picked up from the game's log the moment you receive them, earlier ones from the logs the game has kept; anything older you tick off by hand. Put several on the crafting plan and it adds up the material; for every mineral you see where to find it and what can be made from it. On foot the CONTRACT page also shows what your tracked contract may give and which contracts still have something for you. |
-| **📡 Reads scan signatures** | In scan mode, type the number your scanner shows, on the keys of the page or on the PC's keyboard: from the first digit on, StarMFD tells what it may be and how many lie together, then where the material is found, how common it is there, and what is nearest to you. Or go the other way: look up a material and see where to go. Pin up to three materials you are looking for. |
+| **📡 Reads scan signatures** | In scan mode, open the *signature scanner* and type the number your scanner shows, on its keys or on the PC's keyboard: from the first digit on, StarMFD tells what it may be and how many lie together. *Find materials* goes the other way: every mineral, plant and part with the places to get it, how common it is there and what is nearest to you. Pin up to three you are looking for; both share the pins. |
 | **📝 Better contract texts** | If you like, StarMFD adds to the contract texts in the game itself: how many of the blueprints a contract may give you already have, the reputation, the route, whether a bounty is on a ship or on foot, and in the description the blueprints, difficulty and waiting time. Ship components carry their kind, size, grade and class in front of the name. Pick what you want under ⚙ › *Texts in the game* and press *Write into the game*; *Restore the original* takes it back. English game only; write again after a game patch. |
 | **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Switch pages with the tabs or a sideways swipe. Run several windows with their own profile on several monitors. |
 | **🛰️ Server watch** | Optional debug page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
@@ -48,11 +48,26 @@
 |:---:|:---:|
 | <img src="docs/screenshots/onfoot.png" alt="On foot: vitals, pulse, location and emotes"><br><sub>**On foot** – vitals, pulse, location, emotes</sub> | <img src="docs/screenshots/mining.png" alt="Mining in an Argo ship"><br><sub>**Mining** – the operator mode moves its page to the front</sub> |
 | <img src="docs/screenshots/gunner.png" alt="Gunner seat in a Crusader ship"><br><sub>**Gunner** – weapons, gimbal and fire modes</sub> | <img src="docs/screenshots/server.png" alt="Drake ship with the debug page showing a server crash warning"><br><sub>**Server watch** – debug page with crash suspicion</sub> |
+| <img src="docs/screenshots/blueprints.png" alt="Blueprint collection by kind, next to the tracked contract and the blueprints it may give"><br><sub>**Blueprints** – your collection, and what the tracked contract may give (made-up examples)</sub> | <img src="docs/screenshots/scan.png" alt="Signature scanner in a MISC ship: two digits typed, four materials they may stand for"><br><sub>**Signature scanner** – type a number, see what it may be (made-up examples)</sub> |
 
 <p align="center">
   <img src="docs/screenshots/touch.png" alt="Single MFD on a narrow portrait touch display" width="360"><br>
   <sub><b>Portrait touch display</b> – one MFD, large tiles</sub>
 </p>
+
+## ◢ Contract texts in the game
+
+Switched on under ⚙ › *Texts in the game*, written only when you press the button. Every part has a switch of its own. These titles are made up; the tags look exactly like this.
+
+| Before | With StarMFD | What it tells |
+|---|---|---|
+| Small cargo haul | `[S direct] [Jr] Area18 to Lorville [+200 Rep]` | Size of the cargo, one stop each, for hauler rank Junior, route, reputation |
+| Medium cargo haul | `[M] [Mem] Everus Harbor to Area18 +2 [+350 Rep]` | The same with two more stops |
+| Wanted: Jax Moreno | `[Ship] [HRT] Wanted: Jax Moreno [BP 2/7] [+500 Rep]` | In your ship, high-risk target; gives one of seven blueprints, you have two |
+| Wanted: Rhea Stone | `[FPS] [LRT] Wanted: Rhea Stone [~BP 0/3] [+150 Rep]` | On foot, low-risk target; `~`: not every contract with this title gives a blueprint |
+| Bulwark | `[SHLD S2 B IND] Bulwark` | A ship component: shield, size 2, grade B, industrial |
+
+The description lists the blueprints, those you have marked as yours, with the difficulty, the waiting time and the reputation. [Try it on the website](https://pand0r.github.io/StarMFD/#contracts).
 
 ## ◢ Themes
 
@@ -77,6 +92,8 @@ Switch them any time under ⚙ › *Display* › *Theme*. Every picture shows th
    ```
 3. **Connect:** start the game, copy the passphrase from *Options › Comms, FOIP, VR & Head Tracking*, paste it in StarMFD under ⚙ and press *Connect*.
 
+At the first start StarMFD asks whether it may read the game's data on your PC. That is for blueprints, materials and scan signatures; everything else works without it, and you can allow it later under ⚙ › *Game & channel*.
+
 No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo mode* and pick a situation and a manufacturer.
 
 ## ◢ Usage
@@ -87,6 +104,7 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo
 | Theme | ⚙ › *Display* › *Theme* |
 | MFDs per window | ⚙ › *Display* › *Auto (1–3)* or *1* |
 | LIVE, HOTFIX, PTU … | StarMFD follows the channel you started last in the launcher; ⚙ › *Game & channel* pins one. LIVE and HOTFIX share your blueprints and the passphrase, every test server has its own, as well as its own texts in the game |
+| Signature scanner, materials | On the SCAN page while your ship is in scan mode. On the PC just type: digits open the scanner, letters narrow down *Find materials* |
 | Blueprint tracker | ⚙ › *Blueprints*: switch it off, or delete the list |
 | Server mode (iPad only) | ⚙ › *iPad / Browser* › *Server mode* or start with `--headless`: no MFDs on the PC, only the link, the QR code and the connected iPads |
 | Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position |
@@ -143,7 +161,7 @@ cargo build --release
 - StarMFD's own code: [MIT](LICENSE).
 - Uses the crates of the [Star Citizen SDK](https://github.com/cig-oss/starcitizen-sdk) under the *Star Citizen Developer Terms and Licence* (see [`LICENSES/`](LICENSES) and [`NOTICE`](NOTICE)): free, non-commercial, for Star Citizen projects only.
 - `assets/icons/`: official Star Citizen icons from the StarDeck plugin under the CIG asset licence ([`assets/icons/LICENSE.md`](assets/icons/LICENSE.md)). They may only be used in free software for Star Citizen and must not be redistributed on their own. Our copies are renamed and recoloured white.
-- `assets/emotes/`, `assets/salvage/`, `assets/body/`, `assets/ships/`: the emote and salvage icons, the figure of the Manual and the silhouette of mining and salvage ships are our own drawings, MIT like the code.
+- `assets/emotes/`, `assets/salvage/`, `assets/doors/`, `assets/lock/`, `assets/ports/`, `assets/body/`, `assets/ships/`: the emote, salvage, door, lock and port icons, the figure of the Manual and the silhouette of mining and salvage ships are our own drawings, MIT like the code.
 - Blueprints, minerals and contracts of the game are not part of StarMFD: it reads them from your own installation. `assets/sample.tsv` holds made-up examples.
 - `assets/fonts/`: Orbitron, Saira, B612, Barlow, Doto and National Park under the SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt), also in [`LICENSES/`](LICENSES)).
 - Theme colours and shapes are our own approximations, not game graphics. No CIG or manufacturer logos are included.

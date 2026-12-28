@@ -158,31 +158,98 @@ nav.top a.l:hover { color: var(--text); }
 .chip[aria-pressed="true"] { border-color: var(--sw); color: var(--sw); box-shadow: 0 0 12px color-mix(in srgb, var(--sw) 40%, transparent); }
 .chip::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; background: var(--sw); }
 
-.mfd { --mbg: #1A1A1A; --mp: #6CB8C7; --ma: #63F6FF; --mt: #DDF0F4; --mr: 0px; --mc: 12px;
-  background: var(--mbg); padding: 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
-  border: 1px solid color-mix(in srgb, var(--mp) 40%, transparent); position: relative; overflow: hidden;
-  transition: background .5s, border-color .5s; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
-.mfd .reboot { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--ma) 35%, transparent) 96%, var(--ma));
+/* The app's tiles: colours, frames and proportions are those of src/skin/classic.rs */
+.mfd { --mbg: #1A1A1A; --mp: #6CB8C7; --ma: #63F6FF; --mt: #DDF0F4; --mr: 0px; --mc: 12px; --ms: 1.5px; --off: #D5281C;
+  --panel: color-mix(in srgb, var(--mp) 8%, var(--mbg)); --lines: color-mix(in srgb, var(--mp) 7%, transparent);
+  background: linear-gradient(var(--lines) 1px, transparent 1px) 0 0 / 40px 40px, linear-gradient(90deg, var(--lines) 1px, transparent 1px) 0 0 / 40px 40px, var(--mbg);
+  padding: 8px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 136px; gap: 6px; color: var(--mt);
+  position: relative; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+@property --fill { syntax: "<color>"; inherits: true; initial-value: #000; }
+.mfd .reboot { position: absolute; inset: 0; z-index: 2; pointer-events: none; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--ma) 35%, transparent) 96%, var(--ma));
   transform: translateY(-100%); }
 .mfd.booting .reboot { animation: reboot .7s ease-out; }
 @keyframes reboot { to { transform: translateY(100%); } }
-.tile { font: inherit; text-align: left; color: var(--mt); cursor: pointer; min-height: 110px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between;
-  background: color-mix(in srgb, var(--mp) 8%, var(--mbg)); border: 1.5px solid color-mix(in srgb, var(--mp) 55%, transparent);
-  border-radius: var(--mr); clip-path: polygon(var(--mc) 0, 100% 0, 100% calc(100% - var(--mc)), calc(100% - var(--mc)) 100%, 0 100%, 0 var(--mc));
-  transition: background .3s, border-color .3s, transform .1s, box-shadow .3s; position: relative; }
-.tile:active { transform: scale(.97); }
-.tile .lbl { font-size: 14px; color: var(--mp); text-transform: uppercase; letter-spacing: .06em; transition: color .5s; }
-.tile .val { font: 500 clamp(18px, 2.4vw, 26px) Orb, sans-serif; letter-spacing: .04em; }
-.tile.on { background: color-mix(in srgb, var(--ma) 18%, var(--mbg)); border-color: var(--ma); box-shadow: inset 0 0 22px color-mix(in srgb, var(--ma) 25%, transparent); }
-.tile.on .lbl { color: var(--ma); }
-.tile .led { position: absolute; top: 10px; right: 10px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--mp); }
-.tile.on .led { background: var(--ma); border-color: var(--ma); box-shadow: 0 0 10px var(--ma); }
-.tile.busy .val { animation: blink .5s steps(2) infinite; }
+.mfd button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+/* a frame with cut or round corners: the edge below, the ground a line's width smaller above it */
+.tile, .pb { position: relative; isolation: isolate; background: none; }
+.tile { --fill: var(--panel); --edge: color-mix(in srgb, var(--mp) 80%, var(--mbg)); min-width: 0; line-height: 1.1; transition: --fill .3s, filter .3s; }
+.tile::before, .tile::after { content: ""; position: absolute; inset: 0; z-index: -2; border-radius: var(--mr); background: var(--edge);
+  clip-path: polygon(var(--c, var(--mc)) 0, 100% 0, 100% calc(100% - var(--c, var(--mc))), calc(100% - var(--c, var(--mc))) 100%, 0 100%, 0 var(--c, var(--mc))); transition: background .25s; }
+.tile::after { --c: max(0px, var(--mc) - .59 * var(--ms)); z-index: -1; inset: var(--ms); border-radius: max(0px, var(--mr) - var(--ms));
+  background: linear-gradient(color-mix(in srgb, var(--mp) 8%, var(--fill)), color-mix(in srgb, #000 30%, var(--fill))); }
+/* the circle that runs out from where a tile was pressed */
+.ripple { position: absolute; inset: 0; overflow: hidden; border-radius: var(--mr); pointer-events: none;
+  clip-path: polygon(var(--mc) 0, 100% 0, 100% calc(100% - var(--mc)), calc(100% - var(--mc)) 100%, 0 100%, 0 var(--mc)); }
+.ripple::before { content: ""; position: absolute; left: var(--x); top: var(--y); width: var(--d); height: var(--d); margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2);
+  border-radius: 50%; background: var(--ma); opacity: 0; animation: ripple .5s; }
+@keyframes ripple { from { transform: scale(0); opacity: .3; animation-timing-function: cubic-bezier(.33, 1, .68, 1); } to { transform: none; opacity: 0; } }
+/* a new value: the old one slides up and out, the new one in from below, and a frame of light runs outwards */
+.val.in { animation: in .25s cubic-bezier(.33, 1, .68, 1); }
+.val.out { opacity: 0; animation: out .25s cubic-bezier(.33, 1, .68, 1); }
+@keyframes in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes out { from { opacity: 1; } to { opacity: 0; transform: translateY(-10px); } }
+.tile .pulse { inset: 0; width: 100%; height: 100%; margin: 0; pointer-events: none; }
+.tile .pulse * { stroke: var(--edge); stroke-width: 2; stroke-linejoin: miter; vector-effect: non-scaling-stroke; opacity: 0; transform-box: fill-box; transform-origin: center; animation: pulse .6s cubic-bezier(.33, 1, .68, 1); }
+@keyframes pulse { from { opacity: 1; stroke-width: 2; } to { opacity: 0; stroke-width: 0; transform: scale(var(--sx), var(--sy)); } }
+.tile.info { --edge: color-mix(in srgb, var(--mp) 38%, var(--mbg)); }
+button.tile:hover { --fill: color-mix(in srgb, var(--mp) 12%, var(--panel)); }
+button.tile:active { --fill: color-mix(in srgb, var(--mp) 45%, var(--panel)); }
+.tile.on { --fill: color-mix(in srgb, var(--mp) 28%, var(--panel)); --edge: var(--mp); filter: drop-shadow(0 0 5px color-mix(in srgb, var(--mp) 45%, transparent)); }
+/* in between: a band of light runs across while the frame breathes; gone after two runs (see "gear" in the script) */
+.tile.busy { --fill: color-mix(in srgb, var(--amber) 10%, var(--panel)); --edge: var(--amber); animation: breathe .83s ease-in-out infinite; }
+.tile.busy::after { background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--amber) 22%, transparent), transparent) 0 0 / 70% 100% no-repeat,
+  linear-gradient(color-mix(in srgb, var(--mp) 8%, var(--fill)), color-mix(in srgb, #000 30%, var(--fill))); animation: band 1.43s linear infinite; }
+@keyframes breathe { 0%, 100% { filter: drop-shadow(0 0 2px color-mix(in srgb, var(--amber) 25%, transparent)); } 50% { filter: drop-shadow(0 0 5px color-mix(in srgb, var(--amber) 60%, transparent)); } }
+@keyframes band { from { background-position: -233% 0, 0 0; } to { background-position: 333% 0, 0 0; } }
+.tile .lbl { position: absolute; left: 12px; top: 11px; font-size: 17px; color: var(--mp); white-space: nowrap; }
+.mfd.caps .lbl, .mfd.caps .sub { text-transform: uppercase; }
+.tile .val { position: absolute; left: 12px; right: 51px; top: 50%; height: 40px; margin-top: -8px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; font: 32px/40px Orb, sans-serif; }
+.tile .sub { position: absolute; left: 12px; top: 42%; font-size: 17px; color: color-mix(in srgb, var(--mp) 75%, var(--panel)); }
+.tile .val.name { right: 12px; margin-top: 4px; }
+.tile.busy .val { color: var(--amber); }
+.tile svg { overflow: visible; position: absolute; right: 12px; top: 50%; width: 36px; height: 36px; margin-top: -6px; fill: none; stroke: color-mix(in srgb, var(--mp) 82%, var(--panel)); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tile svg * { transition: transform .3s, opacity .3s, fill .3s; }
+.tile.on svg { stroke: var(--ma); }
+.tile.busy svg { stroke: var(--amber); }
+.tile .solid { fill: currentColor; stroke: none; color: color-mix(in srgb, var(--mp) 82%, var(--panel)); }
+.tile.on .solid { color: var(--ma); }
+.tile .led { position: absolute; top: 14px; right: 13px; width: 9px; height: 9px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--mt) 40%, transparent); }
+.tile.on .led { background: var(--ma); border-color: var(--ma); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ma) 22%, transparent); }
+.tile.busy .led { background: var(--amber); border-color: var(--amber); box-shadow: none; }
+.tile.busy .led, .pb.busy b { animation: blink .8s ease-in-out infinite; }
 @keyframes blink { 50% { opacity: .35; } }
-.tile.wide { grid-column: span 3; min-height: 92px; cursor: default; }
-.bars { display: flex; gap: 4px; }
-.bars i { flex: 1; height: 10px; background: var(--ma); opacity: .9; transition: opacity .4s, background .5s; }
-.bars i.off { opacity: .12; }
+/* plain keys: icon above the name, both in the middle */
+.tile.key { text-align: center; }
+.tile.key svg { left: 50%; right: auto; top: 22px; width: 52px; height: 52px; margin: 0 0 0 -26px; }
+.tile.key .lbl { left: 4px; right: 4px; top: auto; bottom: 14px; font-size: 21px; color: var(--mt); }
+.tile.key.sent .lbl { color: var(--ma); }
+/* states: bulb, doors, lock, gear arrow */
+.tile .bulb { fill: transparent; filter: drop-shadow(0 0 0 transparent); transition: fill .45s, filter .45s; }
+.tile.on .bulb { fill: var(--ma); filter: drop-shadow(0 0 5px var(--ma)); }
+.on .left { transform: translateX(-3px); } .on .right { transform: translateX(3px); }
+.on .shackle { transform: translateY(2.5px); }
+.arrow { transform-origin: 25px 16px; } .up .arrow { transform: rotate(180deg); }
+/* the power panel */
+.power { grid-column: span 3; }
+.keys { position: absolute; inset: 34px 12px 11px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 1.3fr; gap: 8px; max-width: 480px; margin: 0 auto; }
+.keys::before { content: ""; position: absolute; left: 4%; right: 26%; top: 50%; height: 2px; background: var(--mp); z-index: -1; }
+.pb { padding: 11px 7px 8px; display: flex; flex-direction: column; justify-content: space-between; align-items: stretch; text-align: center; }
+.pb::before, .pb::after { content: ""; position: absolute; border-radius: var(--mr); clip-path: polygon(var(--mc) 0, 100% 0, 100% calc(100% - var(--mc)), calc(100% - var(--mc)) 100%, 0 100%, 0 var(--mc)); }
+.pb::before { inset: 0; z-index: -2; background: color-mix(in srgb, #000 45%, var(--mbg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mt) 22%, transparent); }
+.pb::after { inset: 3px; z-index: -1; background: color-mix(in srgb, var(--mp) 20%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mp) 70%, transparent), inset 0 2px 0 color-mix(in srgb, var(--mt) 16%, transparent); }
+.pb:active { transform: translateY(1.5px); }
+.pb span { font-size: 16px; line-height: 1.2; text-transform: uppercase; }
+.pb b { transition: background .25s, color .25s, box-shadow .25s; font: 15px/1.7 Orb, sans-serif; border-radius: 2px; color: color-mix(in srgb, var(--mt) 45%, var(--mbg)); background: var(--mbg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mt) 20%, transparent); }
+.pb.on b { color: var(--mbg); background: color-mix(in srgb, var(--ma) 85%, var(--mbg)); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ma) 20%, transparent); }
+.pb.busy b { color: var(--mbg); background: var(--amber); }
+.lamps { display: grid; gap: 5px; }
+.lamps span { display: flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; text-transform: uppercase; border-radius: 2px; border: 1px solid var(--mp); background: color-mix(in srgb, var(--mp) 22%, var(--panel)); position: relative; padding-left: 14px; }
+.lamps span::before { content: ""; position: absolute; left: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--ma); }
+.cold .lamps span { background: var(--off); border-color: var(--off); color: #fff; } .cold .lamps span::before { background: none; box-shadow: inset 0 0 0 1px #fff; }
+.cold .keys::before { background: color-mix(in srgb, var(--mt) 20%, var(--mbg)); }
+@media (max-width: 560px) { .mfd { grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(124px, auto); } .power { grid-column: span 2; min-height: 160px; }
+  .wide-only { display: none; } .keys { grid-template-columns: repeat(4, 1fr); inset: 34px 9px 9px; } .keys::before { right: 4%; }
+  .lamps { grid-column: span 4; grid-template-columns: repeat(3, 1fr); height: 22px; } .pb { padding: 9px 5px 7px; } .pb span { font-size: 14px; } }
 .hint { color: var(--dim); font-size: 15px; margin-top: 10px; }
 
 /* ---------- themes ----------
@@ -231,6 +298,38 @@ nav.top a.l:hover { color: var(--text); }
   .look[aria-pressed="true"] { outline-offset: 2px; }
   .worn { flex-direction: column; min-height: 150px; }
 }
+
+/* ---------- contracts ---------- */
+.modes { display: inline-flex; margin: 26px 0 18px; border: 1px solid var(--line); }
+.mode { font: 500 14px Orb, sans-serif; letter-spacing: .1em; text-transform: uppercase; padding: 13px 20px; border: 0; cursor: pointer; color: var(--dim); background: var(--panel); }
+.mode[aria-pressed="true"] { color: var(--bg); background: var(--blue); }
+.deals { display: grid; grid-template-columns: 1.25fr 1fr; gap: 22px; align-items: start; }
+.deal-list { padding: 8px 24px; }
+.deal { padding: 16px 0; border-bottom: 1px solid var(--line); min-height: 88px; }
+.deal:last-child { border: 0; }
+.deal small { display: block; color: var(--dim); font-size: 15px; margin-bottom: 4px; }
+.deal .title { font-size: 21px; line-height: 1.7; }
+.deals .now { display: none; }
+.deals.with .was { display: none; }
+.deals.with .now { display: inline; animation: fade .4s; }
+@keyframes fade { from { opacity: 0; } }
+.tag { font: inherit; line-height: 1.3; padding: 1px 5px; margin: 0 1px; border: 0; border-bottom: 1px dashed currentColor; color: var(--amber); background: none; cursor: pointer; }
+/* the game does not highlight the route either */
+.tag[data-key="route"], .tag[data-key="stops"] { color: var(--text); }
+.tag.tag:hover, .tag.tag[aria-pressed="true"] { color: var(--bg); background: var(--amber); }
+.means { min-height: 104px; margin: 0; padding: 18px 24px; border-top: 1px solid var(--line); font-size: 18px; }
+.means b { color: var(--amber); font-weight: inherit; }
+.job { padding: 24px; font-size: 17px; }
+.job p { margin: 0 0 14px; color: var(--dim); }
+.job h4 { margin: 18px 0 6px; font: inherit; color: var(--blue); letter-spacing: .05em; }
+.job ul { margin: 0; padding: 0; list-style: none; } .job li::before { content: "- "; }
+.job i, .job dt { font-style: normal; color: var(--amber); }
+.job dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; } .job dd { margin: 0; }
+.deals.with .job .now { display: block; }
+.how3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px 34px; margin: 34px 0 0; padding: 0; list-style: none; counter-reset: h; color: var(--dim); }
+.how3 li { counter-increment: h; } .how3 li::before { content: counter(h) " "; font-family: Orb; color: var(--blue); margin-right: 6px; }
+.how3 b { color: var(--text); font-weight: inherit; }
+@media (max-width: 900px) { .deals, .how3 { grid-template-columns: 1fr; } }
 
 /* ---------- gallery ---------- */
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 30px 0 18px; }
@@ -369,7 +468,13 @@ footer p { margin: 6px 0; }
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.4-1-2.4s.8-1.5 2-1.5H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/></svg>
       <h3>Looks like your ship</h3><p>Colours and shapes change with the maker of the ship you sit in – Aegis, Drake, Anvil, Origin, MISC and many more. On top of that there are <a href="#themes">six themes</a> to choose from.</p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 16a8 8 0 1 1 16 0"/><path d="m12 16 4-5"/><path d="M3 20h18"/></svg>
-      <h3>Real instruments</h3><p>Shields, speed, altitude, compass, fuel and how long it lasts, warning lamps, your heart rate and the contract countdown – drawn live, not just numbers. An incoming missile puts a large band across every page, and a missing helmet where there is no air fills the whole screen. A page of its own keeps track of your crafting blueprints, adds up the material and tells where to find it. In scan mode a calculator tells what the number on your scanner stands for.</p></article>
+      <h3>Real instruments</h3><p>Shields, speed, altitude, compass, fuel and how long it lasts, warning lamps, your heart rate and the contract countdown – drawn live, not just numbers. An incoming missile puts a large band across every page, and a missing helmet where there is no air fills the whole screen.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 8h8M8 12h5"/><path d="m13 17 2 2 4-4"/></svg>
+      <h3>Tracks your blueprints</h3><p>See which crafting blueprints you have and which are missing. New ones are ticked off by themselves. Plan what to craft, and StarMFD adds up the material and tells which contracts give what you lack.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20a16 16 0 0 1 16-16M4 20a10 10 0 0 1 10-10"/><circle cx="6" cy="18" r="2"/><path d="M15 15h6v6h-6z"/></svg>
+      <h3>Finds what you mine</h3><p>Type the number on your scanner, and StarMFD tells what kind of rock it is. Or pick a material and see where to find it, the nearest place first if you like.</p></article>
+    <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v12H9l-5 4z"/><path d="M8 8h8M8 12h5"/></svg>
+      <h3>Clearer contracts</h3><p>If you want, contract titles in the game show the reward in reputation, the route and how many of its blueprints you already have. One button writes it, another takes it back. <a href="#contracts">See examples</a></p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="13" height="10" rx="1"/><rect x="15" y="8" width="7" height="12" rx="1.5"/><path d="M6 19h5"/></svg>
       <h3>Any screen, also iPad</h3><p>A second monitor, a small touch display or an iPad over Wi-Fi. One to three screens side by side, big buttons for fingers, swipe to change the page.</p></article>
     <article class="card hud rv"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>
@@ -393,13 +498,15 @@ footer p { margin: 6px 0; }
     </div>
     <div class="mfd rv" id="mfd">
       <div class="reboot" aria-hidden="true"></div>
-      <button class="tile on" data-t="gear"><span class="led"></span><span class="lbl">Landing gear</span><span class="val">DOWN</span></button>
-      <button class="tile" data-t="lights" data-a="OFF" data-b="ON"><span class="led"></span><span class="lbl">Lights</span><span class="val">OFF</span></button>
-      <button class="tile" data-t="doors" data-a="CLOSED" data-b="OPEN"><span class="led"></span><span class="lbl">Doors</span><span class="val">CLOSED</span></button>
-      <button class="tile" data-t="qt"><span class="lbl">Quantum</span><span class="val">READY</span></button>
-      <button class="tile on" data-t="shields" data-a="OFF" data-b="ON"><span class="led"></span><span class="lbl">Shields</span><span class="val">ON</span></button>
-      <button class="tile" data-t="ping"><span class="lbl">Radar</span><span class="val">PING</span></button>
-      <div class="tile wide"><span class="lbl">Shield strength</span><div class="bars" id="bars"></div></div>
+      <div class="tile info" style="grid-column: span 2"><span class="lbl">Vehicle</span><span class="sub" id="maker">Aegis</span><span class="val name">Demo ship</span></div>
+      <button class="tile" type="button" data-t="switch" data-a="OFF" data-b="ON" aria-pressed="false"><span class="lbl">Lights</span><span class="led"></span><span class="val">OFF</span><svg viewBox="0 0 32 32" aria-hidden="true"><path class="bulb" d="M16 4a9 9 0 0 0-5 16.5V24h10v-3.5A9 9 0 0 0 16 4z"/><path d="M12.5 28h7"/></svg></button>
+      <button class="tile" type="button" data-t="switch" data-a="CLOSED" data-b="OPEN" aria-pressed="false"><span class="lbl">Doors</span><span class="led"></span><span class="val">CLOSED</span><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 5h24v22H4z"/><g class="left"><path d="M15 5v22"/><path class="solid" d="m8 13 4 3-4 3z"/></g><g class="right"><path d="M17 5v22"/><path class="solid" d="m24 13-4 3 4 3z"/></g></svg></button>
+      <div class="tile info power"><span class="lbl">Power</span><div class="keys"><button class="pb on" type="button" aria-pressed="true"><span>Reactor</span><b>ON</b></button><button class="pb on" type="button" aria-pressed="true"><span>Engines</span><b>ON</b></button><button class="pb on" type="button" aria-pressed="true"><span>Weapons</span><b>ON</b></button><button class="pb on" type="button" aria-pressed="true"><span>Shields</span><b>ON</b></button><div class="lamps"><span>Coolers</span><span>Life</span><span>Radar</span></div></div></div>
+      <button class="tile" type="button" data-t="switch" data-a="UNLOCKED" data-b="LOCKED" aria-pressed="false"><span class="lbl">Door lock</span><span class="led"></span><span class="val">UNLOCKED</span><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 15h18v13H7z"/><path class="shackle" d="M11 12.5V9a5 5 0 0 1 10 0v3.5"/><path d="M16 20v3"/></svg></button>
+      <button class="tile on" type="button" data-t="gear" data-a="UP" data-b="DOWN" aria-pressed="true"><span class="lbl">Landing gear</span><span class="led"></span><span class="val">DOWN</span><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="10" cy="22" r="6"/><circle cx="10" cy="22" r="1.5"/><path d="M10 16V6h8"/><path class="arrow" d="M25 9v14m-4-4 4 4 4-4"/></svg></button>
+      <button class="tile wide-only" type="button" data-t="switch" data-a="OFF" data-b="ON" aria-pressed="false"><span class="lbl">Night vision</span><span class="led"></span><span class="val">OFF</span><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 6c4 4-4 7 0 11s-2 6-1 9M17 6c4 4-4 7 0 11s-2 6-1 9M26 6c4 4-4 7 0 11s-2 6-1 9"/></svg></button>
+      <button class="tile key" type="button" data-t="key"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10"/><path d="M16 2v7m0 14v7M2 16h7m14 0h7M16 16l5-6"/><circle class="solid" cx="16" cy="16" r="2.2"/></svg><span class="lbl">Scan mode</span></button>
+      <button class="tile key" type="button" data-t="key"><svg viewBox="0 0 32 32" aria-hidden="true"><circle class="solid" cx="8" cy="24" r="3"/><path d="M8 15a9 9 0 0 1 9 9M8 9.5A14.5 14.5 0 0 1 22.5 24M8 4a20 20 0 0 1 20 20"/></svg><span class="lbl">Ping</span></button>
     </div>
   </div>
 </section>
@@ -428,6 +535,38 @@ footer p { margin: 6px 0; }
   <div class="stage hud rv"></div>
 </section>
 
+<section id="contracts" class="wrap">
+  <div class="rv">
+    <h2>Clearer contracts</h2>
+    <p class="lead">In the game, many contracts share a title that tells little. If you like, StarMFD writes what matters right into it, so you can compare contracts without opening each one. Switch between the two, and tap a tag to see what it means.</p>
+    <div class="modes" role="group" aria-label="Contract list"><button class="mode" type="button" aria-pressed="false">Before</button><button class="mode" type="button" aria-pressed="true">With StarMFD</button></div>
+  </div>
+  <div class="deals with rv">
+    <div class="hud">
+      <div class="deal-list"></div>
+      <p class="means" aria-live="polite"></p>
+    </div>
+    <div class="job hud">
+      <h3>Inside a contract</h3>
+      <p>The description of the bounty from the list. What StarMFD adds stands below the client's own words.</p>
+      <div class="was">“Somebody has to stop this pilot. Bring a ship with guns.”</div>
+      <div class="now">
+        “Somebody has to stop this pilot. Bring a ship with guns.”
+        <h4>ONE OF THESE BLUEPRINTS, YOU HAVE 2 OF 7</h4>
+        <ul><li>Bramble Fleet</li><li>Fathom Hearth</li><li>Larkspur Bulwark</li><li>Larkspur Lookout</li><li>Northwind Rampart</li><li>Cinder Draught <i>(yours)</i></li><li>Halyard Shade <i>(yours)</i></li></ul>
+        <h4>CONTRACT DETAILS</h4>
+        <dl><dt>Difficulty (1-7):</dt><dd>Combat 4, Workload 2, Danger 4, Experience 3</dd><dt>Cooldown:</dt><dd>30 min</dd><dt>Reputation:</dt><dd>500</dd></dl>
+      </div>
+    </div>
+  </div>
+  <ul class="how3 rv">
+    <li><b>Pick what you want.</b> Eight switches under ⚙ › Texts in the game: blueprints, reputation, route, size, target, difficulty and tags on ship components.</li>
+    <li><b>Press “Write into the game”.</b> StarMFD never does it by itself. The game shows the new texts after its next start.</li>
+    <li><b>Changed your mind?</b> “Restore the original” brings back the texts as they were.</li>
+  </ul>
+  <p class="hint">The people, contracts and blueprints shown here are made up. Works with the game in English. After a game patch, press the button once more; StarMFD reminds you.</p>
+</section>
+
 <section id="start" class="wrap">
   <div class="rv">
     <h2>Get started in 3 steps</h2>
@@ -450,6 +589,7 @@ server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">CO
     <div class="step hud rv"><div>
       <h3>Connect</h3>
       <p>Start the game. In the game go to <b>Options › Comms, FOIP, VR &amp; Head Tracking</b> and copy the <b>passphrase</b> shown there. In StarMFD click the gear ⚙ at the bottom right, paste it and press <b>Connect</b>. Done – the screens come alive.</p>
+      <p>StarMFD also asks whether it may read the game's data on your PC. It needs that for blueprints, materials and the scanner. You can say no and allow it later.</p>
       <span class="note">No game running? Switch on ⚙ › <b>Demo</b> › <b>Demo mode</b> and look around first.</span>
     </div></div>
   </div>
@@ -477,13 +617,13 @@ server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">CO
   <h2 class="rv">Questions</h2>
   <div class="rv">
     <details><summary>Is this allowed? Can I get banned?</summary>
-      <p>StarMFD only uses the official telemetry interface that Cloud Imperium built into the game for tools like this, and it only sends documented actions that you trigger yourself. It does not change game files or read the game's memory.</p></details>
+      <p>StarMFD only uses the official telemetry interface that Cloud Imperium built into the game for tools like this, and it only sends documented actions that you trigger yourself. It never reads the game's memory and changes nothing in the game's folder by itself. The clearer contract texts are optional: only when you press the button does StarMFD put a text file into the folder that the game has for community translations, and you can take it back any time.</p></details>
     <details><summary>Does it cost anything?</summary>
       <p>No. StarMFD is free and will stay free. There are no ads and nothing to buy.</p></details>
     <details><summary>Is it official?</summary>
       <p>No. StarMFD is an unofficial, independent fan project. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.</p></details>
     <details><summary>Is my data sent anywhere?</summary>
-      <p>No. Game data is read on your own PC and stays there. The only outside connection is the check for updates at GitHub, which you can switch off. If you use the iPad, data only goes to devices in your own home network that know the secret link.</p></details>
+      <p>No. Game data is read on your own PC and stays there. For blueprints and materials StarMFD reads the game's data file, and it asks you first. The only outside connection is the check for updates at GitHub, which you can switch off. If you use the iPad, data only goes to devices in your own home network that know the secret link.</p></details>
     <details><summary>Does it work on Mac or Linux?</summary>
       <p>The app itself needs Windows, just like Star Citizen. The iPad view works on any tablet or phone with a modern browser.</p></details>
     <details><summary>Do I need a touch screen?</summary>
@@ -546,6 +686,8 @@ const shots = [
   ["Pilot", "pilot.png", 1600, 760, "In the pilot seat: shields, speed, altitude, compass, fuel and warning lamps, plus buttons for landing gear, power, lights and doors."],
   ["Mining", "mining.png", 1280, 720, "Switch to mining mode and the mining screen moves to the front by itself. The colours follow the ship maker, here Argo."],
   ["Gunner", "gunner.png", 1280, 720, "In a turret seat you only get what a gunner needs: weapons, gimbal and fire modes."],
+  ["Blueprints", "blueprints.png", 1280, 720, "Your crafting blueprints by kind, what you received last, and next to it what the contract you track may give. The names here are made up."],
+  ["Scanner", "scan.png", 1280, 720, "In scan mode: type the number your ship's scanner shows. After two digits only a few materials are left that it can stand for. The numbers here are made up."],
   ["Server watch", "server.png", 1600, 800, "The optional debug page (right) shows FPS, server FPS, ping, packet loss and frame times. When the server looks like it is about to crash, it says so – also in the status bar."],
   ["Touch screen", "touch.png", 600, 900, "On a narrow portrait screen or a tablet StarMFD shows one large screen with big buttons."],
 ];
@@ -570,6 +712,58 @@ function show(i, user) {
   if (!user) timer = setInterval(() => show((cur + 1) % shots.length), 6000); // auto-cycle until the visitor picks one
 }
 show(0);
+
+// Clearer contracts: what it is, title before, title with StarMFD. A part in brackets or with "|key" is
+// a tag that explains itself. The forms are those of src/gametext.rs.
+const deals = [
+  ["Hauling", "Small cargo haul", ["[S direct]", "[Jr]", "Area18 to Lorville|route", "[+200 Rep]"]],
+  ["Hauling", "Medium cargo haul", ["[M]", "[Mem]", "Everus Harbor to Area18 +2|stops", "[+350 Rep]"]],
+  ["Bounty", "Wanted: Jax Moreno", ["[Ship]", "[HRT]", "Wanted: Jax Moreno", "[BP 2/7]", "[+500 Rep]"]],
+  ["Bounty", "Wanted: Rhea Stone", ["[FPS]", "[LRT]", "Wanted: Rhea Stone", "[~BP 0/3]", "[+150 Rep]"]],
+  ["Ship component", "Bulwark", ["[SHLD S2 B IND]", "Bulwark"]],
+];
+const meanings = {
+  "[S direct]": "The size of the cargo: XS, S, M, L or XL. “direct” means one place to load and one to unload.",
+  "[M]": "The size of the cargo: XS, S, M, L or XL. Without “direct” there are more stops.",
+  "[Jr]": "The rank of hauler it is meant for, here Junior. It goes from Trainee to Master.",
+  "[Mem]": "The rank of hauler it is meant for, here Member. It goes from Trainee to Master.",
+  "route": "Where you load and where you deliver.",
+  "stops": "Where you load and where you deliver. “+2” means two more stops.",
+  "Rep": "The reputation you get for it.",
+  "[Ship]": "You fight in your ship. [FPS] means on foot, [PvP] that the target is another player.",
+  "[FPS]": "You fight on foot. [Ship] means in your ship, [PvP] that the target is another player.",
+  "[HRT]": "The risk, here a high-risk target. It goes from VLRT (very low) to ERT (extreme).",
+  "[LRT]": "The risk, here a low-risk target. It goes from VLRT (very low) to ERT (extreme).",
+  "[BP 2/7]": "This contract gives one of seven blueprints, and you already have two of them.",
+  "[~BP 0/3]": "The “~” means: not every contract with this title gives a blueprint. You have none of the three yet.",
+  "[SHLD S2 B IND]": "Kind, size, grade and class of the part: a shield, size 2, grade B, industrial.",
+};
+const dealBox = document.querySelector(".deals"), dealList = dealBox.querySelector(".deal-list"), means = dealBox.querySelector(".means");
+function explain(tag) {
+  dealList.querySelectorAll(".tag").forEach(t => t.setAttribute("aria-pressed", t === tag));
+  means.replaceChildren(Object.assign(document.createElement("b"), { textContent: tag.textContent }), " " + meanings[tag.dataset.key]);
+}
+deals.forEach(([kind, was, now]) => {
+  const row = document.createElement("div"), title = document.createElement("span"), after = document.createElement("span");
+  row.className = "deal"; title.className = "title"; after.className = "now";
+  now.forEach(part => {
+    const [text, key] = part.split("|");
+    if (!key && text[0] !== "[") return after.append(text + " ");
+    const t = Object.assign(document.createElement("button"), { className: "tag", type: "button", textContent: text, onclick: () => explain(t) });
+    t.dataset.key = key || (text.endsWith("Rep]") ? "Rep" : text);
+    after.append(t, " ");
+  });
+  title.append(Object.assign(document.createElement("span"), { className: "was", textContent: was }), after);
+  row.append(Object.assign(document.createElement("small"), { textContent: kind }), title);
+  dealList.append(row);
+});
+const modes = document.querySelectorAll(".mode");
+modes.forEach((m, i) => m.onclick = () => {
+  modes.forEach(o => o.setAttribute("aria-pressed", o === m));
+  dealBox.classList.toggle("with", i === 1);
+  if (i === 1) explain(dealList.querySelector('[data-key="[BP 2/7]"]')); else means.textContent = "This is what the list looks like without StarMFD.";
+});
+modes[1].click();
 
 // Themes: picture theme-<id>.png, name as in the app, the ship it is shown in, text.
 const looks = [
@@ -597,24 +791,27 @@ looks.forEach(([id, name, ship]) => {
 });
 wear(themes.dataset.look);
 
-// Mini MFD demo: colours are the app's maker themes (bg, primary, accent, text, corner).
+// Mini MFD demo: the app's maker themes (bg, primary, accent, text, corner, line width, names in capitals).
 const makers = {
-  "Aegis":    ["#1A1A1A", "#6CB8C7", "#63F6FF", "#DDF0F4", "c12"],
-  "Anvil":    ["#08111C", "#36FFD0", "#5CA9DE", "#86E3FC", "c6"],
-  "Drake":    ["#261B0A", "#FF9E39", "#FFFFE0", "#FFFFE0", "r0"],
-  "RSI":      ["#0E1213", "#918DD1", "#F19220", "#FFFEFD", "r4"],
-  "Origin":   ["#172232", "#77A9F4", "#FFFEFD", "#FFFEFD", "r14"],
-  "MISC":     ["#1B1A17", "#C2A957", "#00D7C8", "#FFFEFD", "r8"],
-  "Crusader": ["#000657", "#0084DD", "#0BE3F9", "#D3DEEA", "r10"],
-  "Argo":     ["#181B1B", "#F16604", "#C0DEC2", "#C0DEC2", "r0"],
+  "Aegis":    ["#1A1A1A", "#6CB8C7", "#63F6FF", "#DDF0F4", "c12", 1.5, 1],
+  "Anvil":    ["#08111C", "#36FFD0", "#5CA9DE", "#86E3FC", "c6", 2, 1],
+  "Drake":    ["#261B0A", "#FF9E39", "#FFFFE0", "#FFFFE0", "r0", 3, 1],
+  "RSI":      ["#0E1213", "#918DD1", "#F19220", "#FFFEFD", "r4", 1.5, 1],
+  "Origin":   ["#172232", "#77A9F4", "#FFFEFD", "#FFFEFD", "r14", 1, 0],
+  "MISC":     ["#1B1A17", "#C2A957", "#00D7C8", "#FFFEFD", "r8", 1.5, 1],
+  "Crusader": ["#000657", "#0084DD", "#0BE3F9", "#D3DEEA", "r10", 1, 0],
+  "Argo":     ["#181B1B", "#F16604", "#C0DEC2", "#C0DEC2", "r0", 3, 1],
 };
 const mfd = document.getElementById("mfd"), chips = document.querySelector(".chips");
 function theme(name) {
-  const [bg, p, a, t, shape] = makers[name], n = parseInt(shape.slice(1));
+  const [bg, p, a, t, shape, line, caps] = makers[name], n = parseInt(shape.slice(1));
   Object.entries({ "--mbg": bg, "--mp": p, "--ma": a, "--mt": t,
+    "--ms": line + "px",
     "--mr": shape[0] === "r" ? n + "px" : "0px", "--mc": shape[0] === "c" ? n + "px" : "0px" })
     .forEach(([k, v]) => mfd.style.setProperty(k, v));
   chips.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", c.textContent === name));
+  mfd.classList.toggle("caps", caps === 1);
+  document.getElementById("maker").textContent = name;
   mfd.classList.remove("booting"); void mfd.offsetWidth; mfd.classList.add("booting");
 }
 Object.entries(makers).forEach(([name, [, p, a]]) => {
@@ -625,34 +822,74 @@ Object.entries(makers).forEach(([name, [, p, a]]) => {
 });
 theme("Aegis");
 
-const bars = document.getElementById("bars");
-for (let i = 0; i < 16; i++) bars.append(document.createElement("i"));
-let shield = 16;
-function drawShield() { [...bars.children].forEach((b, i) => b.classList.toggle("off", i >= shield)); }
-drawShield();
-
-function flash(tile, busy, done, ms) {
-  const v = tile.querySelector(".val");
-  if (tile.classList.contains("busy")) return;
-  tile.classList.add("busy"); v.textContent = busy;
-  setTimeout(() => { tile.classList.remove("busy"); done(v); }, ms);
+// a long value shrinks to its tile, like in the app; where that gets too small the narrow font takes over
+function fit(v) {
+  v.style.fontFamily = v.style.fontSize = "";
+  for (let size = 32; v.scrollWidth > v.clientWidth && size > 12; size--) v.style.fontSize = size + "px";
+  if (v.scrollWidth <= v.clientWidth) return;
+  v.style.fontFamily = "Saira, sans-serif";
+  for (let size = 20; size === 20 || v.scrollWidth > v.clientWidth && size > 11; size--) v.style.fontSize = size + "px";
 }
-mfd.querySelectorAll("button.tile").forEach(tile => tile.onclick = () => {
-  const v = tile.querySelector(".val"), kind = tile.dataset.t;
-  if (kind === "gear") {
-    const down = tile.classList.contains("on");
-    flash(tile, down ? "RETRACTING" : "DEPLOYING", v => { tile.classList.toggle("on", !down); v.textContent = down ? "UP" : "DOWN"; }, 1400);
-  } else if (kind === "qt") {
-    flash(tile, "SPOOLING", v => { v.textContent = "SENT"; setTimeout(() => v.textContent = "READY", 1500); }, 1200);
-  } else if (kind === "ping") {
-    tile.classList.add("on"); v.textContent = "SENT";
-    setTimeout(() => { tile.classList.remove("on"); v.textContent = "PING"; }, 1200);
-  } else {
-    const on = tile.classList.toggle("on");
-    v.textContent = on ? tile.dataset.b : tile.dataset.a;
-    if (kind === "shields") { clearInterval(window.sh); window.sh = setInterval(() => {
-      shield += on ? 1 : -1; drawShield(); if (shield <= 0 || shield >= 16) clearInterval(window.sh); }, 70); }
-  }
+const fitAll = () => mfd.querySelectorAll(".val").forEach(fit);
+new ResizeObserver(fitAll).observe(mfd);
+document.fonts.ready.then(fitAll);
+
+function say(b, text) {
+  const v = b.querySelector(".val"), old = v.cloneNode(true), w = b.offsetWidth, h = b.offsetHeight;
+  old.classList.remove("in"); old.classList.add("out"); old.setAttribute("aria-hidden", "true");
+  v.after(old);
+  v.textContent = text; fit(v);
+  v.classList.remove("in"); void v.offsetWidth; v.classList.add("in");
+  const c = parseFloat(mfd.style.getPropertyValue("--mc")), r = parseFloat(mfd.style.getPropertyValue("--mr"));
+  b.insertAdjacentHTML("beforeend", `<svg class="pulse" viewBox="0 0 ${w} ${h}" aria-hidden="true" style="--sx:${(w + 16) / w};--sy:${(h + 16) / h}">` +
+    (c ? `<path d="M${c} 0H${w}V${h - c}L${w - c} ${h}H0V${c}z"/>` : `<rect width="${w}" height="${h}" rx="${r}"/>`) + "</svg>");
+  const ring = b.lastElementChild;
+  setTimeout(() => old.remove(), 250);
+  setTimeout(() => ring.remove(), 600);
+}
+function set(b, on) {
+  b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+  if (b.dataset.a) say(b, on ? b.dataset.b : b.dataset.a); else b.querySelector("b").textContent = on ? "ON" : "OFF";
+}
+// amber until the game has answered
+function wait(b, ms, done) {
+  if (b.classList.contains("busy")) return;
+  b.classList.add("busy");
+  setTimeout(() => { b.classList.remove("busy"); done(); }, ms);
+}
+mfd.querySelectorAll("button.tile").forEach(b => b.onclick = () => {
+  const on = b.classList.contains("on"), l = b.querySelector(".lbl");
+  if (b.dataset.t === "gear") {
+    if (b.classList.contains("busy")) return;
+    wait(b, 2860, () => set(b, !on));
+    // like in the app: the light goes out and the arrow turns at once, not only at the end
+    b.classList.remove("on"); b.classList.toggle("up", on);
+    say(b, on ? "RETRACTING" : "DEPLOYING");
+  } else if (b.dataset.t === "key") {
+    if (b.classList.contains("sent")) return;
+    const name = l.textContent;
+    b.classList.add("sent"); l.textContent = "Sent";
+    setTimeout(() => { b.classList.remove("sent"); l.textContent = name; }, 1500);
+  } else set(b, !on);
+});
+mfd.querySelectorAll("button.tile").forEach(b => b.onpointerdown = e => {
+  const r = b.getBoundingClientRect(), s = document.createElement("span");
+  s.className = "ripple";
+  s.style.cssText = `--x:${e.clientX - r.left}px;--y:${e.clientY - r.top}px;--d:${2 * Math.hypot(r.width, r.height)}px`;
+  b.prepend(s);
+  setTimeout(() => s.remove(), 500);
+});
+const power = [...mfd.querySelectorAll(".pb")];
+power.forEach((b, i) => b.onclick = () => {
+  const on = !b.classList.contains("on");
+  // without the reactor nothing runs
+  if (i > 0 && !power[0].classList.contains("on")) return;
+  wait(b, 450, () => {
+    set(b, on);
+    if (i > 0) return;
+    mfd.classList.toggle("cold", !on);
+    power.slice(1).forEach((o, k) => setTimeout(() => set(o, on), 120 * (k + 1)));
+  });
 });
 </script>
 </body>

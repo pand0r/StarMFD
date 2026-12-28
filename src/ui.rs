@@ -538,6 +538,8 @@ impl Host {
     /// The game's, also in the demo; without a game the demo has made-up things to show.
     fn show_catalogue(&mut self) {
         set_catalogue(match &self.catalogue {
+            // screenshots show made-up things: nothing of the game gets into the repo
+            _ if crate::demo::shot("SCENARIO").is_some() => Catalogue::sample(),
             Ok(c) => c,
             Err(_) if self.demo => Catalogue::sample(),
             Err(e) => Catalogue::none(e),
@@ -1346,8 +1348,9 @@ impl App {
     fn panel(&mut self, ui: &mut Ui, i: usize, pages: &[PageId], th: &Theme, frame: Option<&Frame>, stale: bool, now: f64) -> (PageId, Rect, usize) {
         let key = (self.switch.0, self.switch.1);
         let chosen = self.panels[i].chosen.get(&key).copied().filter(|p| pages.contains(p));
-        // screenshots: the third panel shows the debug page (`demo::shot`)
-        let front = if i == 2 && crate::demo::shot("DEBUG").is_some() { PageId::Debug } else { pages[i.min(pages.len() - 1)] };
+        // screenshots: the third panel shows the debug page, or each one the page named for it (`demo::shot`)
+        let named = crate::demo::shot("PAGES").and_then(|s| pages.iter().copied().find(|p| Some(p.label()) == s.split('+').nth(i)));
+        let front = if i == 2 && crate::demo::shot("DEBUG").is_some() { PageId::Debug } else { named.unwrap_or(pages[i.min(pages.len() - 1)]) };
         let mut page = chosen.unwrap_or(front);
 
         // tab row

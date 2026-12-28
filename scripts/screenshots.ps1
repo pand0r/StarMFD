@@ -5,9 +5,9 @@
 #
 # The list below is the source of truth: file, client size, demo scenario (index into
 # Scenario::ALL), manufacturer, extras. Where each file is used: CLAUDE.md, "Screenshots".
-# Each shot starts its own demo instance with the profile "shots", so your settings stay
-# untouched, and stops it again. Nothing is clicked: PrintWindow reads the window even when it
-# is covered.
+# Each shot starts its own demo instance with a new profile, so your settings stay untouched, stops
+# it again and removes the profile. So several of these scripts can run side by side, each with
+# other shots. Nothing is clicked: PrintWindow reads the window even when it is covered.
 param([Parameter(ValueFromRemainingArguments)][string[]]$Only = @())
 
 $shots = @(
@@ -20,7 +20,10 @@ $shots = @(
     @("ipad.png",   768,  1024, 0,        "Aegis Dynamics",       $false, $true,     5),
     # the crash warning needs about 20 s of bad server values before it shows
     @("server.png", 1600, 800,  10,       "Drake Interplanetary", $true,  $false,    25),
-    # one per theme; the last column is the skin's id
+    # pages in front, one for each panel; a number typed into the signature scanner
+    @("blueprints.png", 1280, 720, 0,     "Aegis Dynamics",       $false, $false,    5, "classic", "Blueprints+Contract"),
+    @("scan.png",   1280, 720,  12,       "MISC",                 $false, $false,    5, "classic", "Scan+Ship", "12"),
+    # one per theme: the skin's id
     @("theme-hud.png",     1280, 720, 2,  "Anvil Aerospace",      $false, $false,    5, "classic"),
     @("theme-glass.png",   1280, 720, 2,  "Aegis Dynamics",       $false, $false,    5, "glass"),
     @("theme-console.png", 1280, 720, 2,  "Drake Interplanetary", $false, $false,    5, "console"),
@@ -47,7 +50,7 @@ public class Shot {
 Add-Type -AssemblyName System.Drawing
 
 foreach ($shot in $shots) {
-    $file, $wide, $high, $scenario, $maker, $debug, $one, $settle, $theme = $shot
+    $file, $wide, $high, $scenario, $maker, $debug, $one, $settle, $theme, $pages, $typed = $shot
     $name = [IO.Path]::GetFileNameWithoutExtension($file)
     if ($Only.Count -gt 0 -and $Only -notcontains $name) { continue }
 
@@ -57,7 +60,9 @@ foreach ($shot in $shots) {
     $env:SHOT_THEME = if ($theme) { $theme } else { "classic" }
     if ($debug) { $env:SHOT_DEBUG = "1" } else { Remove-Item Env:SHOT_DEBUG -ErrorAction SilentlyContinue }
     if ($one) { $env:SHOT_ONE = "1" } else { Remove-Item Env:SHOT_ONE -ErrorAction SilentlyContinue }
-    $proc = Start-Process -FilePath $exe -ArgumentList @("--profile", "shots", "--demo") -PassThru
+    if ($pages) { $env:SHOT_PAGES = $pages } else { Remove-Item Env:SHOT_PAGES -ErrorAction SilentlyContinue }
+    if ($typed) { $env:SHOT_TYPED = $typed } else { Remove-Item Env:SHOT_TYPED -ErrorAction SilentlyContinue }
+    $proc = Start-Process -FilePath $exe -ArgumentList @("--profile", "shots-$name", "--demo") -PassThru
 
     # The first handle Windows reports can be a 16 px helper window: wait for the real one.
     $win = [IntPtr]::Zero
@@ -88,9 +93,11 @@ foreach ($shot in $shots) {
     $bmp.Save((Join-Path $out $file))
     $bmp.Dispose()
     Stop-Process -Id $proc.Id -Force
+    $proc.WaitForExit()
+    Remove-Item (Join-Path $env:APPDATA "StarMFD-shots-$name") -Recurse -Force -ErrorAction SilentlyContinue
     "saved docs/screenshots/$file"
 }
-Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_FLYING, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE -ErrorAction SilentlyContinue
+Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_FLYING, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE, Env:SHOT_PAGES, Env:SHOT_TYPED -ErrorAction SilentlyContinue
 
 # The share preview embeds pilot.png.
 if ($Only.Count -eq 0 -or $Only -contains "pilot") {
