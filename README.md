@@ -37,7 +37,7 @@
 | **📡 Reads scan signatures** | In scan mode, open the *signature scanner* and type the number your scanner shows, on its keys or on the PC's keyboard: from the first digit on, StarMFD tells what it may be and how many lie together. *Find materials* goes the other way: every mineral, plant and part with the places to get it, how common it is there and what is nearest to you. Pin up to three you are looking for; both share the pins. |
 | **📝 Better contract texts** | If you like, StarMFD adds to the contract texts in the game itself: how many of the blueprints a contract may give you already have, the reputation, the route, whether a bounty is on a ship or on foot, and in the description the blueprints, difficulty and waiting time. Ship components carry their kind, size, grade and class in front of the name. Pick what you want under ⚙ › *Texts in the game* and press *Write into the game*; *Restore the original* takes it back. English game only; write again after a game patch. |
 | **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Switch pages with the tabs or a sideways swipe. Run several windows with their own profile on several monitors. |
-| **🛰️ Server watch** | Optional debug page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
+| **🛰️ Server watch** | Optional server info page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
 | **📱 iPad as MFD** | Use an iPad (or any tablet browser) as a touch MFD: StarMFD serves the very same display over your local network. Scan the QR code, add it to the home screen, and taps go straight to the game. |
 | **⬆️ Updates itself** | Checks GitHub for a new release at start. One click downloads it, replaces the app and restarts. |
 | **🔒 Stays local** | Telemetry is read from `127.0.0.1`. It only leaves your PC if you switch on the iPad server, and then only to devices in your local network that know the secret link. |
@@ -47,7 +47,7 @@
 | | |
 |:---:|:---:|
 | <img src="docs/screenshots/onfoot.png" alt="On foot: vitals, pulse, location and emotes"><br><sub>**On foot** – vitals, pulse, location, emotes</sub> | <img src="docs/screenshots/mining.png" alt="Mining in an Argo ship"><br><sub>**Mining** – the operator mode moves its page to the front</sub> |
-| <img src="docs/screenshots/gunner.png" alt="Gunner seat in a Crusader ship"><br><sub>**Gunner** – weapons, gimbal and fire modes</sub> | <img src="docs/screenshots/server.png" alt="Drake ship with the debug page showing a server crash warning"><br><sub>**Server watch** – debug page with crash suspicion</sub> |
+| <img src="docs/screenshots/gunner.png" alt="Gunner seat in a Crusader ship"><br><sub>**Gunner** – weapons, gimbal and fire modes</sub> | <img src="docs/screenshots/server.png" alt="Drake ship with the server info page showing a server crash warning"><br><sub>**Server watch** – debug page with crash suspicion</sub> |
 | <img src="docs/screenshots/blueprints.png" alt="Blueprint collection by kind, next to the tracked contract and the blueprints it may give"><br><sub>**Blueprints** – your collection, and what the tracked contract may give (made-up examples)</sub> | <img src="docs/screenshots/scan.png" alt="Signature scanner in a MISC ship: two digits typed, four materials they may stand for"><br><sub>**Signature scanner** – type a number, see what it may be (made-up examples)</sub> |
 
 <p align="center">
@@ -87,7 +87,7 @@ Switch them any time under ⚙ › *Display* › *Theme*. Every picture shows th
    ```ini
    server.game.telemetry.enabled = 1
    server.game.telemetry.trigger.actions.enabled = 1
-   # optional, for the debug page:
+   # optional, for the server info page:
    server.game.telemetry.debug.displayinfo = 1
    ```
 3. **Connect:** start the game, copy the passphrase from *Options › Comms, FOIP, VR & Head Tracking*, paste it in StarMFD under ⚙ and press *Connect*.
@@ -110,7 +110,7 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo
 | Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position |
 | Hold actions | Holdable actions (ping, scan) send how long you held the tile |
 | Language | ⚙ › *Display* › English or Deutsch |
-| Debug page | ⚙ › *Display* › *Debug info* (optionally × 2 FPS for Smooth Motion / frame generation) |
+| Server info page | ⚙ › *Display* › *Server info* (optionally × 2 FPS for Smooth Motion / frame generation) |
 
 ## ◢ iPad
 

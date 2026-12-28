@@ -236,8 +236,10 @@ impl App {
             head(ui, th, tr("MFDs per window"));
             segmented(ui, th, &mut self.one_panel, &[(false, "Auto (1–3)"), (true, "1")]);
             ui.add_space(4.0);
-            toggle(ui, th, &mut self.show_debug, tr("Debug info"), Some(tr("show (FPS, server, network)")));
-            toggle(ui, th, &mut self.monitor.smooth, tr("Smooth Motion on (FPS × 2)"), None);
+            toggle(ui, th, &mut self.show_debug, tr("Server info"), Some(tr("show (FPS, server, network)")));
+            if self.show_debug {
+                toggle(ui, th, &mut self.monitor.smooth, tr("Smooth Motion on (FPS × 2)"), None);
+            }
             head(ui, th, tr("Alarm sound"));
             let who = [(0, tr("Off")), (sound::PC, tr("This PC")), (sound::PAD, tr("iPad / Browser")), (sound::BOTH, tr("Both"))];
             choices(ui, th, &mut self.alarm, &who, 2);

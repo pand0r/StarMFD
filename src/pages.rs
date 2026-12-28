@@ -45,7 +45,7 @@ impl PageId {
             PageId::Log => "Log",
             PageId::Blueprints => "Blueprints",
             PageId::Mission => "Contract",
-            PageId::Debug => "Debug",
+            PageId::Debug => "Server info",
         }
     }
 

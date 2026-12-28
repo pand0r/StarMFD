@@ -1397,7 +1397,9 @@ impl App {
             let r = Rect::from_min_size(pos2(tabs.left() + k as f32 * (tab_w + th.gap), tabs.top()), vec2(tab_w, tab_h));
             let tab_id = ui.scope_id().with(("tab", k));
             let resp = ui.interact(r, tab_id, Sense::click());
-            row.push(Tab { rect: r, text: tr(p.title(frame)).to_string(), on: ctx.animate_bool_with_time(tab_id.with("on"), *p == page, 0.25) });
+            // six tabs on a phone: the long name would be too small to read
+            let name = if *p == PageId::Debug && tab_w < 70.0 { "Server" } else { p.title(frame) };
+            row.push(Tab { rect: r, text: tr(name).to_string(), on: ctx.animate_bool_with_time(tab_id.with("on"), *p == page, 0.25) });
             if resp.clicked() {
                 self.panels[i].chosen.insert(key, *p);
                 // the tab of the open page leads back to its start
@@ -1544,7 +1546,7 @@ impl App {
         if tiles.is_empty() {
             if id == PageId::Debug {
                 ui.add_space(12.0);
-                ui.label(egui::RichText::new(tr("No debug info from the game")).size(20.0).color(th.ink));
+                ui.label(egui::RichText::new(tr("No server info from the game")).size(20.0).color(th.ink));
                 ui.label(egui::RichText::new(tr("Turn on “Game Telemetry Debug Info” in the game, or in user.cfg:")).color(th.text));
                 ui.label(egui::RichText::new("server.game.telemetry.debug.displayinfo = 1").monospace().color(th.accent));
             } else if self.actions_off(frame) {

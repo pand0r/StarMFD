@@ -299,11 +299,11 @@ fn german(en: &str) -> Option<&'static str> {
         "Low server FPS" => "Server-FPS niedrig",
         "Very long server frames" => "Sehr lange Server-Frames",
         "Many server hitches" => "Viele Server-Hänger",
-        "No debug info from the game" => "Keine Debug-Infos vom Spiel",
+        "No server info from the game" => "Keine Server-Infos vom Spiel",
         "Turn on “Game Telemetry Debug Info” in the game, or in user.cfg:" => {
             "Im Spiel „Game Telemetry Debug Info“ einschalten oder in der user.cfg:"
         }
-        "Debug info" => "Debug-Infos",
+        "Server info" => "Server-Info",
         "show (FPS, server, network)" => "anzeigen (FPS, Server, Netzwerk)",
         "Smooth Motion on (FPS × 2)" => "Smooth Motion aktiv (FPS × 2)",
         "Alarm sound" => "Alarmton",

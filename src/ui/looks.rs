@@ -267,6 +267,7 @@ fn the_settings_read() {
                     rig.app.host.swap_group("PTU".into());
                 }
                 rig.app.no_tracker = j == 1;
+                rig.app.show_debug = j != 1;
                 rig.app.alarm = [sound::BOTH, sound::PC, 0][j];
                 rig.app.host.game = here();
                 rig.app.host.ask = (j < 2).then(|| asked(j == 0));
@@ -454,7 +455,7 @@ fn snap() {
             Some(&"turret") => Some(ActorCrewRole::Gunner),
             _ => None,
         };
-        rig.app.show_debug = pages.contains(&"Debug");
+        rig.app.show_debug = pages.contains(&"Server info");
         // "settings", or the number of an area behind it
         if let Some(area) = v.get(6).and_then(|s| s.strip_prefix("settings")) {
             rig.app.show_settings = true;
