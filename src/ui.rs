@@ -784,7 +784,14 @@ impl App {
         v.window_stroke = Stroke::new(1.0, th.primary);
         ctx.set_visuals(v);
         let body = FontId::proportional(self.skin.type_size());
-        ctx.all_styles_mut(|s| drop(s.text_styles.insert(egui::TextStyle::Body, body.clone())));
+        ctx.all_styles_mut(|s| {
+            s.text_styles.insert(egui::TextStyle::Body, body.clone());
+            // the bar lies over the right edge of what scrolls: it shows only with the pointer on it.
+            // That there is more tells the chevron (`scroll_hint`)
+            let bar = &mut s.spacing.scroll;
+            (bar.dormant_background_opacity, bar.active_background_opacity) = (0.0, 0.0);
+            (bar.dormant_handle_opacity, bar.active_handle_opacity) = (0.0, 0.0);
+        });
     }
 }
 

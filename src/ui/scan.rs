@@ -400,9 +400,12 @@ impl App {
         });
     }
 
+    /// The colours the other way round, so it is found at a glance; red is for warnings.
     fn scan_close(&self, ui: &Ui, th: &Theme, r: Rect, acts: &mut Vec<Act>) {
-        let (tapped, ink) = self.scan_plate(ui, th, r, ui.scope_id().with("close"), false, tr("Close"));
-        cross(ui.painter(), r.center(), 8.0, ink);
+        let fill = th.panel.lerp_to_gamma(th.text, 0.85);
+        // every skin fills a strong button with the accent
+        let (tapped, _) = self.scan_plate(ui, &Theme { accent: fill, ..*th }, r, ui.scope_id().with("close"), true, tr("Close"));
+        cross(ui.painter(), r.center(), 8.0, Theme::over(fill));
         if tapped {
             acts.push(Act::Show(None));
         }
@@ -411,7 +414,8 @@ impl App {
     /// A list in its own room; another number or material begins at its top.
     fn scan_scroll(&self, ui: &mut Ui, th: &Theme, room: Rect, add: impl FnOnce(&mut Ui)) {
         ui.scope_builder(UiBuilder::new().max_rect(room).id_salt("list"), |ui| {
-            ui.set_clip_rect(ui.clip_rect().intersect(room));
+            // some skins paint a shadow a little beyond a plate
+            ui.set_clip_rect(ui.clip_rect().intersect(room.expand2(vec2(2.0, 0.0))));
             ui.spacing_mut().item_spacing = vec2(0.0, th.gap.max(5.0));
             let salt = (self.scan.tool == Some(Tool::Finder), &self.scan.typed, self.scan.method, format!("{:?}", self.scan.open));
             let out = egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false).show(ui, add);
