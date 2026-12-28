@@ -1,5 +1,5 @@
 //! Official Star Citizen UI icons (CIG asset licence, see assets/icons/LICENSE.md) and our own
-//! emote and salvage icons (assets/emotes/, assets/salvage/), all white SVGs that the tiles tint in the theme colour.
+//! emote, salvage, door, lock and port icons (assets/emotes/, assets/salvage/, assets/doors/, assets/lock/, assets/ports/), all white SVGs that the tiles tint in the theme colour.
 
 use eframe::egui::{include_image, ImageSource};
 
@@ -26,14 +26,25 @@ macro_rules! salvage {
     };
 }
 
-/// Off and on icon of toggles whose icon shows their state; the tile flips between them.
-pub fn pair(action: Option<&str>) -> Option<(ImageSource<'static>, ImageSource<'static>)> {
-    Some(match action? {
-        "v_toggle_all_doors" => (icon!("door_closed"), icon!("door_open")),
-        "v_toggle_all_doorlocks" => (icon!("door_unlocked"), icon!("door_locked")),
-        "v_lights" => (icon!("lights_off"), icon!("lights_on")),
-        _ => return None,
-    })
+/// A padlock's body and its open shackle.
+pub fn lock() -> (ImageSource<'static>, ImageSource<'static>) {
+    (include_image!("../assets/lock/door.svg"), include_image!("../assets/lock/shackle.svg"))
+}
+
+/// A ship from above and what hangs on it left and right, all in place. "Ports" are the places for weapons
+/// and components: unlocked, they can be taken off.
+pub fn ports() -> [ImageSource<'static>; 3] {
+    [include_image!("../assets/ports/ship.svg"), include_image!("../assets/ports/left.svg"), include_image!("../assets/ports/right.svg")]
+}
+
+/// The lamp as an outline, and the same one filled.
+pub fn lamp() -> (ImageSource<'static>, ImageSource<'static>) {
+    (icon!("lights_off"), icon!("lights_on"))
+}
+
+/// The doors in three layers (frame, left and right leaf, closed), so the leaves can slide apart.
+pub fn doors() -> [ImageSource<'static>; 3] {
+    [include_image!("../assets/doors/frame.svg"), include_image!("../assets/doors/left.svg"), include_image!("../assets/doors/right.svg")]
 }
 
 /// The landing gear icon in two layers (wheel, arrow pointing down), so the arrow alone can turn.
@@ -88,8 +99,11 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         "v_target_hail" => icon!("v_target_hail"),
         "v_toggle_all_doors" => icon!("v_toggle_all_doors"),
         "v_power_toggle" | "v_power_set_off" => icon!("v_power_toggle"),
-        "v_toggle_all_doorlocks" => icon!("v_toggle_all_doorlocks"),
-        "v_toggle_all_portlocks" => icon!("v_toggle_all_portlocks"),
+        "v_toggle_all_doorlocks" => lock().0,
+        "v_toggle_all_portlocks" => {
+            let [ship, ..] = ports();
+            ship
+        }
         "v_light_amplification_toggle" => icon!("v_light_amplification_toggle"),
         "v_weapon_gimbals_state_toggle" => icon!("v_weapon_gimbals_state_toggle"),
         "v_weapon_staggered_fire_toggle" => icon!("v_weapon_staggered_fire_toggle"),
@@ -211,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn crimestat_picks_stars_and_state_toggles_have_pairs() {
+    fn crimestat_picks_stars() {
         use crate::proto::v1::{ActorFrame, ActorState};
         let tile = crate::pages::tiles(crate::pages::PageId::SelfPage).into_iter().find(|t| t.label == "CrimeStat").unwrap();
         let level = |n| Frame { actor: Some(ActorFrame { state: Some(ActorState { crime_stat: n, ..Default::default() }), ..Default::default() }), ..Default::default() };
@@ -219,9 +233,5 @@ mod tests {
         assert!(uri(0).ends_with("crimestat_0.svg"));
         assert!(uri(3).ends_with("crimestat_3.svg"));
         assert!(uri(7).ends_with("crimestat_5.svg"));
-        for a in ["v_toggle_all_doors", "v_toggle_all_doorlocks", "v_lights"] {
-            assert!(pair(Some(a)).is_some(), "{a}");
-        }
-        assert!(pair(Some("v_toggle_all_portlocks")).is_none());
     }
 }

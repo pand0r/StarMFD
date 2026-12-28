@@ -19,7 +19,7 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
   1. Copy the SVG from `tools/sc-icons/<category>/<action>__<name>.svg` to `icons/<key>.svg`.
   2. Recolour it white as described above.
   3. Add a match arm in `src/icons.rs`. The key is the action; for tiles without an action, the (English) label.
-- **State icons:** for toggles with an off/on variant (`door_closed`/`door_open`, `door_unlocked`/`door_locked`, `lights_off`/`lights_on`) the pair goes into `icons::pair`.
+- **State icons:** `lights_off`/`lights_on` have a function of their own in `icons.rs`, and `Motion` in `tiles.rs` says how the tile goes from one to the other.
 - **Landing gear:** `landing_wheel` and `landing_arrow` are the two shapes of `v_toggle_landing_system`, split so the tile can turn the arrow alone (`icons::landing_gear`, up = retracted). The whole icon stays for the tile without a reported state.
 - **CrimeStat:** in the original, shield outline and stars are separate layers (`9-law/crimestat__…_outline.svg`, `…_N_star.svg`, `…_tick_neutral.svg`). `crimestat_0`…`crimestat_5` are composed from them (outline + tick or N stars).
 - **Ship images:** the licensed set only has the generic `ship` (`3-ship/ship_status__ui_icon_vehicle_ship.svg`). Per-ship images (website, game files) are not covered by the license.
@@ -50,6 +50,18 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
 
 - Our own drawings, MIT like the code, in their own folder for the same reason as the emotes. The official set has no icon for the salvage heads and their focus modes.
 - `fracture` (a ship breaking in two), `disintegrate` (a beam drawing the shards into its emitter), `heads_all` / `heads_left` / `heads_right` (two heads side by side, the unfocused one at 30 % opacity). A head is only the dish, seen from above and facing up (lip, four segments, a short base), with a faint beam that draws in shards; the housing behind the dish made it look like an engine (user feedback). 64 × 64, white; match arms via `salvage!` in `src/icons.rs`. A test checks that every salvage tile has an icon.
+
+## Doors (`doors/`)
+
+- `frame`, `left`, `right`: a sliding door, closed, in three layers, so the tile can move the leaves apart (`icons::doors`). Our own drawing, MIT, 64 × 64, white; the website draws the same one. The tile without a reported state keeps the official `v_toggle_all_doors`.
+
+## Lock (`lock/`)
+
+- A padlock in two layers, so the tile can sink the `shackle` (drawn open) into the body (`door`). Our own drawing, MIT, 64 × 64, white; the website draws the same one.
+
+## Ports (`ports/`)
+
+- `ship`, `left`, `right`: a ship from above and the weapons at its wings, docked, in three layers, for "Toggle ports". Our own drawing, MIT, 64 × 64, white.
 
 ## Fonts (`fonts/`)
 

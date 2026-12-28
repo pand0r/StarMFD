@@ -103,7 +103,7 @@ fn german(en: &str) -> Option<&'static str> {
         "Not active" => "Nicht aktiv",
         "Error" => "Fehler",
         "Door lock" => "Türschloss",
-        "Lock ports" => "Ports sperren",
+        "Toggle ports" => "Ports umschalten",
         "Night vision" => "Restlicht",
         "Staggered" => "Gestaffelt",
         "Precision lines" => "Präz.-Linien",

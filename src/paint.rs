@@ -262,19 +262,16 @@ pub fn plate(p: &Painter, c: Pos2, text: &str, size: f32, col: Color32, edge: Co
     p.galley(c - g.size() / 2.0, g, col);
 }
 
-/// Card flip between a toggle's off and on icon, `k` easing 0 → 1: the old icon folds to its
-/// edge, a light seam flashes, the new one unfolds.
-pub fn flip(p: &Painter, off: ImageSource<'_>, on: ImageSource<'_>, r: Rect, k: f32, tint: Color32, glow: Color32) {
-    let (src, open) = if k < 0.5 { (off, 1.0 - 2.0 * k) } else { (on, 2.0 * k - 1.0) };
-    let open = ease(open);
-    let at = Rect::from_center_size(r.center(), vec2((r.width() * open).max(1.0), r.height() * (0.9 + 0.1 * open)));
-    icon(p, src, r.size(), at, tint.gamma_multiply(0.35 + 0.65 * open));
-    if k > 0.0 && k < 1.0 {
-        let seam = 1.0 - open;
-        p.circle_filled(r.center(), r.width() * 0.55, glow.gamma_multiply(0.18 * seam));
-        p.line_segment([pos2(r.center().x, r.top()), pos2(r.center().x, r.bottom())], Stroke::new(2.0, glow.gamma_multiply(seam)));
-        p.ctx().request_repaint();
+/// Soft light around `c`: `col` in the middle, nothing at the radius `r`.
+pub fn shine(p: &Painter, c: Pos2, r: f32, col: Color32) {
+    const N: u32 = 32;
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(c, col);
+    for k in 0..N {
+        mesh.colored_vertex(c + Vec2::angled(std::f32::consts::TAU * k as f32 / N as f32) * r, Color32::TRANSPARENT);
+        mesh.add_triangle(0, 1 + k, 1 + (k + 1) % N);
     }
+    p.add(Shape::mesh(mesh));
 }
 
 /// Outline points of a tile in the theme's corner style (always convex).
@@ -334,8 +331,8 @@ mod tests {
         let p = Painter::new(ctx, eframe::egui::LayerId::background(), Rect::EVERYTHING);
         let square = Rect::from_min_size(pos2(10.0, 10.0), Vec2::splat(100.0));
         let drawn = |src| raster(&p, src, square.size(), square).unwrap().1;
-        let tall = eframe::egui::include_image!("../assets/icons/v_toggle_all_portlocks.svg");
-        assert_eq!(drawn(tall), Rect::from_min_size(pos2(30.0, 10.0), vec2(60.0, 100.0)));
+        let wide = eframe::egui::include_image!("../assets/icons/v_flight_advanced_hud_toggle.svg");
+        assert_eq!(drawn(wide), Rect::from_min_size(pos2(10.0, 35.0), vec2(100.0, 50.0)));
         assert_eq!(drawn(crate::icons::ship(false)), square);
     }
 

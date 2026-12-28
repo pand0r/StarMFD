@@ -101,7 +101,7 @@ impl Skin for Glass {
                     Block::Hero(Hero { shows: &["Vehicle"], h: (w * 0.62).clamp(230.0, 440.0), grow: 1.0, on }),
                     keys(4, 60.0, 92.0, &[("Reactor", 1), ("Engines", 1), ("Weapons", 1), ("Shields", 1)]),
                     keys(4, 62.0, 92.0, &[
-                        ("Doors", 1), ("Door lock", 1), ("Lock ports", 1), ("Lights", 1), ("Night vision", 1),
+                        ("Doors", 1), ("Door lock", 1), ("Toggle ports", 1), ("Lights", 1), ("Night vision", 1),
                         ("Scan mode", 1), ("Mining mode", 1), ("Salvage mode", 1),
                     ]),
                 ]

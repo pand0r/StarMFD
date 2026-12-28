@@ -564,7 +564,7 @@ fn ship() -> Vec<Tile> {
         DOORS,
         toggle("Door lock", |f| Some(veh(f)?.doors.as_ref()?.lock_state() == DoorLockState::Locked), "v_toggle_all_doorlocks")
             .says("Unlocked", "Locked"),
-        button("Lock ports", "v_toggle_all_portlocks"),
+        button("Toggle ports", "v_toggle_all_portlocks"),
         toggle(
             "Night vision",
             |f| f.turret.as_ref().map(|t| t.light_amplification).or_else(|| ifcs(f).map(|s| s.flight_light_amplification)),

@@ -285,7 +285,8 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
                     // sinks a little while pressed; one texture size for all steps
                     let icon_rect = icon_rect.round_to_pixels(p.ctx().pixels_per_point());
                     let at = Rect::from_center_size(icon_rect.center(), icon_rect.size() * (1.0 - 0.08 * t.press));
-                    icon(p, src.clone(), icon_rect.size(), at, icon_col.lerp_to_gamma(th.accent, t.press));
+                    let col = icon_col.lerp_to_gamma(th.accent, t.press);
+                    if t.moves() { t.paint_icon(p, icon_rect, col, th.accent) } else { icon(p, src.clone(), icon_rect.size(), at, col) }
                     let g = fit(p, label, size, text_rect, fade(text_col), false);
                     p.galley(pos2(inner.center().x - g.size().x / 2.0, text_rect.top()), g, th.text);
                 }

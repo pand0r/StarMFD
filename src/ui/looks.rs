@@ -431,7 +431,7 @@ fn the_scanner_reads_and_works() {
 /// Pages of a look as pictures, to judge it without opening a window:
 /// `SNAP="glass,2,Aegis,632x740,Pilot,en;…" SNAP_OUT=sheet.png cargo test snap -- --ignored`
 /// (skin, index into `Scenario::ALL`, maker, size, pages of the panels joined by `+`; then as needed
-/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `ask` for the question before the game is read, or a held point `x:y`, steps, actions joined by `+`, `stall`, or `@text` to tap a text).
+/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `ask` for the question before the game is read, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), or `@text` to tap a text).
 #[test]
 #[ignore]
 fn snap() {
@@ -483,7 +483,7 @@ fn snap() {
         for what in v.get(8).iter().flat_map(|a| a.split('+')) {
             match what {
                 "stall" => rig.stall = true,
-                "tank" | "turret" => {}
+                "tank" | "turret" | "now" => {}
                 a if a.starts_with('@') => rig.tap(&a[1..]),
                 a => rig.sim.apply(a),
             }
@@ -497,7 +497,8 @@ fn snap() {
             rig.press(pos2(x.parse().unwrap(), y.parse().unwrap()), true);
             (0..8).for_each(|_| drop(rig.step(vec![])));
         }
-        let shapes = rig.settle();
+        let now = v.get(8).is_some_and(|a| a.split('+').any(|w| w == "now"));
+        let shapes = if now { rig.step(vec![]) } else { rig.settle() };
         shots.push((size, rig.pixels(shapes)));
     }
     let gap = 12.0;

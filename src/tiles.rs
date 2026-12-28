@@ -10,13 +10,13 @@ use crate::context::Frame;
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, Kind, PageId, Switch, Tile, Widget, POWER_BUTTONS};
-use crate::paint::{arc, ease, flip, icon, icon_turned};
+use crate::paint::{arc, ease, icon, icon_turned, shine};
 use crate::readings::{hitch_window_id, HITCH_WINDOWS};
 #[cfg(target_arch = "wasm32")]
 use crate::remote::Session;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::telemetry::Session;
-use crate::theme::Tone;
+use crate::theme::{luminance, Tone};
 
 /// What kind of picture a tile needs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,10 +85,8 @@ pub struct TileView {
     pub ripple: Option<(Pos2, f32)>,
     pub action: Option<&'static str>,
     pub icon: Option<ImageSource<'static>>,
-    /// Off and on icon with the eased step between them.
-    pair: Option<(ImageSource<'static>, ImageSource<'static>, f32)>,
-    /// The landing gear's arrow, 0 down, 1 up.
-    gear: Option<f32>,
+    /// An icon that shows the state by moving, and how far it is, 0..1.
+    motion: Option<(Motion, f32)>,
     pub keys: PowerKeys,
     /// Height of one grid cell; type sizes follow it, so wide and tall tiles match their neighbours.
     pub unit: f32,
@@ -99,6 +97,34 @@ pub struct TileView {
     pub level: Option<f32>,
     /// The same as a ring where the icon would be.
     pub ring: Option<f32>,
+}
+
+/// What the icon of a switch does when its state changes.
+#[derive(Clone, Copy)]
+enum Motion {
+    /// The gear's arrow turns: 0 down, 1 up.
+    Gear,
+    /// The leaves slide apart: 1 open.
+    Doors,
+    /// The lamp's light fades in: 1 lit.
+    Lamp,
+    /// The shackle sinks into the padlock: 1 locked.
+    Lock,
+    /// The weapons come off the ship: 1 off. The game reports no state for them, so they only do for a press.
+    Ports,
+}
+
+impl Motion {
+    fn of(action: &str) -> Option<Self> {
+        Some(match action {
+            "v_toggle_landing_system" => Self::Gear,
+            "v_toggle_all_doors" => Self::Doors,
+            "v_lights" => Self::Lamp,
+            "v_toggle_all_doorlocks" => Self::Lock,
+            "v_toggle_all_portlocks" => Self::Ports,
+            _ => return None,
+        })
+    }
 }
 
 impl TileView {
@@ -134,8 +160,7 @@ impl TileView {
             // the skins tell a key from a reading by it; it is no action of the game
             action: enabled.then_some("browse"),
             icon: None,
-            pair: None,
-            gear: None,
+            motion: None,
             keys: PowerKeys::default(),
             unit: rect.height(),
             card: true,
@@ -157,7 +182,7 @@ impl TileView {
         self.icon = Some(icons::helmet());
     }
 
-    /// The icon in its current state: doors and lights flip like a card, the gear's arrow turns.
+    /// The icon in its current state (`Motion`).
     pub fn paint_icon(&self, p: &Painter, r: Rect, tint: Color32, glow: Color32) {
         // whole pixels keep a resting icon sharp
         let sharp = r.round_to_pixels(p.ctx().pixels_per_point());
@@ -168,17 +193,53 @@ impl TileView {
             arc(p, r.center(), rad, -90.0, -90.0 + 360.0 * v, Stroke::new(width, tint));
             return;
         }
-        if let Some(up) = self.gear {
-            let (wheel, arrow) = icons::landing_gear();
-            icon(p, wheel, sharp.size(), sharp, tint);
-            // the arrow's centre in the 64 × 64 icon grid
-            let pivot = r.min + r.size() * vec2(53.1 / 64.0, 38.55 / 64.0);
-            icon_turned(p, arrow, r, tint, std::f32::consts::PI * ease(up), pivot);
-        } else if let Some((off, on, k)) = &self.pair {
-            flip(p, off.clone(), on.clone(), r, *k, tint, glow);
-        } else if let Some(src) = &self.icon {
-            icon(p, src.clone(), sharp.size(), sharp, tint);
+        match self.motion {
+            Some((Motion::Gear, up)) => {
+                let (wheel, arrow) = icons::landing_gear();
+                icon(p, wheel, sharp.size(), sharp, tint);
+                // the arrow's centre in the 64 × 64 icon grid
+                let pivot = r.min + r.size() * vec2(53.1 / 64.0, 38.55 / 64.0);
+                icon_turned(p, arrow, r, tint, std::f32::consts::PI * ease(up), pivot);
+            }
+            Some((Motion::Doors, open)) => {
+                let [frame, left, right] = icons::doors();
+                icon(p, frame, sharp.size(), sharp, tint);
+                let slide = vec2(sharp.width() * 3.0 / 32.0 * ease(open), 0.0);
+                icon(p, left, sharp.size(), sharp.translate(-slide), tint);
+                icon(p, right, sharp.size(), sharp.translate(slide), tint);
+            }
+            Some((Motion::Lamp, lit)) => {
+                let (glass, light) = icons::lamp();
+                // at the bulb's centre in the icon; dark ink on paper would only throw a shadow
+                if luminance(glow) > 0.2 {
+                    shine(p, r.min + r.size() * vec2(0.5, 0.38), r.width() * 0.75, glow.gamma_multiply(0.4 * lit));
+                }
+                icon(p, glass, sharp.size(), sharp, tint);
+                icon(p, light, sharp.size(), sharp, tint.gamma_multiply(lit));
+            }
+            Some((Motion::Ports, off)) => {
+                let [ship, left, right] = icons::ports();
+                let by = sharp.size() * vec2(6.0, 7.0) / 64.0 * ease(off);
+                icon(p, ship, sharp.size(), sharp, tint);
+                icon(p, left, sharp.size(), sharp.translate(vec2(-by.x, by.y)), tint);
+                icon(p, right, sharp.size(), sharp.translate(by), tint);
+            }
+            Some((Motion::Lock, shut)) => {
+                let (body, shackle) = icons::lock();
+                icon(p, body, sharp.size(), sharp, tint);
+                icon(p, shackle, sharp.size(), sharp.translate(vec2(0.0, sharp.height() * 5.0 / 64.0 * ease(shut))), tint);
+            }
+            None => {
+                if let Some(src) = &self.icon {
+                    icon(p, src.clone(), sharp.size(), sharp, tint);
+                }
+            }
         }
+    }
+
+    /// The icon is made of parts, so only `paint_icon` can paint it.
+    pub fn moves(&self) -> bool {
+        self.motion.is_some()
     }
 
     /// 1 right after a discrete change, fading to 0 over `secs`.
@@ -542,11 +603,15 @@ impl Deck {
             ripple,
             action: cur_action,
             icon: icons::for_tile(t, cur_action, f),
-            pair: icons::pair(cur_action).filter(|_| live).map(|(off, on_icon)| (off, on_icon, ctx.animate_bool_with_time(id.with("flip"), on, 0.45))),
-            // up as soon as the gear retracts
-            gear: (live && cur_action == Some("v_toggle_landing_system")).then(|| {
-                let up = matches!(state, Some(Switch::Off | Switch::Moving { to_on: false }));
-                ctx.animate_bool_with_time(id.with("gear"), up, 0.45)
+            motion: cur_action.and_then(Motion::of).filter(|m| live || matches!(m, Motion::Lock | Motion::Ports)).map(|m| {
+                let to = match m {
+                    // no state to show: it answers the press, long enough to be seen after a tap
+                    Motion::Lock | Motion::Ports if !live => pressed || pending || matches!(ack, Some((at, _)) if now - at < 0.6),
+                    // up as soon as the gear retracts
+                    Motion::Gear => matches!(state, Some(Switch::Off | Switch::Moving { to_on: false })),
+                    _ => on,
+                };
+                (m, ctx.animate_bool_with_time(id.with("motion"), to, 0.45))
             }),
             keys: zones.map(|z| self.power_keys(session, ui, id, &z, now)).unwrap_or_default(),
             unit,

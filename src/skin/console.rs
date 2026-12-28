@@ -148,7 +148,7 @@ impl Skin for Console {
                 Block::Hero(Hero { shows: &["Vehicle"], h: 122.0, grow: 0.0, on: vec![] }),
                 group("Power", 4, if low { 122.0 } else { 146.0 }, 210.0, &[("Reactor", 1), ("Engines", 1), ("Weapons", 1), ("Shields", 1)]),
                 keys(4, 92.0, 118.0, &[("Doors", 1), ("Door lock", 1), ("Lights", 1), ("Night vision", 1)]),
-                keys(3, 62.0, 90.0, &[("Lock ports", 1), ("Scan mode", 1), ("Mining mode", 1), ("Salvage mode", 1)]),
+                keys(3, 62.0, 90.0, &[("Toggle ports", 1), ("Scan mode", 1), ("Mining mode", 1), ("Salvage mode", 1)]),
             ],
             PageId::Weapons => vec![
                 hero(&["Weapons"], (w * 0.5).clamp(230.0, 400.0)),

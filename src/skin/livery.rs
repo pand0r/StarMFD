@@ -106,7 +106,7 @@ impl Skin for Livery {
                 hero(&["Vehicle"], (w * 0.5).clamp(210.0, 380.0)),
                 keys(4, if low { 72.0 } else { 116.0 }, 170.0, &[("Reactor", 1), ("Engines", 1), ("Weapons", 1), ("Shields", 1)]),
                 keys(4, 62.0, 92.0, &[
-                    ("Doors", 1), ("Door lock", 1), ("Lock ports", 1), ("Lights", 1), ("Night vision", 1),
+                    ("Doors", 1), ("Door lock", 1), ("Toggle ports", 1), ("Lights", 1), ("Night vision", 1),
                     ("Scan mode", 1), ("Mining mode", 1), ("Salvage mode", 1),
                 ]),
             ],
