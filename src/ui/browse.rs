@@ -6,8 +6,9 @@
 use eframe::egui::{Rect, pos2, vec2};
 
 use super::*;
-use crate::blueprints::{catalogue, Blueprint, Catalogue, Collection, Contract, Need, GROUPS};
+use crate::blueprints::{catalogue, Blueprint, Catalogue, Collection, Contract, Need, Place, GROUPS};
 use crate::icons;
+use crate::signature::{here, Here};
 use crate::tiles::TileView;
 
 /// Where a panel is on such a page; empty at its start.
@@ -38,6 +39,10 @@ pub enum Change {
     Own(usize, bool),
     /// So many of it on the crafting plan.
     Plan(usize, u32),
+    /// The nearest places first.
+    Near(bool),
+    /// Only places in the player's system.
+    ThisSystem(bool),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Hash)]
@@ -361,10 +366,22 @@ fn materials(s: &mut Sheet, have: &Collection) {
 }
 
 /// Places shown of a material; the ones after them are the poorest.
-const PLACES_MAX: usize = 24;
+pub(super) const PLACES_MAX: usize = 24;
+
+/// "Stanton · 12 %": where a place is and what share of the deposits there is of the material.
+pub(super) fn percent_of(p: &Place) -> String {
+    p.with_share(p.system)
+}
+
+/// How the player wants the places, and where they are.
+#[derive(Default)]
+struct Way {
+    order: Order,
+    here: Option<Here>,
+}
 
 /// Where a material is found, and what is crafted from it.
-fn material(s: &mut Sheet, k: usize, group: Option<usize>, marks: &[bool], have: &Collection) {
+fn material(s: &mut Sheet, k: usize, group: Option<usize>, marks: &[bool], have: &Collection, way: &Way) {
     let c = catalogue();
     let m = &c.materials[k];
     s.row(56.0, vec![(1.0, back(tr("Back to the list")))]);
@@ -379,10 +396,20 @@ fn material(s: &mut Sheet, k: usize, group: Option<usize>, marks: &[bool], have:
     if m.places.is_empty() {
         s.head(tr("No places known").into());
     } else {
-        s.head(format!("{} · {}", tr("Where to find it"), tr("the best first")));
-        s.grid(130.0, 6, 58.0, m.places.iter().take(PLACES_MAX).map(|(place, system)| reading(system, tr(place).into())).collect());
-        if let Some(rest) = m.places.len().checked_sub(PLACES_MAX).filter(|n| *n > 0) {
-            s.head(format!("+ {rest} {}", tr("poorer places")));
+        let share = if m.places.iter().any(|p| p.share.is_some()) { format!(" · {}", tr("share of the deposits there")) } else { String::new() };
+        s.head(format!("{}{share}", tr("Where to find it")));
+        if let Some(h) = &way.here {
+            let key = |label: String, on, change| Card { label, on, tap: Some(Tap::Set(change)), look: Face::Key, ..Default::default() };
+            let (near, only) = (way.order.near, way.order.this_system);
+            s.row(48.0, vec![(1.0, key(tr("Nearest first").into(), near, Change::Near(!near))), (1.0, key(format!("{} {}", tr("Only"), h.system), only, Change::ThisSystem(!only)))]);
+        }
+        let places = Here::sort(way.here.as_ref(), &m.places, way.order.near, way.order.this_system);
+        if places.is_empty() {
+            s.head(tr("Not found in this system").into());
+        }
+        s.grid(130.0, 6, 58.0, places.iter().take(PLACES_MAX).map(|p| Card { label: percent_of(p), value: tr(p.name).into(), ..Default::default() }).collect());
+        if let Some(rest) = places.len().checked_sub(PLACES_MAX).filter(|n| *n > 0) {
+            s.head(format!("+ {rest} {}", tr("more places")));
         }
     }
     let uses = |b: &Blueprint| b.needs.iter().find(|n| n.material == k).copied();
@@ -443,7 +470,8 @@ impl Browse {
         (self.path.len(), self.path.last().cloned())
     }
 
-    fn sheet(&self, page: PageId, tracked: Option<&[usize]>, have: &Collection, w: f32, room: f32, gap: f32) -> Sheet {
+    #[allow(clippy::too_many_arguments)]
+    fn sheet(&self, page: PageId, tracked: Option<&[usize]>, have: &Collection, way: &Way, w: f32, room: f32, gap: f32) -> Sheet {
         let marks = &have.marks();
         let mut s = Sheet { w, gap, y: 0.0, cards: Vec::new(), heads: Vec::new() };
         if !catalogue().note.is_empty() {
@@ -455,7 +483,7 @@ impl Browse {
             Some(View::Item(i)) => detail(&mut s, *i, marks, have),
             Some(View::Plan) => plan(&mut s, marks, have),
             Some(View::Materials) => materials(&mut s, have),
-            Some(View::Material(k, group)) => material(&mut s, *k, *group, marks, have),
+            Some(View::Material(k, group)) => material(&mut s, *k, *group, marks, have, way),
             Some(View::Contract(k)) => {
                 let c = &catalogue().contracts[*k];
                 s.row(56.0, vec![(1.0, back(tr("Contracts")))]);
@@ -502,7 +530,8 @@ impl App {
         }
         let tracked = pages::contract(f).map(|t| c.gives(&t.contract_id, &t.title));
         let have = self.blueprints();
-        let s = nav.sheet(page, tracked.as_deref(), &have, ui.available_width(), room, th.gap);
+        let way = Way { order: self.order, here: here(f, c) };
+        let s = nav.sheet(page, tracked.as_deref(), &have, &way, ui.available_width(), room, th.gap);
         let (area, _) = ui.allocate_exact_size(vec2(s.w, (s.y - s.gap).max(0.0)), Sense::hover());
         let at = area.min.to_vec2();
         let ctx = ui.ctx().clone();
@@ -551,7 +580,7 @@ mod tests {
     fn every_view_leads_back() {
         let have = Collection::demo();
         let mut nav = Browse::default();
-        let labels = |nav: &Browse| nav.sheet(PageId::Blueprints, None, &have, 620.0, 640.0, 6.0).cards.into_iter().map(|c| c.1).collect::<Vec<_>>();
+        let labels = |nav: &Browse| nav.sheet(PageId::Blueprints, None, &have, &Way::default(), 620.0, 640.0, 6.0).cards.into_iter().map(|c| c.1).collect::<Vec<_>>();
         let tap = |nav: &mut Browse, what: &str| {
             let card = labels(nav).into_iter().find(|c| c.label.contains(what) || c.value.contains(what)).unwrap_or_else(|| panic!("no {what}"));
             nav.follow(card.tap.unwrap())
@@ -582,7 +611,7 @@ mod tests {
         let mut nav = Browse::default();
         let shield = catalogue().find(SHIELD).unwrap();
         nav.follow(Tap::Open(View::Item(shield)));
-        let cards = |nav: &Browse, have: &Collection| nav.sheet(PageId::Blueprints, None, have, 620.0, 640.0, 6.0).cards.into_iter().map(|c| c.1).collect::<Vec<_>>();
+        let cards = |nav: &Browse, have: &Collection| nav.sheet(PageId::Blueprints, None, have, &Way::default(), 620.0, 640.0, 6.0).cards.into_iter().map(|c| c.1).collect::<Vec<_>>();
         let tap = |nav: &mut Browse, have: &mut Collection, what: &str| {
             let card = cards(nav, have).into_iter().find(|c| c.label == what || c.value == what).unwrap_or_else(|| panic!("no {what}"));
             if let Some(Change::Plan(i, n)) = nav.follow(card.tap.unwrap()) {
@@ -597,7 +626,7 @@ mod tests {
         tap(&mut nav, &mut have, "Quartz");
         let page = cards(&nav, &have);
         assert!(page.iter().any(|c| c.label == "For the plan" && c.value == "0.84 SCU"));
-        assert!(page.iter().any(|c| c.label == "System A" && c.value == "Moon 3"));
+        assert!(page.iter().any(|c| c.label == "System A · 50 %" && c.value == "Moon 3"));
         tap(&mut nav, &mut have, "For the plan");
         (0..2).for_each(|_| tap(&mut nav, &mut have, "−"));
         assert!(have.planned().is_empty() && cards(&nav, &have).len() == 1);

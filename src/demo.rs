@@ -18,10 +18,11 @@ pub enum Scenario {
     Dead,
     ServerCrash,
     Attack,
+    Scan,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 12] = [
+    pub const ALL: [Scenario; 13] = [
         Scenario::OnFoot,
         Scenario::Eva,
         Scenario::Pilot,
@@ -34,6 +35,7 @@ impl Scenario {
         Scenario::Dead,
         Scenario::ServerCrash,
         Scenario::Attack,
+        Scenario::Scan,
     ];
 
     pub fn label(self) -> &'static str {
@@ -50,6 +52,7 @@ impl Scenario {
             Scenario::Dead => "Dead",
             Scenario::ServerCrash => "Server crash",
             Scenario::Attack => "Under attack",
+            Scenario::Scan => "Scan",
         }
     }
 }
@@ -245,11 +248,12 @@ impl Sim {
             self.scenario_at = self.seq;
         }
 
-        let seated = matches!(s, Scenario::Pilot | Scenario::Space | Scenario::Ground | Scenario::Hover | Scenario::Gunner | Scenario::Mining | Scenario::Salvage | Scenario::ServerCrash | Scenario::Attack);
+        let seated = matches!(s, Scenario::Pilot | Scenario::Space | Scenario::Ground | Scenario::Hover | Scenario::Gunner | Scenario::Mining | Scenario::Salvage | Scenario::ServerCrash | Scenario::Attack | Scenario::Scan);
         let (role, mode) = match s {
             Scenario::Gunner => (ActorCrewRole::Gunner, Some(ActorOperatorMode::Turret)),
             Scenario::Mining => (ActorCrewRole::Pilot, Some(ActorOperatorMode::Mining)),
             Scenario::Salvage => (ActorCrewRole::Pilot, Some(ActorOperatorMode::Salvage)),
+            Scenario::Scan => (ActorCrewRole::Pilot, Some(ActorOperatorMode::Scanning)),
             _ if seated => (ActorCrewRole::Pilot, Some(ActorOperatorMode::Flight)),
             _ => (ActorCrewRole::Unspecified, None),
         };
@@ -339,7 +343,7 @@ impl Sim {
                 name: match s {
                     Scenario::Ground => "Demo vehicle",
                     Scenario::Hover => "Demo bike",
-                    Scenario::Mining => "Demo Prospector",
+                    Scenario::Mining | Scenario::Scan => "Demo Prospector",
                     Scenario::Salvage => "Demo Vulture",
                     _ => "Demo ship",
                 }

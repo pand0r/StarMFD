@@ -14,7 +14,7 @@ pub const CONNECTED: u32 = 2;
 pub const STALE: u32 = 3;
 pub const UNAUTHENTICATED: u32 = 4;
 
-/// The settings every device shares: ⚙ › Display and the favourite emotes. The desktop app holds them
+/// The settings every device shares: ⚙ › Display, the favourite emotes and the like. The desktop app holds them
 /// (`Host::prefs`); its address, passphrase and the like are not among them and stay on the PC.
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Prefs {
@@ -32,6 +32,17 @@ pub struct Prefs {
     /// Action names in the order they were starred.
     #[prost(string, repeated, tag = "6")]
     pub favs: Vec<String>,
+    /// Without the BLUEPRINTS page, and the game's log is not read for new ones. Off by default.
+    #[prost(bool, tag = "7")]
+    pub no_tracker: bool,
+    /// Materials the player looks for, on the SCAN page: names in the catalogue.
+    #[prost(string, repeated, tag = "8")]
+    pub pins: Vec<String>,
+    /// Places of a material: the nearest first, and only those in the player's system.
+    #[prost(bool, tag = "9")]
+    pub near: bool,
+    #[prost(bool, tag = "10")]
+    pub this_system: bool,
 }
 
 /// Desktop → web client: everything the MFD shows, sent with every new frame.
@@ -49,13 +60,9 @@ pub struct Update {
     pub error: String,
     #[prost(bool, tag = "5")]
     pub died: bool,
+    /// 7 and 8 were the demo's situation and maker, up to 0.4: never use these numbers for anything else.
     #[prost(bool, tag = "6")]
     pub demo: bool,
-    /// Index into `Scenario::ALL`.
-    #[prost(uint32, tag = "7")]
-    pub scenario: u32,
-    #[prost(string, tag = "8")]
-    pub manufacturer: String,
     /// Outcome of an action this client triggered.
     #[prost(string, optional, tag = "9")]
     pub result: Option<String>,
@@ -80,6 +87,9 @@ pub struct Update {
     /// `Catalogue::shared`, first and when another one took its place.
     #[prost(string, optional, tag = "16")]
     pub catalogue: Option<String>,
+    /// Release channel of the game ("LIVE"); empty in demo mode.
+    #[prost(string, tag = "17")]
+    pub channel: String,
 }
 
 impl Update {
@@ -105,13 +115,8 @@ pub struct Command {
     pub action: Option<String>,
     #[prost(uint32, optional, tag = "2")]
     pub hold_ms: Option<u32>,
-    #[prost(bool, optional, tag = "3")]
-    pub demo: Option<bool>,
-    /// Index into `Scenario::ALL`.
-    #[prost(uint32, optional, tag = "4")]
-    pub scenario: Option<u32>,
-    #[prost(string, optional, tag = "5")]
-    pub manufacturer: Option<String>,
+    /// 3 to 5 switched the demo, up to 0.4: never use these numbers for anything else.
+    ///
     /// All of them, after a change on this client.
     #[prost(message, optional, tag = "6")]
     pub prefs: Option<Prefs>,
@@ -149,7 +154,7 @@ mod tests {
     #[test]
     fn a_command_survives_the_way_as_text() {
         use prost::Message;
-        let cmd = Command { action: Some("v_lights".into()), hold_ms: Some(10_000), demo: Some(false), ..Default::default() };
+        let cmd = Command { action: Some("v_lights".into()), hold_ms: Some(10_000), ..Default::default() };
         assert_eq!(Command::decode(from_text(&cmd.to_text()).unwrap().as_slice()).unwrap(), cmd);
         for bad in ["0", "zz", "+1", "0ä", "ä"] {
             assert_eq!(from_text(bad), None, "{bad}");

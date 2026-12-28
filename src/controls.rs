@@ -1,8 +1,7 @@
-//! Controls of the settings sheet. They take everything from the theme they are given: colours, corners, fonts.
+//! Controls of the settings page. They take everything from the theme they are given: colours, corners, fonts.
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
-use crate::i18n::tr;
 use crate::paint::{display, outline, text_in};
 use crate::skin::Skin;
 use crate::theme::{legible, Theme};
@@ -13,7 +12,7 @@ fn quiet(th: &Theme, a: f32) -> Color32 {
     legible(ground.lerp_to_gamma(th.text, a), th.text, &[ground, th.bg], 5.0)
 }
 
-/// Background of the settings sheet: opaque panel, the skin's pattern, glowing left edge with accent ticks.
+/// Ground of an open settings area: opaque panel, the skin's pattern, glowing left edge with accent ticks.
 pub fn sheet_bg(p: &egui::Painter, r: Rect, skin: &dyn Skin, th: &Theme) {
     p.rect_filled(r, 0.0, th.bg.lerp_to_gamma(th.panel, 0.5));
     skin.pattern(p, r, th);
@@ -32,7 +31,7 @@ pub fn sheet_bg(p: &egui::Painter, r: Rect, skin: &dyn Skin, th: &Theme) {
     }
 }
 
-/// Bigger type and theme-coloured, slightly angular controls inside the settings sheet.
+/// Bigger type and theme-coloured, slightly angular controls inside it.
 pub fn sheet_style(ui: &mut Ui, th: &Theme) {
     let st = ui.style_mut();
     st.text_styles.insert(egui::TextStyle::Body, FontId::proportional(17.0));
@@ -50,35 +49,6 @@ pub fn sheet_style(ui: &mut Ui, th: &Theme) {
     }
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, th.primary.gamma_multiply(0.4));
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, th.primary);
-}
-
-/// Title, version and close button; true when the close button was clicked.
-pub fn sheet_header(ui: &mut Ui, th: &Theme) -> bool {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 84.0), Sense::hover());
-    let close = Rect::from_center_size(pos2(r.right() - 20.0, r.top() + 40.0), vec2(40.0, 40.0));
-    let resp = ui.interact(close, egui::Id::unique("settings_close"), Sense::click());
-    let p = ui.painter();
-    let title = th.word(tr("Settings"));
-    let room = close.left() - r.left() - 16.0;
-    let size = (24.0 * room / p.layout_no_wrap(title.clone(), display(24.0), th.ink).size().x.max(1.0)).clamp(12.0, 24.0);
-    p.text(pos2(r.left(), r.top() + 32.0), Align2::LEFT_CENTER, title, display(size), th.ink);
-    p.text(
-        pos2(r.left(), r.top() + 58.0),
-        Align2::LEFT_CENTER,
-        concat!("StarMFD v", env!("CARGO_PKG_VERSION")),
-        FontId::proportional(13.5),
-        quiet(th, 0.5),
-    );
-    let col = if resp.hovered() { th.accent } else { th.text.gamma_multiply(0.7) };
-    if resp.hovered() {
-        p.add(Shape::convex_polygon(outline(close, th.corner), th.primary.gamma_multiply(0.15), Stroke::new(1.0, th.primary)));
-    }
-    let x = close.shrink(13.0);
-    p.line_segment([x.left_top(), x.right_bottom()], Stroke::new(2.0, col));
-    p.line_segment([x.right_top(), x.left_bottom()], Stroke::new(2.0, col));
-    p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, th.primary.gamma_multiply(0.35)));
-    p.line_segment([r.left_bottom(), r.left_bottom() + vec2(64.0, 0.0)], Stroke::new(2.5, th.accent));
-    resp.on_hover_text(tr("Close")).clicked()
 }
 
 /// Section heading: accent marker, display font, rule to the right edge.
@@ -103,6 +73,7 @@ pub fn caption(ui: &mut Ui, th: &Theme, text: &str) {
 }
 
 /// Settings row with a sliding switch in the theme's corner style; true when it was flipped.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn toggle(ui: &mut Ui, th: &Theme, on: &mut bool, label: &str, hint: Option<&str>) -> bool {
     let w = ui.available_width();
     let sw = vec2(50.0, 26.0);
@@ -166,23 +137,30 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, th: &Theme, value: &mut T, op
 }
 
 /// Grid of choices, for more options than a `segmented` row holds. True on change.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, th: &Theme, value: &mut T, options: &[(T, &str)], cols: usize) -> bool {
+    choices_of(ui, th, value, &options.iter().map(|(v, label)| (*v, label.to_string(), true)).collect::<Vec<_>>(), cols)
+}
+
+/// The same, and each option tells whether it can be chosen at present.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn choices_of<T: PartialEq + Clone>(ui: &mut Ui, th: &Theme, value: &mut T, options: &[(T, String, bool)], cols: usize) -> bool {
     let (gap, h) = (6.0, 40.0);
     let rows = options.len().div_ceil(cols);
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), rows as f32 * (h + gap) - gap), Sense::hover());
     let cw = (r.width() - gap * (cols - 1) as f32) / cols as f32;
     let mut changed = false;
-    for (i, (v, label)) in options.iter().enumerate() {
+    for (i, (v, label, there)) in options.iter().enumerate() {
         let cell = Rect::from_min_size(pos2(r.left() + (i % cols) as f32 * (cw + gap), r.top() + (i / cols) as f32 * (h + gap)), vec2(cw, h));
-        let c = ui.interact(cell, resp.id.with(i), Sense::click());
-        c.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, v == value, *label));
+        let c = ui.interact(cell, resp.id.with(i), if *there { Sense::click() } else { Sense::hover() });
+        c.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, *there, v == value, label.as_str()));
         if c.clicked() && v != value {
-            *value = *v;
+            *value = v.clone();
             changed = true;
         }
         let t = ui.ctx().animate_bool_with_time(resp.id.with(("on", i)), v == value, 0.18);
         let p = ui.painter();
-        let edge = th.primary.gamma_multiply(if c.hovered() { 0.8 } else { 0.4 }).lerp_to_gamma(th.primary, t);
+        let edge = th.primary.gamma_multiply(if !there { 0.12 } else if c.hovered() { 0.8 } else { 0.4 }).lerp_to_gamma(th.primary, t);
         p.add(Shape::convex_polygon(outline(cell, th.corner), th.bg.lerp_to_gamma(th.primary, 0.3 * t), Stroke::new(1.0, edge)));
         if t > 0.01 {
             let y = cell.bottom() - 4.0;

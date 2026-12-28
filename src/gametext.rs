@@ -375,7 +375,7 @@ fn route(ends: &str) -> Option<String> {
 
 // ---- the game's files ----
 
-/// The game's folder, and ours, where the player's own file is kept.
+/// The game's folder, and ours, where the player's own file is kept: one of each for every channel.
 #[derive(Clone)]
 pub struct Place {
     /// The channel, e.g. `…\StarCitizen\LIVE`.
@@ -421,6 +421,29 @@ pub fn fingerprint(c: &Catalogue, o: Options, marks: &[bool]) -> u64 {
 }
 
 impl Place {
+    /// `keep`: our folder for all channels.
+    fn new(game: PathBuf, keep: &std::path::Path) -> Self {
+        let p = Self { keep: keep.join(crate::gamelog::channel(&game)), game };
+        p.move_in(keep);
+        p
+    }
+
+    /// The first version, never released, had one folder for all channels. What lies there belongs to the channel its note names.
+    /// Copied first and taken away last, so nothing is lost on the way; the note goes over last, because
+    /// it says that the rest is there.
+    fn move_in(&self, old: &std::path::Path) {
+        const FILES: [&str; 2] = ["global.before.ini", "written.txt"];
+        let note = fs::read_to_string(old.join(FILES[1])).unwrap_or_default();
+        if note.lines().next() != Some(&*self.game.to_string_lossy()) || self.keep.join(FILES[1]).exists() || fs::create_dir_all(&self.keep).is_err() {
+            return;
+        }
+        let there: Vec<&str> = FILES.into_iter().filter(|f| old.join(f).exists()).collect();
+        let copied = |f: &&str| fs::copy(old.join(f), self.keep.join(f)).is_ok() && fs::read(old.join(f)).ok() == fs::read(self.keep.join(f)).ok();
+        if there.iter().all(copied) {
+            there.iter().rev().for_each(|f| drop(fs::remove_file(old.join(f))));
+        }
+    }
+
     fn target(&self) -> PathBuf {
         self.game.join("data").join("Localization").join("english").join("global.ini")
     }
@@ -560,6 +583,8 @@ pub struct Now {
     pub game: Option<PathBuf>,
     /// How the last job went: what it did, or why it failed.
     pub result: Option<Result<&'static str, String>>,
+    /// The folder all of this is about, whether the game is there or not.
+    pub about: Option<PathBuf>,
 }
 
 /// Does the work in the background and holds how things stand.
@@ -579,23 +604,35 @@ impl Texts {
         self.now.lock().unwrap().clone()
     }
 
+    /// The folder of the last job.
+    pub fn about(&self) -> Option<PathBuf> {
+        self.now.lock().unwrap().about.clone()
+    }
+
     /// Puts something there to look at.
     #[cfg(test)]
     pub fn show(&self, now: Now) {
         *self.now.lock().unwrap() = now;
     }
 
-    /// `marks`: one for each blueprint of the present catalogue.
-    pub fn start(&self, job: Job, marks: Vec<bool>, done: impl FnOnce() + Send + 'static) {
+    /// `game`: folder of the channel. `marks`: one for each blueprint of the present catalogue.
+    pub fn start(&self, job: Job, game: Option<PathBuf>, marks: Vec<bool>, done: impl FnOnce() + Send + 'static) {
         let Some(keep) = self.keep.clone() else { return };
         // the marks fit only this one
         let c = catalogue();
-        if std::mem::replace(&mut self.now.lock().unwrap().busy, true) {
-            return;
+        {
+            let mut now = self.now.lock().unwrap();
+            if now.about != game {
+                // another channel: a job for the old one ends without a word
+                *now = Now { about: game.clone(), ..Default::default() };
+            } else if now.busy {
+                return;
+            }
+            now.busy = true;
         }
         let now = Arc::clone(&self.now);
         std::thread::spawn(move || {
-            let place = crate::gamelog::game_dir().filter(|d| d.join("Data.p4k").exists()).map(|game| Place { game, keep });
+            let place = game.clone().filter(|d| d.join("Data.p4k").exists()).map(|game| Place::new(game, &keep));
             let result = match (job, &place) {
                 (Job::Look, _) => None,
                 (_, None) => Some(Err(tr("No game found").to_string())),
@@ -604,6 +641,9 @@ impl Texts {
             };
             let status = place.as_ref().map(Place::status);
             let mut now = now.lock().unwrap();
+            if now.about != game {
+                return;
+            }
             now.busy = false;
             now.status = status;
             now.game = place.map(|p| p.game);
@@ -812,6 +852,37 @@ mod tests {
     }
 
     #[test]
+    fn every_channel_keeps_its_own_file() {
+        let (c, o) = (sample(), Options::default());
+        let live = place("channels");
+        let (root, keep) = (live.game.parent().unwrap().to_path_buf(), live.keep.clone());
+        let theirs = |channel: &str| format!("\u{feff}ui_hello={channel}\r\n").into_bytes();
+        // written by a version that knew one folder for all
+        fs::create_dir_all(live.target().parent().unwrap()).unwrap();
+        fs::write(live.target(), theirs("LIVE")).unwrap();
+        live.write(c, o, &marks(&[])).unwrap();
+        assert!(keep.join("written.txt").exists());
+
+        let ptu = root.join("PTU");
+        fs::create_dir_all(&ptu).unwrap();
+        fs::write(ptu.join("Data.p4k"), archive(&stock())).unwrap();
+        let ptu = Place::new(ptu, &keep);
+        assert!(keep.join("written.txt").exists(), "that one is LIVE's");
+        fs::create_dir_all(ptu.target().parent().unwrap()).unwrap();
+        fs::write(ptu.target(), theirs("PTU")).unwrap();
+        ptu.write(c, o, &marks(&[])).unwrap();
+
+        let live = Place::new(live.game, &keep);
+        assert!(!keep.join("written.txt").exists() && !keep.join("global.before.ini").exists());
+        assert!(matches!(live.status(), Status::Written { patched: false, .. }), "it still knows its own file");
+        for (p, name) in [(&ptu, "PTU"), (&live, "LIVE")] {
+            p.restore().unwrap();
+            assert_eq!(fs::read(p.target()).unwrap(), theirs(name));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn nothing_is_written_when_something_is_wrong() {
         let p = place("wrong");
         let write = || p.write(sample(), Options::default(), &marks(&[]));
@@ -846,10 +917,10 @@ mod tests {
     #[ignore]
     fn real_texts() {
         let out = PathBuf::from(std::env::var("TEXTS_OUT").unwrap());
-        let game = crate::gamelog::game_dir().unwrap();
+        let game = crate::gamelog::Game::find("").dir.unwrap();
         let at = std::time::Instant::now();
         let stock = unpack(&game.join("Data.p4k"), TEXTS).unwrap();
-        let c = Catalogue::read(crate::gamedata::load(&game, &out.join("catalogue.tsv")).unwrap());
+        let c = Catalogue::read(crate::gamedata::make(&game, &out.join("catalogue.tsv")).unwrap());
         println!("read {} bytes in {:?}", stock.len(), at.elapsed());
         let p = Place { game, keep: out.clone() };
         let theirs = fs::read(p.target()).ok();

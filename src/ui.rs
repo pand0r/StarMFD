@@ -2,6 +2,10 @@
 //! in `tiles.rs`, how everything looks in `skin/`.
 
 #[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::epaint::ClippedShape;
@@ -15,15 +19,15 @@ use crate::blueprints::{catalogue, Collection};
 use crate::blueprints::{set_catalogue, Catalogue};
 use crate::context::{self, Context, Frame};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::gamelog::{self, Game};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::gametext::{self, Job, Texts};
-use crate::controls::{caption, choices, section, segmented, sheet_bg, sheet_header, sheet_style, toggle};
 use crate::debug::{Level, Monitor};
 use crate::i18n::{self, tr};
-use crate::demo::Scenario;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::demo::Sim;
+use crate::demo::{Scenario, Sim};
 use crate::pages::{self, PageId};
-use crate::paint::{display, ease, glow_arc, outline, plate, text_in};
+use crate::paint::{display, fitted, glow_arc, outline, plate, text_in};
 use crate::readings::Data;
 use crate::skin::{self, Alarm, Page, Skin, Tab};
 use crate::stats;
@@ -41,7 +45,12 @@ use crate::wire::Prefs;
 use crate::tiles::{ack_label, answered, long_presses, Deck};
 
 mod browse;
+mod scan;
+mod settings;
 use browse::{Browse, Change};
+use scan::Scan;
+#[cfg(not(target_arch = "wasm32"))]
+use settings::{Area, Settings};
 
 /// Minimum panel width before another MFD panel is added side by side.
 const PANEL_MIN_W: f32 = 480.0;
@@ -185,6 +194,8 @@ pub struct App {
     #[cfg(not(target_arch = "wasm32"))]
     fullscreen: bool,
     show_settings: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    settings: Settings,
     panels: Vec<PanelState>,
     fader: Fader,
     applied: Option<Theme>,
@@ -210,6 +221,19 @@ pub struct App {
     /// Current context, front page and when they began, for the panels' reboot animation.
     switch: (Context, PageId, f64),
     deck: Deck,
+    /// Without the BLUEPRINTS page; the log is not read for new ones.
+    no_tracker: bool,
+    scan: Scan,
+    order: Order,
+}
+
+/// How the places of a material are listed.
+#[derive(Clone, Copy, Default)]
+struct Order {
+    /// The nearest first, else the likeliest.
+    near: bool,
+    /// Only those in the system the player is in.
+    this_system: bool,
 }
 
 /// Desktop only: game connection, demo simulator, self-update and the web server for the iPad.
@@ -221,6 +245,16 @@ struct Host {
     addr: String,
     passphrase: String,
     pass_error: Option<String>,
+    /// The game on this PC, and the channel the player chose (empty: the one started last).
+    game: tokio::sync::watch::Receiver<Game>,
+    pick: tokio::sync::watch::Sender<String>,
+    /// Blueprints and passphrase of the channels not in use, by `gamelog::group`. Those in use are in
+    /// `blueprints` (or `kept`) and `passphrase`.
+    shelf: BTreeMap<String, Slot>,
+    /// The group in use.
+    group: String,
+    /// The game's log is read for blueprints.
+    track: Arc<AtomicBool>,
     demo: bool,
     /// Server mode: no MFDs on the PC, it only connects the iPad with the game.
     headless: bool,
@@ -239,16 +273,59 @@ struct Host {
     kept: Option<Collection>,
     /// The catalogue made from the game on this PC, or why there is none yet.
     catalogue: Result<&'static Catalogue, String>,
-    /// Brings it from the thread that makes it; closed once that is done.
-    making: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Brings it from the thread that looks for it or makes it.
+    making: Option<std::sync::mpsc::Receiver<Made>>,
+    /// The game's data are to be read, which takes the player's word.
+    ask: Option<Ask>,
+    /// `Ask::stamp` of the question the player said no to; not asked again for that one.
+    refused: String,
     /// The game was connected at the last look.
     linked: bool,
     /// The contract texts in the game itself, and what goes into them.
     texts: Texts,
     text_options: gametext::Options,
-    /// The settings were open in the last frame: how the texts stand is looked up when they open.
-    sheet_open: bool,
 }
+
+/// What came of a look at the game's data.
+#[cfg(not(target_arch = "wasm32"))]
+enum Made {
+    /// Kept from before, or just made.
+    Catalogue(String),
+    /// They are to be read first. With the catalogue from before a patch, if there is one.
+    Ask(Ask, Option<String>),
+    Failed(String),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq)]
+struct Ask {
+    /// What a "not now" counts for: `gamedata::stamp`, and as long as there are no data at all also this
+    /// version of StarMFD, so the next one asks again.
+    stamp: String,
+    game: std::path::PathBuf,
+    /// They were read before, for the game before a patch or by an older StarMFD.
+    again: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Ask {
+    /// `usable`: there are data from before to go on with.
+    fn new(stamp: String, game: std::path::PathBuf, again: bool, usable: bool) -> Self {
+        Self { stamp: if usable { stamp } else { format!("{stamp} v{}", env!("CARGO_PKG_VERSION")) }, game, again }
+    }
+}
+
+/// What belongs to one group of release channels.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Slot {
+    blueprints: Collection,
+    passphrase: String,
+}
+
+/// The group whose blueprints and passphrase have the plain keys in the profile.
+#[cfg(not(target_arch = "wasm32"))]
+const LIVE: &str = "LIVE";
 
 #[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_ADDR: &str = "127.0.0.1:2942";
@@ -268,13 +345,30 @@ impl Host {
             updater.check();
         }
         let headless = opts.headless || get("headless").as_deref() == Some("1");
+        let slot = |key: &str| Slot { blueprints: Collection::from_text(&get(&format!("blueprints{key}")).unwrap_or_default()), passphrase: get(&format!("passphrase{key}")).unwrap_or_default() };
+        let mut shelf: BTreeMap<String, Slot> = get("groups").unwrap_or_default().split(',').filter(|g| !g.is_empty()).map(|g| (g.to_string(), slot(&format!("@{g}")))).collect();
+        shelf.insert(LIVE.into(), slot(""));
+        let pick = tokio::sync::watch::Sender::new(get("channel").unwrap_or_default());
+        // tests leave the game alone
+        let found = if cfg!(test) { Game::default() } else { Game::find(&pick.borrow()) };
+        let group = Self::group_of(&found);
+        let slot = shelf.remove(&group).unwrap_or_default();
+        let game = {
+            let ctx = ctx.clone();
+            if cfg!(test) { tokio::sync::watch::Sender::new(found).subscribe() } else { gamelog::watch(rt.handle(), found, pick.subscribe(), move || ctx.request_repaint()) }
+        };
         let mut host = Self {
             rt,
             ctx: ctx.clone(),
             sim: Arc::new(Mutex::new(Sim::new())),
             addr: get("addr").unwrap_or_else(|| DEFAULT_ADDR.into()),
-            passphrase: get("passphrase").unwrap_or_default(),
+            passphrase: slot.passphrase,
             pass_error: None,
+            game,
+            pick,
+            shelf,
+            group,
+            track: Arc::new(AtomicBool::new(!prefs.no_tracker)),
             demo: opts.demo || get("demo").as_deref() == Some("1"),
             headless,
             check_updates,
@@ -285,38 +379,121 @@ impl Host {
             web: None,
             web_error: None,
             prefs: tokio::sync::watch::Sender::new(prefs),
-            blueprints: tokio::sync::watch::Sender::new(Collection::from_text(&get("blueprints").unwrap_or_default())),
+            blueprints: tokio::sync::watch::Sender::new(slot.blueprints),
             kept: None,
             catalogue: if cfg!(test) { Ok(catalogue()) } else { Err(catalogue().note.into()) },
             making: None,
+            ask: None,
+            refused: get("refused").unwrap_or_default(),
             linked: false,
-            // one folder for all profiles: they share the game
+            // for all profiles: they share the game
             texts: Texts::new(eframe::storage_dir("StarMFD").map(|d| d.join("texts"))),
             text_options: gametext::Options::without(&get("texts_off").unwrap_or_default()),
-            sheet_open: false,
         };
-        // after a patch the game's texts have to be written again; tests leave the game alone
+        // after a patch the game's texts have to be written again
         if !cfg!(test) {
             host.text_job(Job::Look);
-            host.make_catalogue();
+            host.look_for_catalogue(false);
         }
         let session = host.connect();
         host.start_web(&session);
         (host, session)
     }
 
-    /// Looks whether the game is another than the catalogue is for, and makes a new one then: some
-    /// seconds of work in the background, else nothing.
-    fn make_catalogue(&mut self) {
-        let Some(kept) = eframe::storage_dir("StarMFD").map(|d| d.join("catalogue.tsv")).filter(|_| self.making.is_none()) else { return };
+    fn group_of(game: &Game) -> String {
+        game.dir.as_deref().map_or_else(|| LIVE.into(), |d| gamelog::group(&gamelog::channel(d)).to_string())
+    }
+
+    /// Folder of the release channel in use.
+    fn game_dir(&self) -> Option<std::path::PathBuf> {
+        self.game.borrow().dir.clone()
+    }
+
+    /// The game's channel changed: its own blueprints, passphrase, catalogue and texts take the place of
+    /// those of the other. True when there is another game to connect to.
+    fn take_game(&mut self) -> bool {
+        if !self.game.has_changed().unwrap_or(false) {
+            return false;
+        }
+        let before = self.texts.about();
+        let game = self.game.borrow_and_update().clone();
+        if game.dir == before {
+            // only the list of what is installed
+            return false;
+        }
+        self.swap_group(Self::group_of(&game));
+        // the one of the other channel must not serve for this one's texts
+        self.catalogue = Err(Catalogue::READING.into());
+        self.show_catalogue();
+        self.making = None;
+        self.ask = None;
+        self.look_for_catalogue(false);
+        self.text_job(Job::Look);
+        true
+    }
+
+    fn swap_group(&mut self, group: String) {
+        if group == self.group {
+            return;
+        }
+        let new = self.shelf.remove(&group);
+        // a channel seen for the first time: the passphrase may well be the same
+        let new = new.unwrap_or_else(|| Slot { passphrase: self.passphrase.clone(), ..Default::default() });
+        let old = Slot { blueprints: self.change_real(|b| std::mem::replace(b, new.blueprints)), passphrase: std::mem::replace(&mut self.passphrase, new.passphrase) };
+        self.shelf.insert(std::mem::replace(&mut self.group, group), old);
+    }
+
+    /// Changes the player's own blueprints, also while the demo shows its sample.
+    fn change_real<T>(&mut self, change: impl FnOnce(&mut Collection) -> T) -> T {
+        if let Some(kept) = &mut self.kept {
+            return change(kept);
+        }
+        let mut out = None;
+        self.blueprints.send_modify(|b| out = Some(change(b)));
+        out.expect("`send_modify` runs it")
+    }
+
+    /// Looks for the catalogue kept for this game. Without one it only asks: the game's archive is read
+    /// when the player allowed it, some seconds of work in the background.
+    fn look_for_catalogue(&mut self, allowed: bool) {
+        let Some(folder) = eframe::storage_dir("StarMFD").filter(|_| self.making.is_none()) else { return };
+        let game = self.game_dir();
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = self.ctx.clone();
         self.making = Some(rx);
         std::thread::spawn(move || {
-            let game = crate::gamelog::game_dir().ok_or_else(|| tr("No game found").to_string());
-            let _ = tx.send(game.and_then(|g| crate::gamedata::load(&g, &kept)));
+            // the first version had one for all channels
+            let _ = std::fs::remove_file(folder.join("catalogue.tsv"));
+            let made = match game.and_then(|g| Some((crate::gamedata::stamp(&g)?, g))) {
+                None => Made::Failed(tr("No game found").into()),
+                Some((stamp, game)) => {
+                    let file = folder.join(format!("catalogue-{}.tsv", gamelog::channel(&game)));
+                    match crate::gamedata::kept(&file, &stamp) {
+                        Some((text, true)) => Made::Catalogue(text),
+                        _ if allowed => crate::gamedata::make(&game, &file).map_or_else(Made::Failed, Made::Catalogue),
+                        old => Made::Ask(Ask::new(stamp, game, file.exists(), old.is_some()), old.map(|o| o.0)),
+                    }
+                }
+            };
+            let _ = tx.send(made);
             ctx.request_repaint();
         });
+    }
+
+    /// The player's word on reading the game's data.
+    fn allow(&mut self, yes: bool) {
+        let Some(ask) = self.ask.as_ref() else { return };
+        if !yes {
+            self.refused = ask.stamp.clone();
+            return;
+        }
+        self.ask = None;
+        if self.catalogue.is_err() {
+            self.catalogue = Err(Catalogue::READING.into());
+            self.show_catalogue();
+        }
+        self.making = None;
+        self.look_for_catalogue(true);
     }
 
     /// Takes over a catalogue that is ready. Call it from `App::logic`.
@@ -325,9 +502,18 @@ impl Host {
         let made = match self.making.as_ref().map(|rx| rx.try_recv()) {
             None | Some(Err(TryRecvError::Empty)) => return,
             Some(Ok(made)) => made,
-            Some(Err(TryRecvError::Disconnected)) => Err(tr("Data.p4k is not laid out as expected").into()),
+            Some(Err(TryRecvError::Disconnected)) => Made::Failed(tr("Data.p4k is not laid out as expected").into()),
         };
         self.making = None;
+        self.ask = None;
+        let made = match made {
+            Made::Catalogue(text) => Ok(text),
+            Made::Failed(e) => Err(e),
+            Made::Ask(ask, old) => {
+                self.ask = Some(ask);
+                old.ok_or_else(|| Catalogue::UNREAD.into())
+            }
+        };
         match (made, &self.catalogue) {
             (Ok(text), Ok(old)) if text == old.text => return,
             // the one for the game before the patch is better than none
@@ -357,7 +543,7 @@ impl Host {
 
     fn text_job(&self, job: Job) {
         let ctx = self.ctx.clone();
-        self.texts.start(job, self.real_marks(), move || ctx.request_repaint());
+        self.texts.start(job, self.game_dir(), self.real_marks(), move || ctx.request_repaint());
     }
 
     /// A new session for the current settings.
@@ -378,7 +564,7 @@ impl Host {
             self.blueprints.send_replace(real);
         }
         let since = self.blueprints.borrow().since.clone();
-        Session::live(self.rt.handle(), self.addr.trim(), pass, since)
+        Session::live(self.rt.handle(), self.addr.trim(), pass, self.game_dir(), since, Arc::clone(&self.track))
     }
 
     /// (Re)starts or stops the web server to match `web_on`.
@@ -407,6 +593,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
         let on = |k: &str| get(k).as_deref() == Some("1");
+        let list = |k: &str| get(k).map(|s| s.split(',').filter(|a| !a.is_empty()).map(String::from).collect()).unwrap_or_default();
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let skin = skin::by_id(&crate::demo::shot("THEME").or_else(|| get("theme")).unwrap_or_default());
         skin::install_fonts(&cc.egui_ctx, skin.fonts());
@@ -417,7 +604,11 @@ impl App {
             one_panel: on("one_panel") || crate::demo::shot("ONE").is_some(),
             debug: on("debug") || crate::demo::shot("DEBUG").is_some(),
             smooth: on("smooth"),
-            favs: get("fav_emotes").map(|s| s.split(',').filter(|a| !a.is_empty()).map(String::from).collect()).unwrap_or_default(),
+            favs: list("fav_emotes"),
+            no_tracker: on("no_tracker"),
+            pins: list("pins"),
+            near: on("near"),
+            this_system: on("this_system"),
         };
         i18n::set_german(prefs.german);
         #[cfg(not(target_arch = "wasm32"))]
@@ -433,6 +624,8 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             fullscreen: opts.fullscreen,
             show_settings: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            settings: Settings::default(),
             panels: Vec::new(),
             fader: Fader::new(skin.dress(theme::NEUTRAL)),
             applied: None,
@@ -454,6 +647,9 @@ impl App {
             clock: 0.0,
             switch: (Context::Offline, PageId::Status, f64::NEG_INFINITY),
             deck: Deck { favs: prefs.favs.clone().into(), flick_at: f64::NEG_INFINITY },
+            no_tracker: prefs.no_tracker,
+            scan: Scan::pinned(prefs.pins.clone()),
+            order: Order { near: prefs.near, this_system: prefs.this_system },
             synced: prefs,
         }
     }
@@ -466,15 +662,10 @@ impl App {
         }
     }
 
-    /// Demo mode on/off: the desktop app builds a new session, the web client asks the desktop app.
+    #[cfg(not(target_arch = "wasm32"))]
     fn set_demo(&mut self, on: bool) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.host.demo = on;
-            self.reconnect();
-        }
-        #[cfg(target_arch = "wasm32")]
-        self.session.set_demo(on);
+        self.host.demo = on;
+        self.reconnect();
     }
 
     fn blueprints(&self) -> Collection {
@@ -509,6 +700,10 @@ impl App {
             debug: self.show_debug,
             smooth: self.monitor.smooth,
             favs: self.deck.favs.borrow().clone(),
+            no_tracker: self.no_tracker,
+            pins: self.scan.pins.clone(),
+            near: self.order.near,
+            this_system: self.order.this_system,
         }
     }
 
@@ -522,6 +717,9 @@ impl App {
         self.show_debug = p.debug;
         self.monitor.smooth = p.smooth;
         self.deck.favs = p.favs.clone().into();
+        self.no_tracker = p.no_tracker;
+        self.scan.pins = p.pins.clone();
+        self.order = Order { near: p.near, this_system: p.this_system };
     }
 
     /// Keeps the settings the same on the PC and every iPad: passes on what was changed here, takes
@@ -588,19 +786,32 @@ impl eframe::App for App {
         storage.set_string("debug", flag(self.show_debug));
         storage.set_string("smooth", flag(self.monitor.smooth));
         storage.set_string("fav_emotes", self.deck.favs.borrow().join(","));
+        storage.set_string("no_tracker", flag(self.no_tracker));
+        storage.set_string("pins", self.scan.pins.join(","));
+        storage.set_string("near", flag(self.order.near));
+        storage.set_string("this_system", flag(self.order.this_system));
         #[cfg(not(target_arch = "wasm32"))]
         {
             let h = &self.host;
             storage.set_string("addr", h.addr.clone());
             // Stored in plain text in the profile folder, like the game keeps it in its own profile.
-            storage.set_string("passphrase", h.passphrase.clone());
             storage.set_string("demo", flag(h.demo));
             storage.set_string("headless", flag(h.headless));
             storage.set_string("updates", flag(h.check_updates));
             storage.set_string("web", flag(h.web_on));
             storage.set_string("web_token", h.web_token.clone());
             storage.set_string("texts_off", h.text_options.off());
-            storage.set_string("blueprints", h.kept.as_ref().map_or_else(|| h.blueprints.borrow().to_text(), |c| c.to_text()));
+            storage.set_string("channel", h.pick.borrow().clone());
+            storage.set_string("refused", h.refused.clone());
+            let real = h.kept.as_ref().map_or_else(|| h.blueprints.borrow().to_text(), Collection::to_text);
+            let shelf = h.shelf.iter().map(|(g, s)| (g, s.blueprints.to_text(), &s.passphrase));
+            let all: Vec<_> = shelf.chain([(&h.group, real, &h.passphrase)]).collect();
+            for (group, blueprints, passphrase) in &all {
+                let key = if *group == LIVE { String::new() } else { format!("@{group}") };
+                storage.set_string(&format!("blueprints{key}"), blueprints.clone());
+                storage.set_string(&format!("passphrase{key}"), passphrase.to_string());
+            }
+            storage.set_string("groups", all.iter().map(|a| a.0.as_str()).filter(|g| *g != LIVE).collect::<Vec<_>>().join(","));
         }
     }
 
@@ -609,7 +820,7 @@ impl eframe::App for App {
     }
 
     /// Runs before every `ui()` and also while the window is minimized (then without `ui()`),
-    /// so the iPad can switch demo mode and settings while the server window sits in the taskbar,
+    /// so the iPad can change settings while the server window sits in the taskbar,
     /// and the monitor misses no report of the server.
     /// The web client reads its socket here, so a hidden page takes messages in too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -621,21 +832,22 @@ impl eframe::App for App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Some(on) = self.host.web.as_ref().and_then(|w| w.take_demo_request()) {
-                if on != self.host.demo {
-                    self.set_demo(on);
-                }
+            if self.host.take_game() && !self.host.demo {
+                self.reconnect();
             }
             self.host.take_catalogue();
             let linked = !self.host.demo && matches!(self.session.status(), ConnectionStatus::Connected);
             if linked && !std::mem::replace(&mut self.host.linked, linked) {
                 // StarMFD may have been running since before a patch
-                self.host.make_catalogue();
+                self.host.look_for_catalogue(false);
             }
             self.host.linked = linked;
             // what the game's log says the player received
-            let finds = self.session.finds.borrow().clone();
-            self.host.blueprints.send_if_modified(|b| b.absorb(&finds));
+            self.host.track.store(!self.no_tracker, Ordering::Relaxed);
+            if !self.no_tracker {
+                let finds = self.session.finds.borrow().clone();
+                self.host.blueprints.send_if_modified(|b| b.absorb(&finds));
+            }
             // minimized, no `ui()` asks for the next run: twice per report of the server (one a second)
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -722,12 +934,23 @@ impl App {
         self.status_bar(ui, &th, frame.as_ref(), stale, now);
         self.show_notice(&ctx, &th, now);
 
+        let open = ctx.animate_bool_with_time(egui::Id::unique("settings_open"), self.show_settings, 0.15);
+        if self.show_settings {
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap)).show(ui, |ui| {
+                self.skin.pattern(ui.painter(), ui.max_rect(), &th);
+                ui.multiply_opacity(open.max(0.05));
+                self.settings(ui, &th, frame.as_ref(), now);
+            });
+            self.warn(&ctx, &th, frame.as_ref().filter(|_| !stale), now);
+            return;
+        }
+
         #[cfg(not(target_arch = "wasm32"))]
         if headless {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(th.bg).inner_margin(16))
                 .show(ui, |ui| self.server_view(ui, &th, frame.as_ref()));
-            self.settings(&ctx, &th);
+            self.ask_to_read(&ctx, &th, frame.as_ref(), now);
             return;
         }
 
@@ -735,6 +958,7 @@ impl App {
             .frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap))
             .show(ui, |ui| {
                 let mut pages = context::pages(frame.as_ref());
+                pages.retain(|p| *p != PageId::Blueprints || !self.no_tracker);
                 if self.show_debug {
                     pages.push(PageId::Debug);
                 }
@@ -799,8 +1023,31 @@ impl App {
                 }
             });
 
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ask_to_read(&ctx, &th, frame.as_ref(), now);
         self.warn(&ctx, &th, frame.as_ref().filter(|_| !stale), now);
-        self.settings(&ctx, &th);
+    }
+
+    /// Asks before StarMFD reads the game's own data, the first time and after every patch (requested by
+    /// the user). Alarms go first.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ask_to_read(&mut self, ctx: &egui::Context, th: &Theme, frame: Option<&Frame>, now: f64) {
+        let Some(ask) = self.host.ask.clone().filter(|a| !self.host.demo && a.stamp != self.host.refused) else { return };
+        if self.threat.incoming(now) || frame.is_some_and(pages::exposed) {
+            return;
+        }
+        let window = ctx.content_rect();
+        let w = (window.width() - 32.0).min(480.0);
+        let mut said = None;
+        egui::Area::new(egui::Id::unique("ask")).order(egui::Order::Middle).pivot(egui::Align2::CENTER_CENTER).fixed_pos(window.center()).show(ctx, |ui| {
+            egui::Frame::NONE.fill(th.panel).stroke(Stroke::new(2.0, th.primary)).inner_margin(20.0).show(ui, |ui| {
+                ui.set_width(w - 40.0);
+                said = settings::ask(ui, th, &ask);
+            });
+        });
+        if let Some(yes) = said {
+            self.host.allow(yes);
+        }
     }
 
     /// A missile on its way: a band over the status bar and the keys above it, never over an
@@ -866,6 +1113,14 @@ impl App {
                     ui.painter().circle_filled(r.center(), 9.0, dot.gamma_multiply(0.25));
                     ui.painter().circle_filled(r.center(), 5.0, dot);
                     ui.label(egui::RichText::new(text).strong().color(th.text));
+                    // a test server is easily taken for the real thing
+                    let channel = self.session.channel();
+                    if !matches!(channel.as_str(), "" | "LIVE" | "HOTFIX") {
+                        let g = ui.painter().layout_no_wrap(channel, display(14.0), Theme::over(th.warn));
+                        let (r, _) = ui.allocate_exact_size(g.size() + vec2(16.0, 8.0), Sense::hover());
+                        ui.painter().add(Shape::convex_polygon(outline(r, th.corner), th.warn, Stroke::NONE));
+                        ui.painter().galley(r.center() - g.size() / 2.0, g, th.text);
+                    }
                     ui.separator();
                     ui.label(egui::RichText::new(th.word(tr(context::context(frame).label()))).color(th.ink));
                     // what is only good to know shows as long as it does not run into the buttons
@@ -914,6 +1169,7 @@ impl App {
                         let text = egui::RichText::new(th.word(tr("Game texts out of date"))).strong().color(th.warn);
                         if ui.add(egui::Label::new(text).sense(Sense::click())).clicked() {
                             self.show_settings = true;
+                            self.settings.area = Area::Texts;
                         }
                     }
                     if !alerts.is_empty() {
@@ -941,8 +1197,16 @@ impl App {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if bar_button(ui, self.skin, th, "⚙", FontId::proportional(18.0), false).clicked() {
+                        if bar_button(ui, self.skin, th, "⚙", FontId::proportional(18.0), self.show_settings).clicked() {
                             self.show_settings = !self.show_settings;
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                self.settings.wipe = 0;
+                                // how the texts stand is looked up each time
+                                if self.show_settings && !cfg!(test) {
+                                    self.host.text_job(Job::Look);
+                                }
+                            }
                         }
                         #[cfg(not(target_arch = "wasm32"))]
                         self.desktop_buttons(ui, th, now);
@@ -950,54 +1214,6 @@ impl App {
                     });
                 });
             });
-    }
-
-    /// What StarMFD adds to the contract texts in the game, and the buttons that write and undo it.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn game_texts(&mut self, ui: &mut Ui, th: &Theme) {
-        use gametext::{Options, Status};
-        let h = &mut self.host;
-        caption(ui, th, tr("Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder, only when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced."));
-        for (_, name, hint, at) in Options::ALL {
-            toggle(ui, th, at(&mut h.text_options), tr(name), Some(tr(hint)));
-        }
-        let now = h.texts.now();
-        let Some(status) = now.status else {
-            caption(ui, th, tr(if now.busy { "Looking for the game …" } else { "No game found" }));
-            return;
-        };
-        // what goes into the texts is not known yet
-        if let Err(e) = &h.catalogue {
-            caption(ui, th, tr(e));
-            return;
-        }
-        ui.add_space(4.0);
-        let up_to_date = Status::Written { made_with: gametext::fingerprint(catalogue(), h.text_options, &h.real_marks()), patched: false };
-        let state = match &status {
-            _ if now.busy => "One moment …",
-            Status::Untouched => "Not written yet",
-            Status::Written { patched: true, .. } => "The game has been updated: write the texts again",
-            s if *s == up_to_date => "Written and up to date",
-            Status::Written { .. } => "Your blueprints or these settings have changed: write the texts again",
-        };
-        caption(ui, th, tr(state));
-        if let Some(game) = &now.game {
-            caption(ui, th, &game.display().to_string());
-        }
-        ui.horizontal_wrapped(|ui| {
-            let size = display(self.skin.type_size() - 1.0);
-            if h.text_options != Options::from_text("") && bar_button(ui, self.skin, th, &th.word(tr("Write into the game")), size.clone(), !now.busy && status != up_to_date).clicked() {
-                h.text_job(Job::Write(h.text_options));
-            }
-            if status != Status::Untouched && bar_button(ui, self.skin, th, &th.word(tr("Restore the original")), size, false).clicked() {
-                h.text_job(Job::Restore);
-            }
-        });
-        match &now.result {
-            Some(Ok(done)) => caption(ui, th, tr(done)),
-            Some(Err(e)) => drop(ui.label(egui::RichText::new(e).color(th.alert))),
-            None => {}
-        }
     }
 
     /// Fullscreen and self-update; the web client has neither.
@@ -1121,7 +1337,7 @@ impl App {
         let full = ui.max_rect();
         let body = Rect::from_min_max(pos2(full.left(), full.top() + tab_h + th.gap), full.max);
         // a quick sideways flick over the page turns to its neighbour
-        if let Some(step) = flick(ui, body, now).filter(|_| !self.show_settings) {
+        if let Some(step) = flick(ui, body, now) {
             let at = pages.iter().position(|p| *p == page).unwrap_or(0) as isize;
             page = pages[(at + step).clamp(0, pages.len() as isize - 1) as usize];
             self.panels[i].chosen.insert(key, page);
@@ -1159,6 +1375,11 @@ impl App {
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
             if page == PageId::Status {
                 start_demo = self.status_page(ui, th, frame);
+            } else if page == PageId::Scanning {
+                self.scanner(ui, th, frame, dim, now, body);
+                if dim {
+                    self.skin.veil(ui.painter(), body, th);
+                }
             } else {
                 let out = egui::ScrollArea::vertical().id_salt(("scroll", i, lookup, nav.key())).show(ui, |ui| {
                     if lookup.is_none() {
@@ -1183,8 +1404,11 @@ impl App {
         match change {
             Some(Change::Own(blueprint, on)) => self.mark_blueprint(blueprint, on),
             Some(Change::Plan(blueprint, count)) => self.plan_blueprint(blueprint, count),
+            Some(Change::Near(on)) => self.order.near = on,
+            Some(Change::ThisSystem(on)) => self.order.this_system = on,
             None => {}
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if start_demo {
             self.set_demo(true);
         }
@@ -1257,6 +1481,10 @@ impl App {
             })));
             ui.add_space(16.0);
         }
+        // the demo is started on the PC
+        if cfg!(target_arch = "wasm32") {
+            return false;
+        }
         ui.label(t(tr("Try it without the game:")));
         bar_button(ui, self.skin, th, &th.word(tr("Start demo")), display(12.0), true).clicked()
     }
@@ -1309,205 +1537,6 @@ impl App {
             let unit = plan.unit.unwrap_or(r.height());
             let view = self.deck.view(&self.session, ui, t, r, unit, self.skin.power_zones(t, r, unit), f, now);
             self.skin.tile(ui.painter(), &view, &data, th);
-        }
-    }
-
-    /// Settings as a side sheet that slides in from the right over a dimmed backdrop.
-    fn settings(&mut self, ctx: &egui::Context, th: &Theme) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if std::mem::replace(&mut self.host.sheet_open, self.show_settings) != self.show_settings && self.show_settings && !cfg!(test) {
-            self.host.text_job(Job::Look);
-        }
-        let k = ease(ctx.animate_bool_with_time(egui::Id::unique("settings_open"), self.show_settings, 0.25));
-        if k <= 0.001 {
-            return;
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.show_settings = false;
-        }
-        let screen = ctx.content_rect();
-        let room = Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - BAR_H));
-        let w = (room.width() * 0.42).clamp(420.0, 600.0).min(room.width());
-        let sheet = Rect::from_min_size(pos2(room.right() - w * k, room.top()), vec2(w, room.height()));
-
-        egui::Area::new(egui::Id::unique("settings_dim"))
-            .order(egui::Order::Middle)
-            .fixed_pos(room.min)
-            .constrain(false)
-            .show(ctx, |ui| {
-                ui.painter().rect_filled(room, 0.0, Color32::BLACK.gamma_multiply(0.55 * k));
-                if ui.allocate_rect(room, Sense::click()).clicked() {
-                    self.show_settings = false;
-                }
-            });
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut reconnect = false;
-        let mut demo_to = None;
-        egui::Area::new(egui::Id::unique("settings_sheet"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(sheet.min)
-            .constrain(false)
-            .show(ctx, |ui| {
-                // swallows clicks on empty parts of the sheet, so they don't reach the backdrop
-                ui.interact(sheet, egui::Id::unique("settings_body"), Sense::click());
-                sheet_bg(ui.painter(), sheet, self.skin, th);
-                let inner = sheet.shrink2(vec2(28.0, 0.0));
-                ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
-                    sheet_style(ui, th);
-                    if sheet_header(ui, th) {
-                        self.show_settings = false;
-                    }
-                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        section(ui, th, tr("Display"));
-                        caption(ui, th, tr("Theme"));
-                        let mut pick = skin::SKINS.iter().position(|s| s.id() == self.skin.id()).unwrap_or(0);
-                        let options: Vec<(usize, &str)> = skin::SKINS.iter().map(|s| tr(s.name())).enumerate().collect();
-                        if choices(ui, th, &mut pick, &options, 3) {
-                            self.skin = skin::SKINS[pick];
-                            skin::install_fonts(ui.ctx(), self.skin.fonts());
-                        }
-                        caption(ui, th, tr("Language"));
-                        let mut de = i18n::is_german();
-                        if segmented(ui, th, &mut de, &[(false, "English"), (true, "Deutsch")]) {
-                            i18n::set_german(de);
-                        }
-                        caption(ui, th, tr("MFDs per window"));
-                        segmented(ui, th, &mut self.one_panel, &[(false, "Auto (1–3)"), (true, "1")]);
-                        ui.add_space(4.0);
-                        toggle(ui, th, &mut self.show_debug, tr("Debug info"), Some(tr("show (FPS, server, network)")));
-                        toggle(ui, th, &mut self.monitor.smooth, tr("Smooth Motion on (FPS × 2)"), None);
-
-                        section(ui, th, tr("Game"));
-                        #[cfg(not(target_arch = "wasm32"))]
-                        self.connection_rows(ui, th, &mut reconnect);
-                        let mut demo = self.session.is_demo();
-                        if toggle(ui, th, &mut demo, tr("Demo mode"), Some(tr("without the game"))) {
-                            demo_to = Some(demo);
-                        }
-                        if let Some((mut scenario, mut maker)) = self.session.demo_params() {
-                            let before = (scenario, maker.clone());
-                            caption(ui, th, tr("Situation"));
-                            choices(ui, th, &mut scenario, &Scenario::ALL.map(|s| (s, tr(s.label()))), 3);
-                            caption(ui, th, tr("Manufacturer"));
-                            let names: Vec<&str> = theme::THEMES.iter().map(|(_, t)| t.name).chain(["Unknown"]).collect();
-                            let mut pick = names.iter().position(|n| *n == maker).unwrap_or(names.len() - 1);
-                            let options: Vec<(usize, &str)> = names.iter().map(|n| tr(n)).enumerate().collect();
-                            if choices(ui, th, &mut pick, &options, 3) {
-                                maker = names[pick].to_string();
-                            }
-                            if (scenario, &maker) != (before.0, &before.1) {
-                                self.session.set_demo_params(scenario, maker);
-                            }
-                        }
-
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            section(ui, th, tr("Texts in the game"));
-                            self.game_texts(ui, th);
-                            section(ui, th, "iPad / Browser");
-                            self.web_server(ui, th);
-                            let h = &mut self.host;
-                            if toggle(ui, th, &mut h.headless, tr("Server mode"), Some(tr("no MFDs here, only serve the iPad")))
-                                && h.headless
-                                && !h.web_on
-                            {
-                                h.web_on = true;
-                                h.start_web(&self.session);
-                            }
-
-                            section(ui, th, "Updates");
-                            if toggle(ui, th, &mut h.check_updates, tr("check at startup"), None) && h.check_updates {
-                                h.updater.check();
-                            }
-                            // the waiting update's notes, otherwise those of the running version
-                            let (version, news) = match h.updater.state() {
-                                update::State::Available(v, notes) => (v, update::bullets(&notes, crate::i18n::is_german())),
-                                _ => (String::new(), Vec::new()),
-                            };
-                            let (version, news) = if news.is_empty() {
-                                (env!("CARGO_PKG_VERSION").to_string(), update::bullets(update::whats_new(), crate::i18n::is_german()))
-                            } else {
-                                (version, news)
-                            };
-                            ui.add_space(8.0);
-                            caption(ui, th, &format!("{} v{version}", tr("New in")));
-                            for line in &news {
-                                caption(ui, th, &format!("›  {line}"));
-                            }
-                            ui.add_space(12.0);
-                            caption(ui, th, tr("Several windows: start StarMFD again with --profile <name>."));
-                        }
-                        // Developer Terms §3: community releases must say they are independent
-                        ui.add_space(12.0);
-                        caption(ui, th, tr("Unofficial and independent. Neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games. Star Citizen is a trademark of Cloud Imperium Games."));
-                        ui.add_space(20.0);
-                    });
-                });
-            });
-        if let Some(on) = demo_to {
-            self.set_demo(on);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if reconnect {
-            self.reconnect();
-        }
-    }
-
-    /// Game address and passphrase; the passphrase never leaves the PC.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn connection_rows(&mut self, ui: &mut Ui, th: &Theme, reconnect: &mut bool) {
-        caption(ui, th, tr("Address"));
-        ui.add(egui::TextEdit::singleline(&mut self.host.addr).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
-        caption(ui, th, "Passphrase");
-        ui.add(
-            egui::TextEdit::singleline(&mut self.host.passphrase)
-                .password(true)
-                .desired_width(f32::INFINITY)
-                .margin(vec2(10.0, 8.0)),
-        );
-        ui.add_space(4.0);
-        let connect = egui::Button::new(egui::RichText::new(th.word(tr("Connect"))).font(display(15.0)).color(th.text))
-            .fill(th.primary.gamma_multiply(0.3))
-            .stroke(Stroke::new(1.0, th.primary))
-            .min_size(vec2(ui.available_width(), 42.0));
-        if ui.add(connect).clicked() {
-            *reconnect = true;
-        }
-        ui.add_space(4.0);
-    }
-
-    /// Web server for the iPad: switch, URL and a QR code to scan.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn web_server(&mut self, ui: &mut Ui, th: &Theme) {
-        if toggle(ui, th, &mut self.host.web_on, tr("serve on the local network"), None) {
-            self.host.start_web(&self.session);
-        }
-        let mut new_address = false;
-        if let Some(w) = &self.host.web {
-            match &w.url {
-                Some(url) => {
-                    ui.label(egui::RichText::new(url).monospace().color(th.accent));
-                    qr_code(ui, url);
-                    ui.label(egui::RichText::new(tr("Scan with the iPad camera, then Share › Add to Home Screen.")).small());
-                }
-                None => {
-                    ui.label(egui::RichText::new(tr("No local network found. Connect this PC to the iPad's network, then switch the server off and on.")).color(th.warn));
-                }
-            }
-            ui.label(format!("{}: {}", tr("Devices connected"), w.clients()));
-            let b = egui::Button::new(egui::RichText::new(tr("New address")).color(th.text))
-                .fill(th.primary.gamma_multiply(0.15))
-                .stroke(Stroke::new(1.0, th.primary.gamma_multiply(0.6)));
-            new_address = ui.add(b).on_hover_text(tr("Every device with the old address loses access, home-screen icons included.")).clicked();
-        }
-        if new_address {
-            self.host.web_token = new_token();
-            self.host.start_web(&self.session);
-        }
-        if let Some(e) = &self.host.web_error {
-            ui.label(egui::RichText::new(e).color(th.alert));
         }
     }
 
@@ -1673,7 +1702,7 @@ mod tests {
         app.sync(&ctx);
         assert_eq!(app.skin.id(), skin::SKINS[0].id());
         // changed on the iPad
-        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()] };
+        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true };
         app.host.prefs.send_replace(theirs.clone());
         app.sync(&ctx);
         assert_eq!(app.prefs(), theirs);
@@ -1684,6 +1713,55 @@ mod tests {
         let want = Prefs { debug: false, ..theirs };
         assert_eq!((app.prefs(), app.host.prefs.borrow().clone()), (want.clone(), want));
         i18n::set_german(false);
+    }
+
+    #[derive(Default)]
+    struct Profile(std::collections::HashMap<String, String>);
+
+    impl eframe::Storage for Profile {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.into(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// Every channel's blueprints and passphrase come back from the profile, whichever was in use, also
+    /// from a profile that knew no channels.
+    #[test]
+    fn the_profile_keeps_what_belongs_to_each_channel() {
+        use eframe::{App as _, Storage as _};
+        let mut rig = looks::Rig::new(vec2(400.0, 600.0));
+        let opts = || Options { app_name: "test".into(), demo: true, fullscreen: false, headless: false };
+        let load = |p: &Profile| Host::new(&|k| p.get_string(k), &opts(), Prefs::default(), &egui::Context::default()).0;
+        let names = |h: &mut Host| h.change_real(|b| b.owned.iter().map(|o| o.name.clone()).collect::<Vec<_>>());
+
+        let mut old = Profile::default();
+        old.set_string("blueprints", "2026-12-25T00:00:00\nOne\t2026-12-20".into());
+        old.set_string("passphrase", "of live".into());
+        rig.app.host = load(&old);
+        assert_eq!((names(&mut rig.app.host), rig.app.host.passphrase.as_str()), (vec!["One".to_string()], "of live"));
+
+        rig.app.host.swap_group("PTU".into());
+        assert_eq!((names(&mut rig.app.host), rig.app.host.passphrase.as_str()), (vec![], "of live"), "a first guess");
+        rig.app.host.passphrase = "of ptu".into();
+        rig.app.host.change_real(|b| b.mark("Two", true));
+        // stored while PTU is in use, and while LIVE is
+        for _ in 0..2 {
+            let mut p = Profile::default();
+            rig.app.save(&mut p);
+            assert_eq!(p.get_string("blueprints").unwrap().lines().last(), Some("One\t2026-12-20"), "the plain keys stay LIVE's");
+            let mut h = load(&p);
+            assert_eq!((names(&mut h), h.group.as_str(), h.passphrase.as_str()), (vec!["One".to_string()], "LIVE", "of live"));
+            h.swap_group("PTU".into());
+            assert_eq!((names(&mut h), h.passphrase.as_str()), (vec!["Two".to_string()], "of ptu"));
+            rig.app.host.swap_group("LIVE".into());
+        }
     }
 
     #[test]

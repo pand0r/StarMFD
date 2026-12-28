@@ -94,6 +94,7 @@ pub trait Skin: Sync {
     /// Stored in the profile, so it never changes.
     fn id(&self) -> &'static str;
     /// Name in the settings.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // the theme is chosen on the PC
     fn name(&self) -> &'static str;
     fn fonts(&self) -> Fonts;
     /// Size of running text in the status bar and the settings: the fonts look differently large.
@@ -104,7 +105,7 @@ pub trait Skin: Sync {
     fn dress(&self, maker: Theme) -> Theme;
     fn layout(&self, page: Page, th: &Theme) -> Plan;
 
-    /// Paints over the window's background, behind the panels and the settings sheet.
+    /// Paints over the window's background, behind the panels and the settings.
     fn pattern(&self, _p: &Painter, _r: Rect, _th: &Theme) {}
     /// Background of one MFD; `first` is the one on the left.
     fn panel(&self, _p: &Painter, _r: Rect, _first: bool, _th: &Theme) {}

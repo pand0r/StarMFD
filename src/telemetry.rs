@@ -1,5 +1,7 @@
 //! Link to the game (via the SDK client) or to the demo simulator, behind one interface.
 
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -27,6 +29,8 @@ pub struct Link {
     pub died: watch::Receiver<bool>,
     /// What the session added up so far (`stats::Tracker`).
     pub stats: watch::Receiver<Stats>,
+    /// The release channel this is about; empty in demo mode.
+    pub channel: String,
 }
 
 impl Link {
@@ -59,8 +63,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// `since`: up to where the game's logs were already searched for blueprints.
-    pub fn live(rt: &Handle, addr: &str, passphrase: Option<Passphrase>, since: String) -> Self {
+    /// `game`: folder of the release channel. `since`: up to where its logs were already searched for
+    /// blueprints; not at all while `track` is off.
+    pub fn live(rt: &Handle, addr: &str, passphrase: Option<Passphrase>, game: Option<PathBuf>, since: String, track: Arc<AtomicBool>) -> Self {
         let (senders, rx) = stream::channels();
         let _guard = rt.enter();
         let task = stream::spawn(
@@ -72,7 +77,8 @@ impl Session {
             },
             senders,
         );
-        Self::new(rt, rx, None, Some(task), None, gamelog::follow(rt, since))
+        let channel = game.as_deref().map(gamelog::channel).unwrap_or_default();
+        Self::new(rt, rx, None, Some(task), None, gamelog::follow(rt, game, since, track), channel)
     }
 
     pub fn demo(rt: &Handle, sim: Arc<Mutex<Sim>>) -> Self {
@@ -107,7 +113,7 @@ impl Session {
                 senders.frames.send_replace(Some(frame));
             }
         });
-        Self::new(rt, rx, Some(sim), None, Some(handle), Log { helmet, finds: watch::channel(Vec::new()).1 })
+        Self::new(rt, rx, Some(sim), None, Some(handle), Log { helmet, finds: watch::channel(Vec::new()).1 }, String::new())
     }
 
     fn new(
@@ -117,6 +123,7 @@ impl Session {
         task: Option<stream::GameTask>,
         demo: Option<tokio::task::JoinHandle<()>>,
         log: Log,
+        channel: String,
     ) -> Self {
         let (results_tx, results) = mpsc::channel();
         // DOWNED, DEAD and the session's stats are counted here from every frame: the UI paints slower
@@ -150,7 +157,7 @@ impl Session {
                 died_tx.send_replace(dead.is_some());
             }
         });
-        Self { link: Link { rx, sim, downed, died, stats }, rt: rt.clone(), task, demo, results_tx, results, finds: log.finds }
+        Self { link: Link { rx, sim, downed, died, stats, channel }, rt: rt.clone(), task, demo, results_tx, results, finds: log.finds }
     }
 
     pub fn link(&self) -> Link {
@@ -176,6 +183,11 @@ impl Session {
 
     pub fn downed(&self) -> bool {
         *self.link.downed.borrow()
+    }
+
+    /// Name of the release channel; empty in demo mode.
+    pub fn channel(&self) -> String {
+        self.link.channel.clone()
     }
 
     pub fn stats(&self) -> Stats {
@@ -268,7 +280,7 @@ mod tests {
             .start()
             .await;
         let rt = Handle::current();
-        let session = Session::live(&rt, &mock.addr().to_string(), Passphrase::parse("test-pass").unwrap(), String::new());
+        let session = Session::live(&rt, &mock.addr().to_string(), Passphrase::parse("test-pass").unwrap(), None, String::new(), Default::default());
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while session.frame().is_none() || session.action("v_lights").is_none() {

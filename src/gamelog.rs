@@ -5,6 +5,8 @@
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use tokio::runtime::Handle;
@@ -14,11 +16,67 @@ use crate::blueprints::Find;
 use crate::stats::Helmet;
 
 const POLL: Duration = Duration::from_millis(250);
-/// Polls between two looks at the launcher's log: the player may start another channel (PTU).
-const LOOK_AGAIN: u32 = 40;
+/// Time between two looks at the launcher's log: the player may start another channel (PTU).
+const LOOK_AGAIN: Duration = Duration::from_secs(10);
 
-/// Channels that share the player's progress; the blueprints of a test server do not count.
-const REAL: [&str; 2] = ["LIVE", "HOTFIX"];
+/// The release channels by the names of their folders. Others may turn up, they work the same.
+pub const CHANNELS: [&str; 5] = ["LIVE", "HOTFIX", "PTU", "EPTU", "TECH-PREVIEW"];
+
+/// The first of the channels that share the player's progress with this one: LIVE and HOTFIX are
+/// one, every test server is a world of its own.
+pub fn group(channel: &str) -> &str {
+    if channel == "HOTFIX" { "LIVE" } else { channel }
+}
+
+/// Name of the channel in this folder.
+pub fn channel(dir: &Path) -> String {
+    dir.file_name().map(|n| n.to_string_lossy().to_uppercase()).unwrap_or_default()
+}
+
+/// The game on this PC.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Game {
+    /// Folder of the channel in use.
+    pub dir: Option<PathBuf>,
+    /// Every channel that is installed.
+    pub installed: Vec<String>,
+}
+
+impl Game {
+    /// `pick`: the channel the player chose; empty for the one the launcher started last, which is
+    /// also the way out when the chosen one is no longer there.
+    pub fn find(pick: &str) -> Self {
+        Self::beside(started(), pick)
+    }
+
+    fn beside(started: Option<PathBuf>, pick: &str) -> Self {
+        let there = |d: &Path| d.join("Data.p4k").exists();
+        let all = started.as_ref().and_then(|d| std::fs::read_dir(d.parent()?).ok()).into_iter().flatten().flatten().map(|e| e.path()).filter(|d| there(d));
+        let all: Vec<PathBuf> = all.collect();
+        let mut installed: Vec<String> = all.iter().map(|d| channel(d)).collect();
+        installed.sort_by_key(|c| (CHANNELS.iter().position(|x| x == c).unwrap_or(CHANNELS.len()), c.clone()));
+        Self { dir: all.into_iter().find(|d| channel(d) == pick).or(started), installed }
+    }
+}
+
+/// Looks for the game again and again, and at once when the choice changes. Ends with `pick`.
+pub fn watch(rt: &Handle, first: Game, mut pick: watch::Receiver<String>, changed: impl Fn() + Send + 'static) -> watch::Receiver<Game> {
+    let (tx, rx) = watch::channel(first);
+    rt.spawn(async move {
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(LOOK_AGAIN) => {}
+                done = pick.changed() => if done.is_err() { return },
+            }
+            let chosen = pick.borrow_and_update().clone();
+            let now = Game::find(&chosen);
+            if tx.send_if_modified(|g| std::mem::replace(g, now.clone()) != now) {
+                changed();
+            }
+        }
+    });
+    rx
+}
 
 pub struct Log {
     /// `None` until a line tells.
@@ -27,32 +85,38 @@ pub struct Log {
     pub finds: watch::Receiver<Vec<Find>>,
 }
 
-/// Follows the log of the game the RSI Launcher started last. The logs the game has put aside are
-/// read once, for the blueprints received after `since` (a time stamp of the log, empty for all).
+/// Follows the log of the game in this folder. The logs the game has put aside are read once, for the
+/// blueprints received after `since` (a time stamp of the log, empty for all). While `track` is off
+/// only the helmet counts; once it is on again, what came in between is made up for from the logs.
 /// Ends by itself once nobody listens any more.
-pub fn follow(rt: &Handle, since: String) -> Log {
+pub fn follow(rt: &Handle, dir: Option<PathBuf>, since: String, track: Arc<AtomicBool>) -> Log {
     let (tx, helmet) = watch::channel(None);
     let (finds_tx, finds) = watch::channel(Vec::new());
     rt.spawn(async move {
-        let mut tail = Tail::default();
+        let log = dir.as_ref().map(|d| d.join("Game.log"));
+        let mut tail = Tail { path: log.clone(), ..Default::default() };
         let mut old = None;
         let (mut started, mut done) = (false, false);
         let mut found = Vec::new();
         let mut tick = tokio::time::interval(POLL);
-        let mut n = 0;
         while !tx.is_closed() {
             tick.tick().await;
-            if n % LOOK_AGAIN == 0 {
-                let dir = game_dir();
-                if let Some(dir) = dir.clone().filter(|_| !started) {
+            let on = track.load(Ordering::Relaxed);
+            if on && !started {
+                // from the start of the running log: it may hold finds from while nobody counted
+                tail = Tail { path: log.clone(), ..Default::default() };
+                if let Some(dir) = dir.clone() {
                     let since = since.clone();
                     old = Some(tokio::task::spawn_blocking(move || old_finds(&dir, &since)));
-                    started = true;
                 }
-                tail.open(dir.map(|d| d.join("Game.log")));
             }
-            n += 1;
+            started = on;
             tail.read();
+            if !on {
+                (old, done) = (None, false);
+                found.clear();
+                tail.finds.clear();
+            }
             found.extend(tail.finds.drain(..).filter(|f| f.at > since));
             // the old ones go out first: whoever takes them in notes how far they reach
             if let Some(task) = old.take_if(|t| t.is_finished()) {
@@ -77,10 +141,12 @@ fn received(line: &str) -> Option<(&str, &str)> {
     Some((at, what.split_once(": \" [")?.0))
 }
 
-/// Blueprints in the logs of earlier starts, on every channel that counts.
+/// Blueprints in the logs of earlier starts, on every channel that shares its progress with this one.
 fn old_finds(dir: &Path, since: &str) -> Vec<Find> {
     let mut logs: Vec<PathBuf> = Vec::new();
-    for channel in REAL.iter().filter_map(|c| Some(dir.parent()?.join(c))) {
+    let mine = channel(dir);
+    let shared = CHANNELS.iter().filter(|c| **c != mine && group(c) == group(&mine)).filter_map(|c| Some(dir.parent()?.join(c)));
+    for channel in shared.chain([dir.to_path_buf()]) {
         logs.extend(std::fs::read_dir(channel.join("logbackups")).into_iter().flatten().flatten().map(|e| e.path()));
         // the log of `dir` itself is followed anyway
         logs.extend(Some(channel.join("Game.log")).filter(|_| channel != dir));
@@ -95,6 +161,11 @@ fn old_finds(dir: &Path, since: &str) -> Vec<Find> {
         }
     }
     finds
+}
+
+/// This moment as the log writes it.
+pub fn now() -> String {
+    stamp(SystemTime::now())
 }
 
 /// A file's time as the log writes it, without the fraction: "2026-12-27T12:13:35".
@@ -112,7 +183,7 @@ fn stamp(t: SystemTime) -> String {
 }
 
 /// The folder of the last start in the launcher's log, e.g. `D:\StarCitizen\StarCitizen\LIVE`.
-pub fn game_dir() -> Option<PathBuf> {
+fn started() -> Option<PathBuf> {
     let log = Path::new(&std::env::var_os("APPDATA")?).join("rsilauncher").join("logs").join("log.log");
     let started = std::fs::read(log).ok().and_then(|b| last_start(&String::from_utf8_lossy(&b)));
     // shortcut: a fresh launcher log knows no start yet; then only the default folder is tried.
@@ -138,12 +209,6 @@ struct Tail {
 }
 
 impl Tail {
-    fn open(&mut self, path: Option<PathBuf>) {
-        if path != self.path {
-            *self = Self { path, ..Default::default() };
-        }
-    }
-
     fn read(&mut self) {
         // opened anew each time: at its next start the game renames the file and begins another one
         let Some(mut file) = self.path.as_ref().and_then(|p| File::open(p).ok()) else { return };
@@ -153,7 +218,6 @@ impl Tail {
         }
         // what the log held before the first look is no news
         let live = self.at > 0;
-        let real = self.path.as_ref().and_then(|p| p.parent()?.file_name()).is_some_and(|c| REAL.iter().any(|r| c == *r));
         if len == self.at || file.seek(SeekFrom::Start(self.at)).is_err() {
             return;
         }
@@ -163,7 +227,7 @@ impl Tail {
         let lines: Vec<u8> = self.rest.drain(..end).collect();
         for l in String::from_utf8_lossy(&lines).lines() {
             self.worn.line(l);
-            if let Some((at, name)) = received(l).filter(|_| real) {
+            if let Some((at, name)) = received(l) {
                 self.finds.push(Find { at: at.into(), name: name.into(), live });
             }
         }
@@ -271,8 +335,7 @@ mod tests {
     fn the_log_is_followed_across_half_lines_and_a_new_start() {
         use std::io::Write as _;
         let path = std::env::temp_dir().join(format!("starmfd-gamelog-{}.log", std::process::id()));
-        let mut tail = Tail::default();
-        tail.open(Some(path.clone()));
+        let mut tail = Tail { path: Some(path.clone()), ..Default::default() };
         tail.read();
         assert_eq!(tail.worn.helmet(), None, "no log yet");
         let line = attach(MINE, 8164, "Armor_Helmet");
@@ -309,23 +372,60 @@ mod tests {
         std::fs::write(root.join("LIVE/logbackups/Game 1.log"), &got).unwrap();
         std::fs::write(root.join("HOTFIX/Game.log"), line("2026-12-26T00:00:00.000Z", "Received Blueprint: Waveshift")).unwrap();
         std::fs::write(root.join("PTU/logbackups/Game 1.log"), line("2026-12-26T00:00:00.000Z", "Received Blueprint: FR-86")).unwrap();
-        let live = root.join("LIVE");
-        let names = |since: &str| old_finds(&live, since).into_iter().map(|f| f.name).collect::<Vec<_>>();
-        assert_eq!(names(""), ["[IND-S2-B-SHLD] Citadel", "Waveshift"]);
-        assert_eq!(names("2026-12-25T09:09:20.376Z"), ["Waveshift"]);
-        assert_eq!(names("9999"), [""; 0], "files older than that are not even opened");
+        let names = |channel: &str, since: &str| old_finds(&root.join(channel), since).into_iter().map(|f| f.name).collect::<Vec<_>>();
+        assert_eq!(names("LIVE", ""), ["Waveshift", "[IND-S2-B-SHLD] Citadel"]);
+        assert_eq!(names("HOTFIX", ""), ["[IND-S2-B-SHLD] Citadel"], "its own log is followed anyway");
+        assert_eq!(names("PTU", ""), ["FR-86"], "a test server is a world of its own");
+        assert_eq!(names("LIVE", "2026-12-25T09:09:20.376Z"), ["Waveshift"]);
+        assert_eq!(names("LIVE", "9999"), [""; 0], "files older than that are not even opened");
 
-        for (channel, counts) in [("LIVE", true), ("PTU", false)] {
-            let path = root.join(channel).join("Game.log");
-            std::fs::write(&path, line("2026-12-27T01:00:00.000Z", "Received Blueprint: Agni")).unwrap();
-            let mut tail = Tail::default();
-            tail.open(Some(path.clone()));
-            tail.read();
-            std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(line("2026-12-27T02:00:00.000Z", "Received Blueprint: Bolt").as_bytes()).unwrap();
-            tail.read();
-            let got: Vec<_> = tail.finds.iter().map(|f| (f.name.as_str(), f.live)).collect();
-            assert_eq!(got, if counts { vec![("Agni", false), ("Bolt", true)] } else { vec![] });
+        let path = root.join("LIVE/Game.log");
+        std::fs::write(&path, line("2026-12-27T01:00:00.000Z", "Received Blueprint: Agni")).unwrap();
+        let mut tail = Tail { path: Some(path.clone()), ..Default::default() };
+        tail.read();
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(line("2026-12-27T02:00:00.000Z", "Received Blueprint: Bolt").as_bytes()).unwrap();
+        tail.read();
+        let got: Vec<_> = tail.finds.iter().map(|f| (f.name.as_str(), f.live)).collect();
+        assert_eq!(got, [("Agni", false), ("Bolt", true)]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn what_came_while_nobody_counted_is_made_up_for() {
+        let root = std::env::temp_dir().join(format!("starmfd-track-{}", std::process::id()));
+        let dir = root.join("PTU");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = |name: &str| format!("<2026-12-27T01:00:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Received Blueprint: {name}: \" [54] to queue.\n");
+        std::fs::write(dir.join("Game.log"), line("Agni") + &attach(MINE, 8164, "Armor_Helmet")).unwrap();
+        let track = Arc::new(AtomicBool::new(false));
+        let mut log = follow(&Handle::current(), Some(dir), String::new(), Arc::clone(&track));
+        let long = Duration::from_secs(20);
+        tokio::time::timeout(long, log.helmet.changed()).await.expect("the helmet counts all the same").unwrap();
+        tokio::time::sleep(POLL * 2).await;
+        assert!(log.finds.borrow().is_empty());
+        track.store(true, Ordering::Relaxed);
+        tokio::time::timeout(long, log.finds.changed()).await.unwrap().unwrap();
+        assert_eq!(log.finds.borrow().iter().map(|f| (f.name.as_str(), f.live)).collect::<Vec<_>>(), [("Agni", false)]);
+        assert_eq!(*log.helmet.borrow(), Some(Helmet::On));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_channel_is_the_last_started_or_the_chosen_one() {
+        let root = std::env::temp_dir().join(format!("starmfd-channels-{}", std::process::id()));
+        for d in ["Tech-Preview", "PTU", "LIVE", "HOTFIX", "Other"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
         }
+        // a folder without the archive is what an old installation left behind
+        for d in ["Tech-Preview", "PTU", "LIVE", "Other"] {
+            std::fs::write(root.join(d).join("Data.p4k"), "").unwrap();
+        }
+        let find = |pick: &str| Game::beside(Some(root.join("LIVE")), pick);
+        assert_eq!(find("").installed, ["LIVE", "PTU", "TECH-PREVIEW", "OTHER"]);
+        let dir = |pick: &str| channel(&find(pick).dir.unwrap());
+        assert_eq!([dir(""), dir("PTU"), dir("TECH-PREVIEW"), dir("HOTFIX")], ["LIVE", "PTU", "TECH-PREVIEW", "LIVE"]);
+        assert_eq!(Game::beside(None, "PTU"), Game::default());
+        assert_eq!([group("LIVE"), group("HOTFIX"), group("PTU"), group("EPTU")], ["LIVE", "LIVE", "PTU", "EPTU"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -348,7 +448,7 @@ mod tests {
     #[test]
     #[ignore]
     fn real_log() {
-        let path = game_dir().unwrap().join("Game.log");
+        let path = Game::find("").dir.unwrap().join("Game.log");
         println!("{}", path.display());
         let (mut w, mut last) = (Worn::default(), None);
         for l in String::from_utf8_lossy(&std::fs::read(path).unwrap()).lines() {
@@ -359,7 +459,7 @@ mod tests {
             }
         }
         let start = std::time::Instant::now();
-        let mut finds = old_finds(&game_dir().unwrap(), "");
+        let mut finds = old_finds(&Game::find("").dir.unwrap(), "");
         finds.sort_by(|a, b| a.at.cmp(&b.at));
         println!("{} blueprints in the old logs, {:?}", finds.len(), start.elapsed());
         for f in finds {

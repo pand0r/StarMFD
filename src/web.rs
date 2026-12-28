@@ -3,7 +3,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -21,9 +21,8 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc as tmpsc, watch};
 
 use crate::blueprints::{catalogue, Catalogue, Collection};
-use crate::demo::Scenario;
+use crate::signature;
 use crate::telemetry::Link;
-use crate::theme;
 use crate::wire::{self, Command, Prefs, Update};
 
 /// shortcut: fixed port; a second `--profile` instance with the server on gets "port in use". Make it a setting if that matters.
@@ -44,7 +43,6 @@ const FILES: &[(&str, &[u8], &str)] = include!(concat!(env!("OUT_DIR"), "/web_fi
 struct Shared {
     token: String,
     link: watch::Receiver<Link>,
-    demo_requests: mpsc::Sender<bool>,
     /// The settings all devices share; the app's window reads and writes the same channel.
     prefs: watch::Sender<Prefs>,
     /// The player's blueprints, shared the same way.
@@ -55,7 +53,6 @@ struct Shared {
 
 pub struct Server {
     link: watch::Sender<Link>,
-    demo_requests: mpsc::Receiver<bool>,
     task: tokio::task::JoinHandle<()>,
     clients: Arc<AtomicUsize>,
     /// Address for the iPad; `None` when this PC has no network route (only loopback).
@@ -72,13 +69,12 @@ impl Server {
         });
         let url = lan_ip().map(|ip| format!("http://{ip}:{PORT}/{token}/"));
         let (link_tx, link_rx) = watch::channel(link);
-        let (demo_tx, demo_rx) = mpsc::channel();
         let clients = Arc::new(AtomicUsize::new(0));
-        let app = router(Shared { token, link: link_rx, demo_requests: demo_tx, prefs, blueprints, ctx, clients: Arc::clone(&clients) });
+        let app = router(Shared { token, link: link_rx, prefs, blueprints, ctx, clients: Arc::clone(&clients) });
         let task = rt.spawn(async move {
             let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
-        Ok(Self { link: link_tx, demo_requests: demo_rx, task, clients, url })
+        Ok(Self { link: link_tx, task, clients, url })
     }
 
     /// Connected iPads (browsers).
@@ -89,11 +85,6 @@ impl Server {
     /// Points the connected clients at a new session (after reconnecting or switching demo mode).
     pub fn set_link(&self, link: Link) {
         self.link.send_replace(link);
-    }
-
-    /// Demo mode switched on the iPad; switching needs a new session, which the app builds.
-    pub fn take_demo_request(&self) -> Option<bool> {
-        self.demo_requests.try_iter().last()
     }
 }
 
@@ -280,10 +271,6 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
         ConnectionStatus::Stale => (wire::STALE, String::new()),
         ConnectionStatus::Unauthenticated => (wire::UNAUTHENTICATED, String::new()),
     };
-    let (scenario, manufacturer) = link.sim.as_ref().map_or((0, String::new()), |sim| {
-        let sim = sim.lock().unwrap();
-        (Scenario::ALL.iter().position(|s| *s == sim.scenario).unwrap_or(0) as u32, sim.manufacturer.clone())
-    });
     Update {
         frame: link.rx.frames.borrow().clone(),
         actions: link.rx.actions.borrow().as_deref().filter(|_| with_actions).map(<[_]>::to_vec).unwrap_or_default(),
@@ -293,14 +280,13 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
         died: *link.died.borrow(),
         downed: *link.downed.borrow(),
         demo: link.sim.is_some(),
-        scenario,
-        manufacturer,
         result,
         stats: Some(stats),
         version: wire::VERSION.into(),
         prefs: None,
         blueprints: None,
         catalogue: None,
+        channel: link.channel.clone(),
     }
 }
 
@@ -313,17 +299,11 @@ fn command(s: &Shared, link: &Link, bytes: &[u8], results: &tmpsc::UnboundedSend
             let _ = tx.send(link.trigger(name, hold).await);
         });
     }
-    if let Some(sim) = &link.sim {
-        let mut sim = sim.lock().unwrap();
-        if let Some(sc) = cmd.scenario.and_then(|i| Scenario::ALL.get(i as usize)) {
-            sim.scenario = *sc;
-        }
-        if let Some(m) = cmd.manufacturer.filter(|m| m == "Unknown" || theme::THEMES.iter().any(|(_, t)| t.name == m)) {
-            sim.manufacturer = m;
-        }
-    }
     if let Some(mut p) = cmd.prefs {
         p.favs.retain(|f| allowed_action(f).is_some());
+        // names only; a pin of another channel's catalogue may be unknown here, and stays
+        p.pins.truncate(signature::PINS);
+        p.pins.retain(|n| n.len() < 80 && !n.contains([',', '\n']));
         // reaches every client and the app's window, the sender included
         s.prefs.send_replace(p);
         s.ctx.request_repaint();
@@ -335,10 +315,6 @@ fn command(s: &Shared, link: &Link, bytes: &[u8], results: &tmpsc::UnboundedSend
             Some(count) => b.set_planned(name, count),
             None => b.mark(name, cmd.marked),
         });
-        s.ctx.request_repaint();
-    }
-    if let Some(on) = cmd.demo {
-        let _ = s.demo_requests.send(on);
         s.ctx.request_repaint();
     }
 }
@@ -361,8 +337,7 @@ mod tests {
     async fn serve() -> (SocketAddr, watch::Sender<Link>, Session) {
         let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
         let (link_tx, link_rx) = watch::channel(session.link());
-        let (demo_tx, _) = mpsc::channel();
-        let shared = Shared { token: "tok".into(), link: link_rx, demo_requests: demo_tx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), ctx: egui::Context::default(), clients: Default::default() };
+        let shared = Shared { token: "tok".into(), link: link_rx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), ctx: egui::Context::default(), clients: Default::default() };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router(shared).into_make_service_with_connect_info::<SocketAddr>()).await });

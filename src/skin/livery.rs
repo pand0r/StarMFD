@@ -143,17 +143,12 @@ impl Skin for Livery {
                 b.extend(parts::salvage(3, 62.0, 104.0).into_iter().skip(1));
                 b
             }
-            PageId::Scanning => vec![
-                keys(1, 150.0, 420.0, &[("Scan", 1)]),
-                keys(2, 100.0, 200.0, &[("Focus -", 1), ("Focus +", 1)]),
-                keys(2, 72.0, 110.0, &[("Ping", 1), ("Mode", 1)]),
-            ],
             PageId::Log => vec![
                 keys(4, 88.0, 110.0, &[("In game", 1), ("In vehicle", 1), ("Deaths", 1), ("Earned", 1)]),
                 hero(&["Log"], 260.0),
             ],
             PageId::Mission => vec![hero(&["Contract", "Objective", "Client", "Time left", "Objectives"], 330.0)],
-            PageId::Debug | PageId::Status | PageId::Blueprints => vec![],
+            PageId::Debug | PageId::Status | PageId::Blueprints | PageId::Scanning => vec![],
         };
         let rest = match page.id {
             PageId::Social => (if low { 4 } else { 6 }, 74.0, 130.0),

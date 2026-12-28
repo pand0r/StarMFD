@@ -309,7 +309,55 @@ fn german(en: &str) -> Option<&'static str> {
         "Server crash" => "Server-Crash",
         "Restart" => "Neu starten",
         "Update failed" => "Update fehlgeschlagen",
-        "check at startup" => "beim Start suchen",
+        "check for updates at startup" => "beim Start nach Updates suchen",
+        // the settings page
+        "Game & channel" => "Spiel & Kanal",
+        "Updates & info" => "Updates & Info",
+        "Note" => "Hinweis",
+        "device" => "Gerät",
+        "devices" => "Geräte",
+        "Up to date" => "Aktuell",
+        "Write again" => "Neu schreiben",
+        "Release channel" => "Release-Kanal",
+        "Automatic" => "Automatisch",
+        "not installed" => "nicht installiert",
+        "Follows the channel you started last in the launcher. Now:" => "Folgt dem Kanal, den du zuletzt im Launcher gestartet hast. Jetzt:",
+        "LIVE and HOTFIX share your blueprints and the passphrase." => "LIVE und HOTFIX teilen sich deine Blueprints und die Passphrase.",
+        "A test server has blueprints, texts in the game and a passphrase of its own. Those of LIVE stay as they are." => {
+            "Ein Testserver hat eigene Blueprints, eigene Texte im Spiel und eine eigene Passphrase. Die von LIVE bleiben, wie sie sind."
+        }
+        "Blueprint tracker" => "Blueprint-Tracker",
+        "shows the BLUEPRINTS page and reads new ones from the game's log" => "zeigt die Seite BLUEPRINTS und liest neue aus dem Log des Spiels",
+        "The log is not read. Your list stays as it is; once you switch the tracker on again, StarMFD makes up for what came in between." => {
+            "Das Log wird nicht gelesen. Deine Liste bleibt, wie sie ist; schaltest du den Tracker wieder ein, holt StarMFD nach, was inzwischen dazukam."
+        }
+        "Test server" => "Testserver",
+        "It has a list of its own, because accounts there are reset or copied from LIVE now and then." => {
+            "Er hat eine eigene Liste, denn Accounts werden dort ab und zu zurückgesetzt oder von LIVE kopiert."
+        }
+        "Take over the list of LIVE" => "Liste von LIVE übernehmen",
+        "Delete the list" => "Liste löschen",
+        "Delete the list …" => "Liste löschen …",
+        "Takes every blueprint off the list. The crafting plan stays." => "Nimmt alle Blueprints von der Liste. Der Bauplan bleibt.",
+        "Delete the list of" => "Diese Liste löschen:",
+        "blueprints vanish from StarMFD. Nothing changes in the game." => "Blueprints verschwinden aus StarMFD. Im Spiel ändert sich nichts.",
+        "Really delete all of it?" => "Wirklich alles löschen?",
+        "This cannot be undone. Old logs do not fill the list again." => "Das lässt sich nicht rückgängig machen. Alte Logs füllen die Liste nicht wieder auf.",
+        "Cancel" => "Abbrechen",
+        "Continue" => "Weiter",
+        "Delete for good" => "Endgültig löschen",
+        "The list is deleted." => "Die Liste ist gelöscht.",
+        "The list is empty." => "Die Liste ist leer.",
+        // the iPad's settings
+        "Connection" => "Verbindung",
+        "Connected to the PC" => "Verbunden mit dem PC",
+        "Is StarMFD running on the PC, and is this device in the same network?" => "Läuft StarMFD auf dem PC, und ist dieses Gerät im selben Netzwerk?",
+        "Load the page again" => "Ansicht neu laden",
+        "Gets the page anew from the PC, if something looks out of date. Your settings stay." => {
+            "Holt die Seite frisch vom PC, falls etwas veraltet aussieht. Deine Einstellungen bleiben."
+        }
+        "Only once the PC is reachable again: the page would stay empty." => "Erst wenn der PC wieder erreichbar ist: Die Seite bliebe sonst leer.",
+        "Theme, language, demo and everything else is set in StarMFD on the PC." => "Theme, Sprache, Demo und alles Weitere stellst du in StarMFD am PC ein.",
         "New in" => "Neu in",
         "Hold 1 s" => "1 s halten",
         "Hold …" => "Halten …",
@@ -412,18 +460,74 @@ fn german(en: &str) -> Option<&'static str> {
         "By hand" => "Von Hand",
         "By vehicle" => "Mit dem Fahrzeug",
         "Harvested" => "Gesammelt",
+        "Loot" => "Beute",
+        "Hand" => "Hand",
+        "Plants" => "Pflanzen",
+        "By salvage" => "Durch Bergung",
+        "Commodity" => "Handelsware",
+        "QV Breaker Stations" => "QV Breaker Stations",
+        "Aberdeen, Hathor caves" => "Aberdeen, Hathor-Höhlen",
+        "Daymar, Hathor caves" => "Daymar, Hathor-Höhlen",
         "all Lagrange points" => "alle Lagrange-Punkte",
         "Reading the game's data …" => "Lese die Daten des Spiels …",
+        "Game data not read yet: ⚙ › Game & channel on the PC" => "Spieldaten noch nicht gelesen: ⚙ › Spiel & Kanal am PC",
+        "May StarMFD read the game's data?" => "Darf StarMFD die Spieldaten lesen?",
+        "The game or StarMFD has been updated. For blueprints, materials, places and scan signatures to be right again, StarMFD has to read the game's file Data.p4k once more." => {
+            "Das Spiel oder StarMFD wurde aktualisiert. Damit Blueprints, Materialien, Fundorte und Scan-Signaturen wieder stimmen, muss StarMFD die Datei Data.p4k des Spiels noch einmal lesen."
+        }
+        "Blueprints, materials, places and scan signatures come from the game on this PC. For them StarMFD has to read the game's file Data.p4k once." => {
+            "Blueprints, Materialien, Fundorte und Scan-Signaturen kommen aus dem Spiel auf diesem PC. Dafür muss StarMFD einmal die Datei Data.p4k des Spiels lesen."
+        }
+        "It changes nothing in the game. What it finds is kept on this PC and goes to your own iPad only." => {
+            "Am Spiel ändert sich dadurch nichts. Das Ergebnis bleibt auf diesem PC und geht nur an dein eigenes iPad."
+        }
+        "Yes, read it" => "Ja, lesen",
+        "Not now" => "Jetzt nicht",
+        "You find this again under ⚙ › Game & channel." => "Du findest das später unter ⚙ › Spiel & Kanal.",
+        "The game's data" => "Spieldaten",
+        "They are from before the last update." => "Sie stammen von vor dem letzten Update.",
+        "Not read yet: blueprints, materials and scan signatures are missing." => "Noch nicht gelesen: Blueprints, Materialien und Scan-Signaturen fehlen.",
+        "StarMFD reads Data.p4k only when you allow it, and changes nothing in it." => "StarMFD liest die Data.p4k nur, wenn du es erlaubst, und ändert nichts daran.",
+        "Read the game's data" => "Spieldaten lesen",
+        "Read and up to date." => "Gelesen und aktuell.",
+        "First let StarMFD read the game's data: ⚙ › Game & channel." => "Lass StarMFD zuerst die Spieldaten lesen: ⚙ › Spiel & Kanal.",
         "Scan signature" => "Scan-Signatur",
         "No places known" => "Keine Fundorte bekannt",
         "Where to find it" => "Fundorte",
-        "the best first" => "die besten zuerst",
-        "poorer places" => "schwächere Orte",
+        "share of the deposits there" => "Anteil an den Vorkommen dort",
+        "more places" => "weitere Orte",
+        "Nearest first" => "Nächste zuerst",
+        "Only" => "Nur",
+        "Not found in this system" => "In diesem System nicht zu finden",
+        // the calculator on the SCAN page
+        "Signature" => "Signatur",
+        "Signature scanner" => "Signatur-Scanner",
+        "Find materials" => "Materialsuche",
+        "Type a number or pin a material" => "Eintippen oder Material anpinnen",
+        "Fits exactly" => "Passt genau",
+        "Several fit exactly" => "Mehrere passen genau",
+        "May become" => "Könnte werden",
+        "possible" => "möglich",
+        "unusual number" => "seltene Anzahl",
+        "No known signature" => "Keine bekannte Signatur",
+        "Ships and some other things have none of their own. The closest are:" => "Schiffe und manches andere haben keine feste. Am nächsten liegen:",
+        "Hand mining" => "Handabbau",
+        "Vehicle mining" => "Fahrzeugabbau",
+        "Several materials" => "Mehrere Materialien",
+        "Wreckage" => "Wrackteile",
+        "They read the same" => "Gleiche Signatur",
+        "Usually" => "Meist",
+        "together" => "zusammen",
+        "to" => "bis",
+        "Clear" => "Alles löschen",
+        "Delete the last digit" => "Letzte Ziffer löschen",
+        "Pin" => "Anpinnen",
+        "Unpin" => "Pin lösen",
         "Blueprints that take it" => "Blueprints damit",
         // texts in the game
         "Texts in the game" => "Texte im Spiel",
-        "Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder, only when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced." => {
-            "Ergänzt die Texte im Spiel selbst, bei Aufträgen und Schiffskomponenten. Dafür legt StarMFD eine global.ini in den Ordner des Spiels, nur wenn du den Knopf drückst. Sie entsteht immer aus den Originaltexten des Spiels: Was andere Programme in dieser Datei geändert haben, wird ersetzt."
+        "Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder, only when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced. The button also lets StarMFD read those texts in Data.p4k." => {
+            "Ergänzt die Texte im Spiel selbst, bei Aufträgen und Schiffskomponenten. Dafür legt StarMFD eine global.ini in den Ordner des Spiels, nur wenn du den Knopf drückst. Sie entsteht immer aus den Originaltexten des Spiels: Was andere Programme in dieser Datei geändert haben, wird ersetzt. Mit dem Knopf erlaubst du StarMFD auch, diese Texte in der Data.p4k zu lesen."
         }
         "Blueprints in the title" => "Blueprints im Titel",
         "[BP 2/7]: you have two of the seven; [~BP 2/7]: not every time" => "[BP 2/7]: du hast zwei von sieben; [~BP 2/7]: nicht garantiert",

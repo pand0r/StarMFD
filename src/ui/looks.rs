@@ -23,6 +23,8 @@ pub struct Rig {
     stall: bool,
     /// In this seat of a vehicle with guns and shields; the demo's rover has neither.
     tank: Option<ActorCrewRole>,
+    /// The iPad's settings instead of the app; whether the PC answers.
+    pad: Option<bool>,
     stats: stats::Stats,
     textures: HashMap<TextureId, ([usize; 2], Vec<Color32>)>,
 }
@@ -32,7 +34,7 @@ impl Rig {
         let ctx = egui::Context::default();
         let opts = Options { app_name: "test".into(), demo: true, fullscreen: false, headless: false };
         let app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), opts);
-        Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, stats: Default::default(), textures: HashMap::new() }
+        Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, pad: None, stats: Default::default(), textures: HashMap::new() }
     }
 
     fn dressed(size: Vec2, skin: &'static dyn Skin, scenario: Scenario, maker: &str) -> Self {
@@ -95,6 +97,12 @@ impl Rig {
             let frame = self.frame();
             self.app.watch(Some(&frame), self.t);
             self.stats.helmet = Some(self.sim.helmet() as i32);
+            if let Some(reach) = self.pad {
+                let th = self.app.skin.dress(theme::NEUTRAL);
+                self.app.apply_visuals(ui.ctx(), &th);
+                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap)).show(ui, |ui| self.app.pad_settings(ui, &th, reach, "PTU"));
+                return;
+            }
             self.app.show(ui, Some(frame), self.stats.clone());
         });
         for (id, deltas) in out.textures_delta.set.drain() {
@@ -230,28 +238,9 @@ fn written(patched: bool) -> gametext::Now {
     }
 }
 
-/// The settings about the game's texts read in every skin, whatever their state.
-#[test]
-fn the_text_settings_read() {
-    let part = |n: usize, skin: &'static dyn Skin| {
-        let mut bad = Vec::new();
-        for (j, now) in [written(true), written(false), Default::default(), gametext::Now { status: Some(gametext::Status::Untouched), ..Default::default() }].into_iter().enumerate() {
-            // high enough for the whole sheet
-            let mut rig = Rig::dressed(vec2([640.0, 420.0][j % 2], 2700.0), skin, Scenario::OnFoot, theme::THEMES[(n * 4 + j) % theme::THEMES.len()].1.name);
-            i18n::set_german((n + j) % 2 == 0);
-            rig.app.show_settings = true;
-            rig.app.host.texts.show(now);
-            let mut shapes = rig.settle();
-            assert!(uncover(&mut shapes, &rig.app.applied.unwrap().word(tr("Settings"))), "no settings");
-            // only the sheet's own section counts here
-            let all = texts(&shapes);
-            let y = |what: &str| all.iter().find(|(_, t)| t.galley.text().eq_ignore_ascii_case(what)).map(|(_, t)| t.pos.y).unwrap_or_else(|| panic!("no {what}"));
-            let (from, to) = (y(tr("Texts in the game")), y("iPad / Browser"));
-            shapes.retain(|s| !matches!(&s.shape, Shape::Text(t) if t.pos.y < from || t.pos.y >= to));
-            check(&rig, shapes, &format!("{} {j}", skin.id()), &mut bad);
-        }
-        bad
-    };
+/// What `part` finds wrong with each skin, all at the same time.
+fn in_every_skin(part: impl Fn(usize, &'static dyn Skin) -> Vec<String> + Sync) {
+    let part = &part;
     let bad: Vec<String> = std::thread::scope(|s| {
         let runs: Vec<_> = SKINS.iter().copied().enumerate().map(|(n, skin)| s.spawn(move || part(n, skin))).collect();
         runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
@@ -259,10 +248,185 @@ fn the_text_settings_read() {
     assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// Every area of the settings reads in every skin, whatever its state.
+#[test]
+fn the_settings_read() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        let texts = [written(true), written(false), Default::default(), gametext::Now { status: Some(gametext::Status::Untouched), ..Default::default() }];
+        // high enough for a whole area; one as wide as three MFDs, one narrow, one hardly wider than a phone
+        for (j, w) in [1280.0, 640.0, 400.0].into_iter().enumerate() {
+            let german = (n + j) % 2 == 0;
+            for (k, area) in Area::ALL.into_iter().enumerate() {
+                let mut rig = Rig::dressed(vec2(w, 1500.0), skin, Scenario::OnFoot, theme::THEMES[(n * 4 + j + k) % theme::THEMES.len()].1.name);
+                i18n::set_german(german);
+                rig.app.show_settings = true;
+                rig.app.settings.area = area;
+                // on a test server, with another list on the shelf
+                if (j + k) % 2 == 0 {
+                    rig.app.host.swap_group("PTU".into());
+                }
+                rig.app.no_tracker = j == 1;
+                rig.app.host.game = here();
+                rig.app.host.ask = (j < 2).then(|| asked(j == 0));
+                rig.app.settings.wipe = if area == Area::Blueprints { j as u8 } else { 0 };
+                rig.app.host.texts.show(texts[(j + n) % texts.len()].clone());
+                let shapes = rig.settle();
+                check(&rig, shapes, &format!("{} {area:?} {w}{}", skin.id(), if german { " de" } else { "" }), &mut bad);
+            }
+        }
+        for reach in [true, false] {
+            let mut rig = Rig::dressed([vec2(768.0, 1024.0), vec2(380.0, 900.0)][n % 2], skin, Scenario::OnFoot, "Aegis");
+            i18n::set_german(reach);
+            rig.pad = Some(reach);
+            let shapes = rig.settle();
+            check(&rig, shapes, &format!("{} iPad, PC there: {reach}", skin.id()), &mut bad);
+        }
+        bad
+    });
+}
+
+fn here() -> tokio::sync::watch::Receiver<gamelog::Game> {
+    tokio::sync::watch::Sender::new(gamelog::Game { dir: Some("C:/Games/StarCitizen/LIVE".into()), installed: vec!["LIVE".into()] }).subscribe()
+}
+
+fn asked(again: bool) -> Ask {
+    Ask { stamp: "6 LIVE 100".into(), game: "C:/Games/StarCitizen/LIVE".into(), again }
+}
+
+/// A no holds for the game as it is, but without any data only until the next version of StarMFD.
+#[test]
+fn an_update_asks_again_while_there_are_no_data() {
+    let ask = |usable| Ask::new("6 LIVE 100".into(), "C:/Games/StarCitizen/LIVE".into(), true, usable).stamp;
+    assert_eq!(ask(true), "6 LIVE 100");
+    assert_eq!(ask(false), concat!("6 LIVE 100 v", env!("CARGO_PKG_VERSION")));
+}
+
+/// The game's data are read only with the player's word; a no is not asked again until the next patch.
+#[test]
+fn it_asks_before_it_reads_the_game() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        for (j, size) in [vec2(1280.0, 720.0), vec2(372.0, 660.0)].into_iter().enumerate() {
+            let german = (n + j) % 2 == 0;
+            let mut rig = Rig::dressed(size, skin, Scenario::OnFoot, theme::THEMES[(n * 3 + j) % theme::THEMES.len()].1.name);
+            i18n::set_german(german);
+            rig.app.host.demo = false;
+            let question = |rig: &mut Rig| texts(&rig.settle()).iter().any(|(_, t)| t.galley.text() == tr("May StarMFD read the game's data?"));
+            assert!(!question(&mut rig));
+            rig.app.host.ask = Some(asked(j == 0));
+            assert!(question(&mut rig));
+            // the page below is another test's: only what lies on the plate
+            let shapes = rig.settle();
+            let from = shapes.iter().position(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == tr("May StarMFD read the game's data?"))).expect("the question is on top");
+            check(&rig, shapes[from - 1..].to_vec(), &format!("{} question {size:?}", skin.id()), &mut bad);
+            rig.tap(tr("Not now"));
+            assert!(!question(&mut rig));
+            assert!(rig.app.host.making.is_none() && rig.app.host.ask.is_some(), "the settings still offer it");
+            rig.app.host.ask = Some(Ask { stamp: "6 LIVE 200".into(), ..asked(true) });
+            assert!(question(&mut rig), "the next patch asks anew");
+        }
+        bad
+    });
+}
+
+/// Two questions stand before the list is gone, the buttons change places, and the list of another
+/// channel stays.
+#[test]
+fn the_list_is_wiped_only_after_two_questions() {
+    let mut rig = Rig::dressed(vec2(1280.0, 760.0), SKINS[0], Scenario::OnFoot, "Aegis");
+    let one = catalogue().blueprints.iter().find(|b| !b.starter).unwrap().name;
+    rig.app.host.change_real(|b| b.mark(one, true));
+    rig.app.host.swap_group("PTU".into());
+    rig.app.show_settings = true;
+    rig.app.settings.area = Area::Blueprints;
+    rig.settle();
+    let listed = |rig: &mut Rig| rig.app.host.change_real(|b| b.owned.len());
+    assert_eq!(listed(&mut rig), 0, "a test server starts with an empty list");
+    rig.tap("Take over the list of LIVE");
+    assert_eq!(listed(&mut rig), 1);
+    let place = |rig: &mut Rig, what: &str| texts(&rig.step(vec![])).iter().find(|(_, t)| t.galley.text().eq_ignore_ascii_case(what)).unwrap().1.pos.x;
+    rig.tap("Delete the list …");
+    let left = place(&mut rig, "Cancel") < place(&mut rig, "Continue");
+    rig.tap("Continue");
+    assert_eq!((listed(&mut rig), place(&mut rig, "Cancel") < place(&mut rig, "Delete for good")), (1, !left), "a double tap must not delete");
+    rig.tap("Delete for good");
+    assert_eq!(listed(&mut rig), 0);
+    rig.app.host.swap_group("LIVE".into());
+    assert_eq!(listed(&mut rig), 1, "the list of LIVE is another one");
+}
+
+/// Without the tracker there is no page of blueprints; the contracts still name theirs.
+#[test]
+fn without_the_tracker_the_page_is_gone() {
+    let mut rig = Rig::dressed(vec2(632.0, 740.0), SKINS[0], Scenario::OnFoot, "Aegis");
+    rig.app.one_panel = true;
+    let tab = |rig: &mut Rig| texts(&rig.settle()).iter().any(|(_, t)| t.galley.text().eq_ignore_ascii_case("Blueprints"));
+    assert!(tab(&mut rig));
+    rig.app.no_tracker = true;
+    assert!(!tab(&mut rig));
+}
+
+/// The calculator reads in every skin, whatever was typed, and its keys and pins work.
+#[test]
+fn the_scanner_reads_and_works() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        for (j, size) in [vec2(632.0, 740.0), vec2(372.0, 660.0), vec2(768.0, 1024.0)].into_iter().enumerate() {
+            let german = (j + n) % 2 == 0;
+            let mut rig = Rig::dressed(size, skin, Scenario::Scan, theme::THEMES[(n * 3 + j) % theme::THEMES.len()].1.name);
+            i18n::set_german(german);
+            rig.app.one_panel = true;
+            (0..3).for_each(|_| drop(rig.step(vec![])));
+            let mut look = |rig: &mut Rig, state: &str| {
+                let mut shapes = rig.settle();
+                // the tabs of the HUD are another test's (`texts_are_legible_and_apart` leaves them out)
+                if n == 0 {
+                    shapes.retain(|s| s.shape.visual_bounding_rect().bottom() > 52.0);
+                }
+                check(rig, shapes, &format!("{} {state} {size:?}{}", skin.id(), if german { " de" } else { "" }), &mut bad);
+            };
+            look(&mut rig, "closed");
+            rig.tap(tr("Find materials"));
+            look(&mut rig, "finder");
+            // letters narrow it down, a tap opens the places, the pin there is the scanner's
+            rig.step("copp".chars().map(|d| egui::Event::Text(d.into())).collect());
+            look(&mut rig, "finder, letters");
+            rig.tap("Copper");
+            look(&mut rig, "finder, open");
+            assert!(texts(&rig.step(vec![])).iter().any(|(_, t)| t.galley.text().contains(tr("Usually"))), "{}: no detail", skin.id());
+            rig.app.scan = Default::default();
+            rig.tap(tr("Signature scanner"));
+            look(&mut rig, "empty");
+            let c = catalogue();
+            let copper = c.materials.iter().find(|m| m.name == "Copper").or(c.materials.iter().find(|m| m.signature.is_some())).unwrap();
+            rig.app.scan.pins = vec![copper.name.into(), c.materials.iter().rfind(|m| m.signature.is_some()).unwrap().name.into()];
+            let sum = (copper.signature.unwrap() * 3).to_string();
+            // the first digit with the key on the page, the rest on the keyboard
+            rig.tap(&sum[..1]);
+            look(&mut rig, "one digit");
+            rig.step(sum[1..].chars().map(|d| egui::Event::Text(d.into())).collect());
+            look(&mut rig, "exact");
+            let shown = texts(&rig.step(vec![]));
+            assert!(shown.iter().any(|(_, t)| t.galley.text().contains(&format!("3 × {}", tr(copper.name)))), "{}: {sum} is not known", skin.id());
+            rig.step("12000".chars().fold(vec![egui::Event::Key { key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], |mut e, d| {
+                e.push(egui::Event::Text(d.into()));
+                e
+            }));
+            look(&mut rig, "several");
+            rig.tap("12000");
+            look(&mut rig, "open");
+            rig.step(vec![egui::Event::Text("1".into())]);
+            look(&mut rig, "unknown");
+        }
+        bad
+    });
+}
+
 /// Pages of a look as pictures, to judge it without opening a window:
 /// `SNAP="glass,2,Aegis,632x740,Pilot,en;…" SNAP_OUT=sheet.png cargo test snap -- --ignored`
 /// (skin, index into `Scenario::ALL`, maker, size, pages of the panels joined by `+`; then as needed
-/// language, `settings` or a held point `x:y`, steps, actions joined by `+`, `stall`, or `@text` to tap a text).
+/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `ask` for the question before the game is read, or a held point `x:y`, steps, actions joined by `+`, `stall`, or `@text` to tap a text).
 #[test]
 #[ignore]
 fn snap() {
@@ -285,7 +449,19 @@ fn snap() {
             _ => None,
         };
         rig.app.show_debug = pages.contains(&"Debug");
-        rig.app.show_settings = v.get(6) == Some(&"settings");
+        // "settings", or the number of an area behind it
+        if let Some(area) = v.get(6).and_then(|s| s.strip_prefix("settings")) {
+            rig.app.show_settings = true;
+            rig.app.settings.area = Area::ALL[area.parse().unwrap_or(0)];
+        }
+        if v.get(6) == Some(&"pins") {
+            rig.app.scan.pins = catalogue().materials.iter().filter(|m| m.signature.is_some()).step_by(6).take(3).map(|m| m.name.into()).collect();
+        }
+        rig.pad = (v.get(6) == Some(&"pad")).then_some(true);
+        if v.get(6) == Some(&"ask") {
+            rig.app.host.demo = false;
+            rig.app.host.ask = Some(asked(false));
+        }
         rig.app.host.texts.show(written(true));
         rig.app.deck.favs = ["emote_salute", "emote_cheer", "emote_sit"].map(String::from).to_vec().into();
         rig.step(vec![]);

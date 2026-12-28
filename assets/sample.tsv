@@ -32,13 +32,15 @@ B	Tern Expedition Torso	Armor	Torso		Heavy		870	Iron=0.03;Titanium=0.015
 B	Tern Lantern	Other	Other				30	Copper=0.002
 B	Tern Parasol	Components	Shield	3	Civilian	C	1800	Gold=0.68;Quartz=0.42;Spare part#58
 B	Tern Undersuit	Armor	Undersuit				120	Copper=0.01	1
-M	Copper	By ship	4100	Moon 1@System A;Moon 2@System A;Moon 3@System A;Moon 4@System A;Moon 5@System A;Moon 6@System A;Moon 7@System A;Moon 8@System A;Moon 9@System A;Moon 10@System A;Moon 11@System A;Moon 12@System A;Moon 13@System A;Moon 14@System A;Moon 15@System A;Moon 16@System A;Moon 17@System A;Moon 18@System A;Moon 19@System A;Moon 20@System A;Moon 21@System A;Moon 22@System A;Moon 23@System A;Moon 24@System A;Moon 25@System A;Moon 26@System A
-M	Gold	By ship	3600	Inner belt@System A;Moon 4@System B
-M	Iron	By vehicle	4200	Moon 1@System A;Moon 2@System A;all Lagrange points@System A
-M	Quartz	By hand	3000	Moon 3@System A;Outer belt@System B
-M	Spare part			
-M	Titanium	By ship	3800	Outer belt@System B
-M	Tungsten	Harvested		Moon 7@System B
+M	Copper	By ship	4100	4-6	6	Moon 1@System A@42.0@1a;Moon 2@System A@39.5@1b;Moon 3@System A@37.0@1c;Moon 4@System A@34.5@1d;Moon 5@System A@32.0@2a;Moon 6@System A@29.5@2b;Moon 7@System A@27.0@2c;Moon 8@System A@24.5@2d;Moon 9@System A@22.0@3a;Moon 10@System A@19.5@3b;Moon 11@System A@17.0@3c;Moon 12@System A@14.5@3d;Moon 13@System A@12.0@4a;Moon 14@System A@9.5@4b;Moon 15@System A@7.0@4c;Moon 16@System A@4.5@4d;Moon 17@System A@2.0@5a;Moon 18@System A@0.4@5b;Moon 19@System A@0.4@5c;Moon 20@System A@0.4@5d;Moon 21@System A@0.4@6a;Moon 22@System A@0.4@6b;Moon 23@System A@0.4@6c;Moon 24@System A@0.4@6d;Moon 25@System A@0.4@1a;Moon 26@System A@0.4@1b
+M	Gold	By ship	3600	2-4	4	Inner belt@System A@12.0@;Moon 4@System B@9.5@1d
+M	Iron	By vehicle	4200	10-21	25	Moon 1@System A@35.0@1a;Moon 2@System A@32.5@1b;all Lagrange points@System A@30.0@1,2,3,4
+M	Pebble	By hand	3000	10-21	25	Moon 5@System A@20@2a
+M	Quartz	By hand	3000	10-21	25	Moon 3@System A@50.0@1c;Outer belt@System B@47.5@
+M	Spare part	Loot		1-1	1	
+M	Titanium	By ship	3800	3-5	5	Outer belt@System B@18.0@
+M	Tungsten	Harvested		1-1	1	Moon 7@System B@20.0@2c;Old mine@System A@@
+S	Wreckage	2000	1-15	15
 C	Cargo delivery to …	150	100	1	3,5,9,15,17,19,21,22,24,25,31	44e71db6-73d6-4ca6-83b3-b83496306b63
 C	Escort the convoy past … to …	400	100	1	13,16	sample-2
 C	Sample bounty: … at …	250	50	1	0,2,12,14,18,20,23,26,28,29	sample-3,sample-4

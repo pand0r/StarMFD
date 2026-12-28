@@ -10,7 +10,6 @@ use web_time::{Duration, Instant};
 
 use crate::blueprints::{catalogue, set_catalogue, Catalogue, Collection};
 use crate::context::Frame;
-use crate::demo::Scenario;
 use crate::i18n::tr;
 use crate::proto::v1::TriggerableAction;
 use crate::wire::{self, Command, Prefs, Update};
@@ -67,6 +66,20 @@ fn reload_for(version: &str) {
     if storage.get_item(KEY).ok().flatten().as_deref() != Some(version) && storage.set_item(KEY, version).is_ok() {
         let _ = window.location().reload();
     }
+}
+
+/// Loads the page anew on the player's wish. Under another address, so that no copy the browser kept
+/// takes its place; `ws_url` cuts that part off again.
+pub fn reload() {
+    let Some(window) = eframe::web_sys::window() else { return };
+    if let Ok(Some(storage)) = window.session_storage() {
+        let _ = storage.remove_item("reloaded_for");
+    }
+    let location = window.location();
+    let href = location.href().unwrap_or_default();
+    let page = href.split(['?', '#']).next().unwrap_or_default();
+    let at = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+    let _ = location.replace(&format!("{page}?r={at}"));
 }
 
 impl Session {
@@ -202,21 +215,14 @@ impl Session {
         self.state.borrow().update.as_ref().is_some_and(|u| u.demo)
     }
 
-    /// Scenario and manufacturer of the desktop app's simulator, in demo mode.
-    pub fn demo_params(&self) -> Option<(Scenario, String)> {
-        let st = self.state.borrow();
-        let u = st.update.as_ref().filter(|u| u.demo)?;
-        Some((Scenario::ALL.get(u.scenario as usize).copied().unwrap_or(Scenario::OnFoot), u.manufacturer.clone()))
+    /// The desktop app answers.
+    pub fn reachable(&self) -> bool {
+        self.state.borrow().update.is_some()
     }
 
-    pub fn set_demo_params(&self, scenario: Scenario, manufacturer: String) {
-        let index = Scenario::ALL.iter().position(|s| *s == scenario).unwrap_or(0) as u32;
-        self.send(Command { scenario: Some(index), manufacturer: Some(manufacturer.clone()), ..Default::default() });
-        // show the choice right away instead of the old one until the next update
-        if let Some(u) = self.state.borrow_mut().update.as_mut() {
-            u.scenario = index;
-            u.manufacturer = manufacturer;
-        }
+    /// Release channel of the game on the PC; empty in demo mode.
+    pub fn channel(&self) -> String {
+        self.state.borrow().update.as_ref().map(|u| u.channel.clone()).unwrap_or_default()
     }
 
     /// The shared settings; `None` while the desktop app is not reachable.
@@ -226,7 +232,7 @@ impl Session {
 
     pub fn set_prefs(&self, prefs: Prefs) {
         self.send(Command { prefs: Some(prefs.clone()), ..Default::default() });
-        // like the demo parameters: not back to the old ones until the desktop app's answer
+        // not back to the old ones until the desktop app's answer
         if let Some(u) = self.state.borrow_mut().update.as_mut() {
             u.prefs = Some(prefs);
         }
@@ -249,9 +255,5 @@ impl Session {
         if let Some(b) = self.state.borrow_mut().update.as_mut().and_then(|u| u.blueprints.as_mut()) {
             b.set_planned(name, count);
         }
-    }
-
-    pub fn set_demo(&self, on: bool) {
-        self.send(Command { demo: Some(on), ..Default::default() });
     }
 }

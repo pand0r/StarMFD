@@ -47,8 +47,57 @@ pub struct Material {
     pub method: &'static str,
     /// What one rock of it reads on the scanner.
     pub signature: Option<u32>,
-    /// Place and system, the best first. Only where there are rocks of it, not where it is a trace in others.
-    pub places: Vec<(&'static str, &'static str)>,
+    pub groups: Groups,
+    /// The likeliest first. Only where there are rocks of it, not where it is a trace in others.
+    pub places: Vec<Place>,
+}
+
+/// How many lie together: usually from and to, and the most there are anywhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Groups {
+    pub usual: (u32, u32),
+    pub most: u32,
+}
+
+impl Groups {
+    fn read(usual: &str, most: &str) -> Self {
+        let usual = usual.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).unwrap_or((1, 1));
+        Self { usual, most: most.parse().unwrap_or(1).max(usual.1) }
+    }
+}
+
+pub struct Place {
+    pub name: &'static str,
+    pub system: &'static str,
+    /// Of all deposits there that are got the same way, so many percent are of this material, if the game
+    /// tells it.
+    pub share: Option<f32>,
+    /// The body in its system ("2c"), or the planets a field belongs to ("1,4"); may be empty.
+    pub at: &'static str,
+}
+
+impl Place {
+    /// "Yela@Stanton@12.5@2c"
+    fn read(text: &'static str) -> Option<Self> {
+        let [name, system, share, at] = text.split('@').collect::<Vec<_>>()[..] else { return None };
+        Some(Self { name, system, share: share.parse().ok(), at })
+    }
+
+    /// "Stanton · 12 %" for `before` "Stanton"; without a share only that.
+    pub fn with_share(&self, before: &str) -> String {
+        match self.share {
+            Some(s) if s < 1.0 => format!("{before} · {s} %"),
+            Some(s) => format!("{before} · {s:.0} %"),
+            None => before.into(),
+        }
+    }
+}
+
+/// Something else the scanner reads; `name` is an English key.
+pub struct Other {
+    pub name: &'static str,
+    pub signature: u32,
+    pub groups: Groups,
 }
 
 pub struct Contract {
@@ -76,6 +125,7 @@ pub struct Catalogue {
     pub contracts: Vec<Contract>,
     /// In order of their names.
     pub materials: Vec<Material>,
+    pub others: Vec<Other>,
     by_name: HashMap<String, usize>,
 }
 
@@ -84,7 +134,7 @@ static NOW: LazyLock<RwLock<&'static Catalogue>> = LazyLock::new(|| {
     #[cfg(test)]
     return RwLock::new(std::env::var("CATALOGUE").map_or_else(|_| Catalogue::sample(), |f| Catalogue::read(std::fs::read_to_string(f).unwrap())));
     #[cfg(not(test))]
-    RwLock::new(Catalogue::none("Reading the game's data …"))
+    RwLock::new(Catalogue::none(Catalogue::READING))
 });
 
 /// Another one may take its place at any time: indices into it are good only for the one they came from.
@@ -99,6 +149,11 @@ pub fn set_catalogue(c: &'static Catalogue) {
 }
 
 impl Catalogue {
+    pub const READING: &str = "Reading the game's data …";
+    /// The player has not allowed it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const UNREAD: &str = "Game data not read yet: ⚙ › Game & channel on the PC";
+
     /// Made-up things to look at without the game. Nothing of the game itself comes with StarMFD.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn sample() -> &'static Self {
@@ -120,11 +175,11 @@ impl Catalogue {
     /// Stays in memory for good (some 0.5 MB): there is one at the start and one after a patch.
     pub fn read(text: String) -> &'static Self {
         let text: &'static str = text.leak();
-        let mut c = Self { text, version: "", note: "", blueprints: Vec::new(), contracts: Vec::new(), materials: Vec::new(), by_name: HashMap::new() };
+        let mut c = Self { text, version: "", note: "", blueprints: Vec::new(), contracts: Vec::new(), materials: Vec::new(), others: Vec::new(), by_name: HashMap::new() };
         // the blueprints name them, so they come first
         for line in text.lines().filter(|l| l.starts_with("M\t")) {
-            if let ["M", name, method, signature, places] = line.split('\t').collect::<Vec<&'static str>>()[..] {
-                c.materials.push(Material { name, method, signature: signature.parse().ok(), places: places.split(';').filter_map(|p| p.split_once('@')).collect() });
+            if let ["M", name, method, signature, usual, most, places] = line.split('\t').collect::<Vec<&'static str>>()[..] {
+                c.materials.push(Material { name, method, signature: signature.parse().ok(), groups: Groups::read(usual, most), places: places.split(';').filter_map(Place::read).collect() });
             }
         }
         for line in text.lines() {
@@ -151,6 +206,7 @@ impl Catalogue {
                         starter: !starter.is_empty(),
                     });
                 }
+                ["S", name, signature, usual, most] => c.others.extend(signature.parse().ok().map(|signature| Other { name, signature, groups: Groups::read(usual, most) })),
                 ["C", title, rep, chance, offered, gives, ids] => c.contracts.push(Contract {
                     title,
                     rep: rep.parse().unwrap_or(0),
@@ -302,6 +358,19 @@ impl Collection {
         sum
     }
 
+    /// Forgets every blueprint, also for the logs written so far. The plan stays.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wipe(&mut self, now: String) {
+        self.owned.clear();
+        self.since = now;
+    }
+
+    /// Adds what another list has; nothing is lost.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_over(&mut self, other: &Self) {
+        other.owned.iter().for_each(|o| self.put(&o.name, &o.day, true));
+    }
+
     pub fn mark(&mut self, name: &str, on: bool) {
         self.put(name, "", on);
     }
@@ -419,7 +488,7 @@ mod tests {
     #[test]
     fn every_word_of_the_catalogue_is_translated() {
         let c = catalogue();
-        let made = crate::gamedata::KINDS.iter().flat_map(|k| [k.1, k.2]).chain(crate::gamedata::METHODS.iter().map(|m| m.1));
+        let made = crate::gamedata::KINDS.iter().flat_map(|k| [k.1, k.2]).chain(crate::gamedata::METHODS.iter().map(|m| m.1).chain(crate::gamedata::OTHERWISE.iter().map(|o| o.1)));
         let mut all: Vec<&str> = c.blueprints.iter().flat_map(|b| [b.group, b.kind, b.class]).chain(c.materials.iter().map(|m| m.method)).chain(made).filter(|w| !w.is_empty()).collect();
         all.sort_unstable();
         all.dedup();
@@ -436,6 +505,22 @@ mod tests {
         assert!(c.gives("", "Another contract").is_empty());
         assert!(same_title("Death and cargo", "Death and cargo") && !same_title("Death and cargo", "Death and"));
         assert!(!same_title("…", "anything") && !same_title("Track Down …", "Hunt Down Bob"));
+    }
+
+    #[test]
+    fn a_wiped_list_stays_empty_and_can_take_over_another() {
+        let find = |at: &str, name: &str| Find { at: at.into(), name: name.into(), live: false };
+        let log = [find("2026-12-25T09:00:00.000Z", "Northwind Rampart")];
+        let mut c = Collection::default();
+        c.absorb(&log);
+        c.set_planned("Larkspur Bulwark", 2);
+        let live = c.clone();
+        c.wipe("2026-12-27T00:00:00".into());
+        assert!(c.owned.is_empty() && c.plan == live.plan);
+        assert!(!c.absorb(&log) && c.absorb(&[find("2026-12-27T00:00:00.100Z", "Tern Lantern")]), "only what comes after it counts");
+        c.take_over(&live);
+        c.take_over(&live);
+        assert_eq!(c.owned.iter().map(|o| (o.name.as_str(), o.day.as_str())).collect::<Vec<_>>(), [("Tern Lantern", "2026-12-27"), ("Northwind Rampart", "2026-12-25")]);
     }
 
     #[test]

@@ -4,7 +4,7 @@ mod blueprints;
 mod context;
 mod controls;
 mod debug;
-// the web client only shows the scenario names; the simulator runs in the desktop app
+// the simulator runs in the desktop app
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod demo;
 #[cfg(not(target_arch = "wasm32"))]
@@ -21,6 +21,7 @@ mod proto;
 mod readings;
 #[cfg(target_arch = "wasm32")]
 mod remote;
+mod signature;
 mod skin;
 mod stats;
 #[cfg(not(target_arch = "wasm32"))]

@@ -747,10 +747,9 @@ fn salvage() -> Vec<Tile> {
 fn scanning() -> Vec<Tile> {
     vec![
         button("Scan", "v_scanning_trigger_scan"),
-        button("Focus +", "v_inc_scan_focus_level"),
-        button("Focus -", "v_dec_scan_focus_level"),
         button("Ping", "v_invoke_ping"),
-        OPERATOR,
+        button("Focus -", "v_dec_scan_focus_level"),
+        button("Focus +", "v_inc_scan_focus_level"),
     ]
 }
 

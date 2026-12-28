@@ -298,6 +298,10 @@ impl Deck {
     }
 
     /// How many of the tiles are favourites (they lead the page).
+    pub fn flicked(&self, now: f64) -> bool {
+        self.flick_at == now
+    }
+
     pub fn starred(&self, tiles: &[Tile]) -> usize {
         let favs = self.favs.borrow();
         tiles.iter().filter(|t| t.action.is_some_and(|a| favs.iter().any(|f| f == a))).count()

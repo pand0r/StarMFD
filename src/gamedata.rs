@@ -18,7 +18,7 @@ pub const TEXTS: &str = "Data\\Localization\\english\\global.ini";
 const DATABASE: &str = "Data\\Game2.dcb";
 
 /// Raise it when the catalogue comes out differently, so a kept one is built again.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 7;
 
 fn broken() -> String {
     tr("Data.p4k is not laid out as expected").into()
@@ -461,26 +461,51 @@ const PARTS: [(&str, &str); 9] = [
 pub const METHODS: [(&str, &str); 4] = [("SpaceShip", "By ship"), ("GroundVehicle", "By vehicle"), ("FPS", "By hand"), ("Harvestable", "Harvested")];
 
 /// Deposits that belong to no planet or moon of their own. The database does not say where they are,
-/// so this list does: name of the deposit (without "HPP_"), places, system.
+/// so this list does: name of the deposit (without "HPP_"), places, system, numbers of the planets
+/// they belong to.
 // shortcut: made by hand for 5.0.0; a new asteroid field is missing until someone adds it here.
-const FIELDS: [(&str, &str, &str); 16] = [
-    ("AaronHalo", "Aaron Halo", "Stanton"),
-    ("Lagrange_A", "HUR L1, L4", "Stanton"),
-    ("Lagrange_B", "ARC L5, CRU L4, MIC L3", "Stanton"),
-    ("Lagrange_D", "ARC L3, CRU L5, MIC L4", "Stanton"),
-    ("Lagrange_E", "CRU L1, L2, HUR L3", "Stanton"),
-    ("Lagrange_F", "ARC L1, L2, L4, HUR L2", "Stanton"),
-    ("Lagrange_C", "all Lagrange points", "Stanton"),
-    ("AsteroidCluster_Low_Yield", "all Lagrange points", "Stanton"),
-    ("AsteroidCluster_Medium_Yield", "CRU, HUR L1–5", "Stanton"),
-    ("Nyx_GlaciemRing", "Glaciem Ring", "Nyx"),
-    ("Nyx_KeegerBelt", "Keeger Belt", "Nyx"),
-    ("Pyro_AkiroCluster", "Akiro Cluster", "Pyro"),
-    ("Pyro_Warm01", "PYR1, PYR2 L1–5", "Pyro"),
-    ("Pyro_Warm02", "PYR3 L1–5", "Pyro"),
-    ("Pyro_Cool01", "PYR5 L1–5", "Pyro"),
-    ("Pyro_Cool02", "PYR6 L1–5", "Pyro"),
+const FIELDS: [(&str, &str, &str, &str); 16] = [
+    ("AaronHalo", "Aaron Halo", "Stanton", ""),
+    ("Lagrange_A", "HUR L1, L4", "Stanton", "1"),
+    ("Lagrange_B", "ARC L5, CRU L4, MIC L3", "Stanton", "3,2,4"),
+    ("Lagrange_D", "ARC L3, CRU L5, MIC L4", "Stanton", "3,2,4"),
+    ("Lagrange_E", "CRU L1, L2, HUR L3", "Stanton", "2,1"),
+    ("Lagrange_F", "ARC L1, L2, L4, HUR L2", "Stanton", "3,1"),
+    ("Lagrange_C", "all Lagrange points", "Stanton", "1,2,3,4"),
+    ("AsteroidCluster_Low_Yield", "all Lagrange points", "Stanton", "1,2,3,4"),
+    ("AsteroidCluster_Medium_Yield", "CRU, HUR L1–5", "Stanton", "2,1"),
+    ("Nyx_GlaciemRing", "Glaciem Ring", "Nyx", ""),
+    ("Nyx_KeegerBelt", "Keeger Belt", "Nyx", ""),
+    ("Pyro_AkiroCluster", "Akiro Cluster", "Pyro", ""),
+    ("Pyro_Warm01", "PYR1, PYR2 L1–5", "Pyro", "1,2"),
+    ("Pyro_Warm02", "PYR3 L1–5", "Pyro", "3"),
+    ("Pyro_Cool01", "PYR5 L1–5", "Pyro", "5"),
+    ("Pyro_Cool02", "PYR6 L1–5", "Pyro", "6"),
 ];
+
+/// Places with rocks of their own: name of their list in the database, name of the place, system, body.
+/// What it is called in the game tell the star map and the contracts.
+// shortcut: made by hand for 5.0.4, like `FIELDS`.
+const SITES: [(&str, &str, &str, &str); 4] = [
+    ("V3SlotPreset_RockCracker", "QV Breaker Stations", "Nyx", ""),
+    ("V3SlotPreset_Harvestable_RockCracker_Asteroid", "QV Breaker Stations", "Nyx", ""),
+    ("Loot_Caves_Unoccupied_Sand_Stanton_Orbageddon", "Aberdeen, Hathor caves", "Stanton", "1b"),
+    ("Loot_Caves_Unoccupied_Sand_Stanton_Orbageddon", "Daymar, Hathor caves", "Stanton", "2b"),
+];
+
+/// Materials that are neither mined nor picked: how they are got (English key), and where, if a
+/// contract tells it.
+// shortcut: made by hand for 5.0.4; another one shows without a word on how it is got.
+pub const OTHERWISE: [(&str, &str, &str, &str); 5] = [
+    ("Yormandi Eye", "Loot", "Onyx Facilities", "Stanton"),
+    ("Valakkar Fang (Apex)", "Loot", "", ""),
+    ("Recycled Material Composite", "By salvage", "", ""),
+    ("WiDoW", "Commodity", "", ""),
+    ("Elespo", "Commodity", "", ""),
+];
+
+/// Scrap and parts of ships, which the scanner reads like rocks; an English key.
+const SCRAP: &str = "Wreckage";
 
 const SYSTEMS: [&str; 3] = ["Stanton", "Pyro", "Nyx"];
 
@@ -767,10 +792,24 @@ fn contracts(d: &Db) -> Vec<Contract> {
 struct Deposit {
     mineral: String,
     method: &'static str,
-    /// How much of what is found at the place is this.
+    /// Of all that is got this way at the place, how much is this, 0..1. 0 where the game does not tell.
     share: f64,
-    places: Vec<(String, &'static str)>,
+    /// Name, system, and the body ("2c") or the planets ("1,4") it belongs to.
+    places: Vec<(String, &'static str, String)>,
     signature: f64,
+    /// So many lie together, from and to.
+    together: (u32, u32),
+}
+
+/// How many lie together: the smallest and the largest group.
+fn together(d: &Db, element: At) -> (u32, u32) {
+    let Some(c) = d.follow(element, "clustering") else { return (1, 1) };
+    let sizes = d.objects(c, "clusterParamsArray");
+    let of = |key: &'static str| sizes.iter().map(move |s| d.num(*s, key) as u32);
+    let low = of("minSize").min().unwrap_or(1).max(1);
+    // it may also come alone
+    let low = if d.num(c, "probabilityOfClustering") < 100.0 { 1 } else { low };
+    (low, of("maxSize").max().unwrap_or(1).max(low))
 }
 
 /// Where rocks of each mineral are: a rock counts for the one it holds most of.
@@ -779,13 +818,13 @@ fn deposits(d: &Db, t: &Texts) -> Vec<Deposit> {
     let mut out = Vec::new();
     for (r, a) in d.all("HarvestableProviderPreset") {
         let name = r.name.rsplit('.').next().unwrap_or_default().trim_start_matches("HPP_");
-        let places: Vec<(String, &str)> = match FIELDS.iter().find(|f| f.0 == name) {
-            Some((_, places, system)) => vec![(places.to_string(), *system)],
+        let places: Vec<(String, &str, String)> = match FIELDS.iter().find(|f| f.0 == name) {
+            Some((_, places, system, planets)) => vec![(places.to_string(), *system, planets.to_string())],
             // "Stanton2c_Belt" is the ring of Stanton2c
             None => {
                 let body = name.split('_').next().unwrap_or_default();
                 let system = SYSTEMS.iter().find(|s| body.starts_with(**s));
-                bodies.get(body).filter(|n| !n.is_empty()).zip(system).map(|(n, s)| (n.clone(), *s)).into_iter().collect()
+                bodies.get(body).filter(|n| !n.is_empty()).zip(system).map(|(n, s)| (n.clone(), *s, body[s.len()..].to_string())).into_iter().collect()
             }
         };
         if places.is_empty() {
@@ -793,24 +832,131 @@ fn deposits(d: &Db, t: &Texts) -> Vec<Deposit> {
         }
         for g in d.objects(a, "harvestableGroups") {
             let group = d.text(g, "groupName");
-            let Some((_, method)) = METHODS.iter().find(|m| group.starts_with(m.0)) else { continue };
+            let method = METHODS.iter().find(|m| group.starts_with(m.0)).map(|m| m.1);
+            if method.is_none() && !group.starts_with("Salvage") {
+                continue;
+            }
             let all = d.objects(g, "harvestables");
             let sum: f64 = all.iter().map(|h| d.num(*h, "relativeProbability")).sum();
-            for h in all {
-                let rock = d.follow(h, "harvestable").and_then(|p| d.follow(p, "entityClass")).or_else(|| d.follow(h, "harvestableEntityClass"));
-                let Some((rock, mineral)) = rock.and_then(|r| Some((r, mineral(d, t, r)?))) else { continue };
-                let mut signature = 0.0;
-                d.walk(rock, 4, &mut |o| {
-                    if d.kind(o) == "SSCSignatureSystemBaseSignatureParams" {
-                        // the fifth of eight is what the scanner shows
-                        signature = d.list(o, "signatures").into_iter().nth(4).map_or(0.0, |v| if let Val::Num(n) = v { n } else { 0.0 });
-                    }
-                });
-                let share = d.num(g, "groupProbability") * d.num(h, "relativeProbability") / sum.max(f64::EPSILON);
-                out.push(Deposit { mineral, method, share, places: places.clone(), signature });
+            // 0: switched off there
+            for h in all.into_iter().filter(|h| d.num(*h, "relativeProbability") > 0.0) {
+                let named = |r| if method.is_some() { mineral(d, t, r).or_else(|| fruit(d, t, d.follow(h, "harvestable")?)) } else { Some(SCRAP.to_string()) };
+                let Some((rock, mineral)) = entity(d, h).and_then(|r| Some((r, named(r)?))) else { continue };
+                let signature = signature(d, rock);
+                // a whole ship has no signature of its own
+                if method.is_none() && signature == 0.0 {
+                    continue;
+                }
+                // not times the group's own probability: for planets that is on another scale than for asteroid fields
+                let share = d.num(h, "relativeProbability") / sum.max(f64::EPSILON);
+                out.push(Deposit { mineral, method: method.unwrap_or_default(), share, places: places.clone(), signature, together: together(d, h) });
             }
         }
     }
+    out
+}
+
+/// Materials at the places of `SITES`.
+fn sites(d: &Db, t: &Texts) -> Vec<Deposit> {
+    let mut out: Vec<Deposit> = Vec::new();
+    for (r, a) in d.all("SubHarvestableMultiConfigRecord") {
+        let name = r.name.rsplit('.').next().unwrap_or_default();
+        let places: Vec<_> = SITES.iter().filter(|s| s.0 == name).map(|s| (s.1.to_string(), s.2, s.3.to_string())).collect();
+        if places.is_empty() {
+            continue;
+        }
+        let mut slots = Vec::new();
+        d.walk(a, 8, &mut |o| {
+            let mut slot = |o| if d.kind(o) == "SubHarvestableSlot" { slots.push(o) };
+            slot(o);
+            // a list may stand in a record of its own
+            if let Some(other) = d.follow(o, "subConfigRef") {
+                d.walk(other, 4, &mut slot);
+            }
+        });
+        for rock in slots.into_iter().filter_map(|s| entity(d, s)) {
+            if let Some(mineral) = mineral(d, t, rock) {
+                // all of these are mined with the tool in hand, but for the asteroid at the stations
+                let method = if name.ends_with("Asteroid") { "By ship" } else { "By hand" };
+                out.push(Deposit { mineral, method, share: 0.0, places: places.clone(), signature: signature(d, rock), together: (1, 1) });
+            }
+        }
+    }
+    out
+}
+
+/// What the star map says about planets and moons, "Potential Ship Mineables: …". It has places the
+/// lists of deposits lack, a whole planet even (Nyx I in 5.0.4). Only for materials in `known`.
+fn charted(d: &Db, t: &Texts, known: &BTreeSet<String>) -> Vec<Deposit> {
+    let mut out = Vec::new();
+    for (r, a) in d.all("StarMapObject") {
+        let id = r.name.rsplit('.').next().unwrap_or_default();
+        let Some(system) = SYSTEMS.iter().find(|s| id.starts_with(**s)) else { continue };
+        let Some(about) = d.text(a, "description").strip_prefix('@').and_then(|k| t.get(&k.to_ascii_lowercase())) else { continue };
+        let name = text_of(t, &d.text(a, "name"));
+        for (method, what) in potential(about) {
+            if let Some(mineral) = known.iter().find(|k| k.eq_ignore_ascii_case(what)).or_else(|| known.iter().find(|k| alike(k, what))) {
+                let place = (name.clone(), *system, id[system.len()..].to_string());
+                out.push(Deposit { mineral: mineral.clone(), method, share: 0.0, places: vec![place], signature: 0.0, together: (1, 1) });
+            }
+        }
+    }
+    out
+}
+
+/// "Potential Hand Mineables:\nJanalite (Caves only)\n…": method and name of each.
+fn potential(about: &str) -> Vec<(&'static str, &str)> {
+    let mut method = None;
+    let mut out = Vec::new();
+    for line in about.split("\\n").map(str::trim).filter(|l| !l.is_empty()) {
+        if let Some((_, kind)) = line.split_once("Potential ") {
+            let kinds = [("Ship", "By ship"), ("Ground", "By vehicle"), ("Hand", "By hand"), ("Harvestable", "Harvested")];
+            method = kinds.iter().find(|k| kind.starts_with(k.0)).map(|k| k.1);
+        } else if let Some(m) = method {
+            out.push((m, line.split(" (Caves").next().unwrap_or(line)));
+        }
+    }
+    out
+}
+
+/// The game's lists have slips ("Tarantite", "Beradon") and short names ("Ice").
+fn alike(name: &str, written: &str) -> bool {
+    let (a, b) = (name.as_bytes(), written.as_bytes());
+    let front = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let back = a[front..].iter().rev().zip(b[front..].iter().rev()).take_while(|(x, y)| x == y).count();
+    a.len().max(b.len()) - front - back <= 1 || name.strip_suffix(written).is_some_and(|n| n.ends_with(' '))
+}
+
+/// The thing itself: a rock, a plant.
+fn entity(d: &Db, slot: At) -> Option<At> {
+    d.follow(slot, "harvestable").and_then(|p| d.follow(p, "entityClass")).or_else(|| d.follow(slot, "harvestableEntityClass"))
+}
+
+/// What the ship's scanner shows of it, or 0.
+fn signature(d: &Db, rock: At) -> f64 {
+    let mut out = 0.0;
+    d.walk(rock, 4, &mut |o| {
+        if d.kind(o) == "SSCSignatureSystemBaseSignatureParams" {
+            // the fifth of eight is what the scanner shows
+            out = d.list(o, "signatures").into_iter().nth(4).map_or(0.0, |v| if let Val::Num(n) = v { n } else { 0.0 });
+        }
+    });
+    out
+}
+
+/// What is picked from a plant.
+fn fruit(d: &Db, t: &Texts, plant: At) -> Option<String> {
+    let mut out = None;
+    d.walk(plant, 8, &mut |o| {
+        let picked = (d.kind(o) == "SubHarvestableSlot").then(|| entity(d, o)).flatten();
+        if let Some(e) = picked.filter(|_| out.is_none()) {
+            d.walk(e, 6, &mut |o| {
+                if d.kind(o) == "ResourceContainerDefaultCompositionEntry" && out.is_none() {
+                    out = d.follow(o, "entry").map(|r| commodity(d, t, r)).filter(|n| !n.is_empty());
+                }
+            });
+        }
+    });
     out
 }
 
@@ -853,7 +999,8 @@ fn shown(title: &str) -> String {
 /// ```text
 /// V  what it was made from
 /// B  name  group  kind  size  class  grade  seconds  material=SCU;material#pieces  (1: everybody has it)
-/// M  material  how it is got  scan signature  place@system;place@system (the best first)
+/// M  material  how it is got  scan signature  usual group ("4-6")  largest group  place@system@share in % or nothing@body or planets;… (the likeliest first)
+/// S  other thing with a scan signature  signature  usual group  largest group
 /// C  title  reputation  chance in %  offered (1/0)  blueprints (line numbers from 0)  contract ids
 /// P  blueprints (line numbers from 0)
 /// T  title key  gives a blueprint (1 always, ? maybe)  reputation  P line  starts>ends  kind  more
@@ -907,21 +1054,40 @@ fn catalogue(d: &Db, t: &Texts, made_from: &str) -> Result<String, String> {
         return Err(broken());
     }
 
-    let deposits = deposits(d, t);
-    for m in &materials {
-        let mine: Vec<&Deposit> = deposits.iter().filter(|x| x.mineral == *m).collect();
-        let mut best: BTreeMap<(&str, &str), f64> = BTreeMap::new();
+    let mut deposits = deposits(d, t);
+    deposits.extend(sites(d, t));
+    // every mineral with a signature, also one that no blueprint takes
+    materials.extend(deposits.iter().filter(|x| x.signature > 0.0 && x.mineral != SCRAP).map(|x| x.mineral.clone()));
+    deposits.extend(charted(d, t, &materials));
+    deposits.extend(OTHERWISE.iter().map(|(name, method, place, system)| {
+        let system = SYSTEMS.iter().find(|s| *s == system).copied();
+        Deposit { mineral: name.to_string(), method, share: 0.0, places: system.map(|s| (place.to_string(), s, String::new())).into_iter().collect(), signature: 0.0, together: (1, 1) }
+    }));
+    for m in materials.iter().map(String::as_str).chain([SCRAP]) {
+        let mine: Vec<&Deposit> = deposits.iter().filter(|x| x.mineral == m).collect();
+        let mut best: BTreeMap<(&str, &str, &str), f64> = BTreeMap::new();
         for x in &mine {
-            for (place, system) in &x.places {
-                let b = best.entry((place, system)).or_default();
+            for (place, system, at) in &x.places {
+                let b = best.entry((place, system, at)).or_default();
                 *b = b.max(x.share);
             }
         }
         let mut places: Vec<_> = best.into_iter().collect();
         places.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let places: Vec<String> = places.iter().map(|((p, s), _)| format!("{p}@{s}")).collect();
+        let places: Vec<String> = places.iter().map(|((p, s, at), share)| (p, s, at, (share * 1000.0).round() / 10.0)).map(|(p, s, at, share)| format!("{p}@{s}@{}@{at}", if share > 0.0 { share.to_string() } else { String::new() })).collect();
         let signature = mine.iter().map(|x| x.signature).find(|s| *s > 0.0).map(|s| s.to_string()).unwrap_or_default();
-        let _ = writeln!(out, "M\t{m}\t{}\t{signature}\t{}", mine.first().map_or("", |x| x.method), places.join(";"));
+        // the group most of its deposits have
+        let mut groups: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        mine.iter().filter(|x| x.share > 0.0).for_each(|x| *groups.entry(x.together).or_default() += 1);
+        let most = groups.keys().map(|g| g.1).max().unwrap_or(1);
+        // of wreckage there are many kinds, so there is no usual number
+        let usual = if m == SCRAP { (1, most) } else { groups.iter().max_by_key(|g| g.1).map_or((1, 1), |g| *g.0) };
+        let sizes = format!("{}-{}\t{most}", usual.0, usual.1);
+        if m != SCRAP {
+            let _ = writeln!(out, "M\t{m}\t{}\t{signature}\t{sizes}\t{}", mine.first().map_or("", |x| x.method), places.join(";"));
+        } else if !signature.is_empty() {
+            let _ = writeln!(out, "S\t{m}\t{signature}\t{sizes}");
+        }
     }
 
     // what a contract gives, as lines, and the best chance
@@ -1058,12 +1224,19 @@ pub fn stamp(game: &Path) -> Option<String> {
     Some(format!("{FORMAT} {} {len}", game.file_name()?.to_string_lossy()))
 }
 
-/// The catalogue for this game, from `kept` if that was made from the same one.
-pub fn load(game: &Path, kept: &Path) -> Result<String, String> {
+/// The catalogue kept from an earlier read, and whether it was made from the game of this stamp.
+/// None too for one in another format.
+pub fn kept(kept: &Path, stamp: &str) -> Option<(String, bool)> {
+    let text = std::fs::read_to_string(kept).ok()?;
+    let made = text.lines().next()?.strip_prefix("V\t")?;
+    let fresh = made == stamp;
+    (made.split(' ').next() == stamp.split(' ').next()).then_some((text, fresh))
+}
+
+/// Reads the game's archive and makes the catalogue out of it, also into the file `kept`. Only with the
+/// player's word (`Host::allow`).
+pub fn make(game: &Path, kept: &Path) -> Result<String, String> {
     let stamp = stamp(game).ok_or_else(|| tr("No game found").to_string())?;
-    if let Some(text) = std::fs::read_to_string(kept).ok().filter(|t| t.lines().next() == Some(&format!("V\t{stamp}"))) {
-        return Ok(text);
-    }
     let archive = game.join("Data.p4k");
     let words = texts(&unpack(&archive, TEXTS)?);
     let text = catalogue(&Db::read(unpack(&archive, DATABASE)?)?, &words, &stamp)?;
@@ -1258,18 +1431,39 @@ pub mod tests {
         assert_eq!((span([3.0, 0.0, 5.0].into_iter()), span([4.0].into_iter()), span([0.0].into_iter())), ("3-5".into(), "4".into(), String::new()));
     }
 
+    #[test]
+    fn the_star_map_tells_what_a_planet_has() {
+        let about = "A planet.\\n\\nPotential Ship Mineables:\\nTarantite\\nIce\\n\\nPotential Hand Mineables:\\nJanalite (Caves only)\\n\\nPotential Creatures:\\nKopion";
+        assert_eq!(potential(about), [("By ship", "Tarantite"), ("By ship", "Ice"), ("By hand", "Janalite")]);
+        assert!(potential("Potentially a planet").is_empty());
+        assert!(alike("Taranite", "Tarantite") && alike("Beradom", "Beradon") && alike("Pressurized Ice", "Ice"));
+        assert!(!alike("Tin", "Titanium") && !alike("Carinite (Pure)", "Carinite") && !alike("Riccite", "Ice"));
+    }
+
+    #[test]
+    fn a_kept_catalogue_is_good_until_the_game_or_the_format_changes() {
+        let file = std::env::temp_dir().join(format!("starmfd-kept-{}.tsv", std::process::id()));
+        assert_eq!(kept(&file, "6 LIVE 100"), None);
+        std::fs::write(&file, "V\t6 LIVE 100\nB\tx").unwrap();
+        let text = "V\t6 LIVE 100\nB\tx".to_string();
+        assert_eq!(kept(&file, "6 LIVE 100"), Some((text.clone(), true)));
+        assert_eq!(kept(&file, "6 LIVE 200"), Some((text, false)), "after a patch the old one serves until the player allows a new read");
+        assert_eq!(kept(&file, "7 LIVE 100"), None);
+        let _ = std::fs::remove_file(file);
+    }
+
     /// `CATALOGUE_OUT=file cargo test real_catalogue -- --ignored --nocapture`: this PC's game.
     #[test]
     #[ignore]
     fn real_catalogue() {
         let out = std::path::PathBuf::from(std::env::var("CATALOGUE_OUT").unwrap());
         let _ = std::fs::remove_file(&out);
-        let game = crate::gamelog::game_dir().unwrap();
+        let game = crate::gamelog::Game::find("").dir.unwrap();
         let at = std::time::Instant::now();
-        let text = load(&game, &out).unwrap();
+        let text = make(&game, &out).unwrap();
         println!("built {} KB in {:?}", text.len() / 1024, at.elapsed());
         let at = std::time::Instant::now();
-        assert_eq!(load(&game, &out).unwrap(), text);
+        assert_eq!(kept(&out, &stamp(&game).unwrap()), Some((text.clone(), true)));
         println!("kept one read in {:?}", at.elapsed());
         for kind in ["B", "M", "C", "P", "T", "D", "I"] {
             println!("{kind} {}", text.lines().filter(|l| l.starts_with(kind) && l.as_bytes().get(1) == Some(&b'\t')).count());

@@ -34,6 +34,7 @@
 | **📟 Real instruments** | Shield faces, speed and altitude, compass, fuel bars, warning lamps, quantum spool, vitals rings and a calm heart-rate line – drawn live, not just numbers. |
 | **⏱️ Keeps count** | The tracked contract with its countdown and progress, what you earned this session and per hour, how long the fuel lasts at the current burn, and a log of where you went and what happened. An incoming missile puts a band across the bottom of every page, with the decoys and noise you have left, and a hit makes the edge of the window flash. Without your helmet where there is no air, a warning fills the whole window; the SELF page shows whether it is on your head, in your hand or on your hip. Stall, empty boost, low oxygen and an overdose blink in the status bar; leaving an armistice zone or a new CrimeStat pops up over the panels. |
 | **📐 Tracks your blueprints** | The BLUEPRINTS page shows which crafting blueprints you have and which are missing, by kind, size and class, with the material, the crafting time and the contracts that give each one. New ones are picked up from the game's log the moment you receive them, earlier ones from the logs the game has kept; anything older you tick off by hand. Put several on the crafting plan and it adds up the material; for every mineral you see where to find it and what can be made from it. On foot the CONTRACT page also shows what your tracked contract may give and which contracts still have something for you. |
+| **📡 Reads scan signatures** | In scan mode, type the number your scanner shows, on the keys of the page or on the PC's keyboard: from the first digit on, StarMFD tells what it may be and how many lie together, then where the material is found, how common it is there, and what is nearest to you. Or go the other way: look up a material and see where to go. Pin up to three materials you are looking for. |
 | **📝 Better contract texts** | If you like, StarMFD adds to the contract texts in the game itself: how many of the blueprints a contract may give you already have, the reputation, the route, whether a bounty is on a ship or on foot, and in the description the blueprints, difficulty and waiting time. Ship components carry their kind, size, grade and class in front of the name. Pick what you want under ⚙ › *Texts in the game* and press *Write into the game*; *Restore the original* takes it back. English game only; write again after a game patch. |
 | **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Switch pages with the tabs or a sideways swipe. Run several windows with their own profile on several monitors. |
 | **🛰️ Server watch** | Optional debug page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
@@ -76,7 +77,7 @@ Switch them any time under ⚙ › *Display* › *Theme*. Every picture shows th
    ```
 3. **Connect:** start the game, copy the passphrase from *Options › Comms, FOIP, VR & Head Tracking*, paste it in StarMFD under ⚙ and press *Connect*.
 
-No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo mode* and pick a situation and a manufacturer.
+No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo mode* and pick a situation and a manufacturer.
 
 ## ◢ Usage
 
@@ -84,12 +85,14 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo mode* and 
 |---|---|
 | Fullscreen | `F11`, the *FULLSCREEN* button, or start with `--fullscreen` |
 | Theme | ⚙ › *Display* › *Theme* |
-| MFDs per window | ⚙ › *Auto (1–3)* or *1* |
-| Server mode (iPad only) | ⚙ › *Server mode* or start with `--headless`: no MFDs on the PC, only the link, the QR code and the connected iPads |
+| MFDs per window | ⚙ › *Display* › *Auto (1–3)* or *1* |
+| LIVE, HOTFIX, PTU … | StarMFD follows the channel you started last in the launcher; ⚙ › *Game & channel* pins one. LIVE and HOTFIX share your blueprints and the passphrase, every test server has its own, as well as its own texts in the game |
+| Blueprint tracker | ⚙ › *Blueprints*: switch it off, or delete the list |
+| Server mode (iPad only) | ⚙ › *iPad / Browser* › *Server mode* or start with `--headless`: no MFDs on the PC, only the link, the QR code and the connected iPads |
 | Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position |
 | Hold actions | Holdable actions (ping, scan) send how long you held the tile |
-| Language | ⚙ › English or Deutsch |
-| Debug page | ⚙ › *Debug info* (optionally × 2 FPS for Smooth Motion / frame generation) |
+| Language | ⚙ › *Display* › English or Deutsch |
+| Debug page | ⚙ › *Display* › *Debug info* (optionally × 2 FPS for Smooth Motion / frame generation) |
 
 ## ◢ iPad
 
@@ -99,17 +102,17 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo mode* and 
 4. On the first start Windows may ask whether StarMFD may use the network: allow **private networks**.
 5. Set *Settings › Display & Brightness › Auto-Lock* on the iPad to *Never* while playing. Over a plain local `http://` link the page cannot keep the screen awake by itself.
 
-The iPad shows exactly what the PC shows, with its own page choice. The display settings (theme, language, MFDs, debug info) and favourite emotes are shared: change them on any device and all follow. The iPad's ⚙ also has the demo controls. Address and passphrase stay on the PC. StarMFD has to keep running on the PC (the window may be minimized). Only using the iPad? Switch on ⚙ › *Server mode* or start with `--headless`. The link contains a random key; anyone in your network who has it can press your buttons, so do not share it.
+The iPad shows exactly what the PC shows, with its own page choice. Settings are made on the PC and hold for every device. MFDs per window, favourite emotes and pinned materials can be changed on the iPad too, and all follow. If the page ever looks out of date, press ⚙ › *Load the page again* on the iPad. Address and passphrase stay on the PC. StarMFD has to keep running on the PC (the window may be minimized). Only using the iPad? Switch on ⚙ › *iPad / Browser* › *Server mode* or start with `--headless`. The link contains a random key; anyone in your network who has it can press your buttons, so do not share it.
 
 ## ◢ Updates
 
-StarMFD asks GitHub for the latest release once at start. When a newer version exists, an **UPDATE vX.Y.Z** button appears in the status bar. Click it, wait a moment, then press **RESTART**. The check can be switched off under ⚙ › *Updates*. Downloads are verified against the checksum GitHub publishes for the release file.
+StarMFD asks GitHub for the latest release once at start. When a newer version exists, an **UPDATE vX.Y.Z** button appears in the status bar. Click it, wait a moment, then press **RESTART**. The check can be switched off under ⚙ › *Updates & info*. Downloads are verified against the checksum GitHub publishes for the release file.
 
 ## ◢ Privacy
 
 - Game telemetry is read from the game on your own PC (`127.0.0.1:2942`) and never sent anywhere.
 - Where your helmet is comes from the game's own log file (`Game.log`), because the telemetry does not say it. StarMFD finds the folder through the RSI Launcher's log. The blueprints you receive come from the same log and the older ones beside it. All of them are only read, and nothing in them leaves your PC except the helmet's place and your blueprints, to your own iPad.
-- The lists of blueprints, minerals and contracts come from your own `Data.p4k`. StarMFD only reads it, at the first start and after every patch; that takes a few seconds in the background. The result stays on your PC and goes only to your own iPad.
+- The lists of blueprints, minerals and contracts come from your own `Data.p4k`. StarMFD asks before it reads that file, the first time and again after every patch; it changes nothing in it, and reading takes a few seconds in the background. The result stays on your PC and goes only to your own iPad.
 - StarMFD changes nothing in the game's folder on its own. Only when you press *Write into the game* does it put a `global.ini` into `data\Localization\english`, the place Cloud Imperium opened for community translations, and the line `g_language = english` into `user.cfg` if it is missing. The original texts are read from your own `Data.p4k`, which stays untouched. A file that was there before is kept and comes back with *Restore the original*.
 - The only outside connection is the update check to `api.github.com` (and the download from GitHub when you click update). It sends nothing about you or the game. You can turn it off.
 - The iPad server is off by default. When on, it listens on port 8942, answers only devices from your local network (private, loopback and link-local addresses) and only under the secret link. The passphrase is never sent to the iPad.

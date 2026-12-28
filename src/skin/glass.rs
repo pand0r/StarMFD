@@ -132,17 +132,12 @@ impl Skin for Glass {
                 group("Cargo", 1, 72.0, 94.0, &[("Jettison volatile cargo", 1)]),
             ],
             PageId::Salvage => parts::salvage(3, 66.0, 104.0),
-            PageId::Scanning => vec![
-                keys(1, 120.0, 460.0, &[("Scan", 1)]),
-                keys(2, 88.0, 220.0, &[("Focus -", 1), ("Focus +", 1)]),
-                keys(2, 72.0, 120.0, &[("Ping", 1), ("Mode", 1)]),
-            ],
             PageId::Log => vec![
                 keys(4, 56.0, 72.0, &[("In game", 1), ("In vehicle", 1), ("Deaths", 1), ("Earned", 1)]),
                 hero(&["Log"], 260.0),
             ],
             PageId::Mission => vec![hero(&["Contract", "Objective", "Client", "Time left", "Objectives"], 300.0)],
-            PageId::Debug | PageId::Status | PageId::Blueprints => vec![],
+            PageId::Debug | PageId::Status | PageId::Blueprints | PageId::Scanning => vec![],
         };
         let rest = match page.id {
             PageId::Social => (if low { 4 } else { 6 }, 68.0, 130.0),

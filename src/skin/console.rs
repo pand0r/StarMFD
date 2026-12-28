@@ -182,17 +182,12 @@ impl Skin for Console {
                 keys(1, 84.0, 104.0, &[("Jettison volatile cargo", 1)]),
             ],
             PageId::Salvage => parts::salvage(3, 58.0, 92.0),
-            PageId::Scanning => vec![
-                keys(1, 190.0, 420.0, &[("Scan", 1)]),
-                keys(2, 84.0, 140.0, &[("Focus -", 1), ("Focus +", 1)]),
-                keys(2, 66.0, 100.0, &[("Ping", 1), ("Mode", 1)]),
-            ],
             PageId::Log => vec![
                 keys(4, 60.0, 76.0, &[("In game", 1), ("In vehicle", 1), ("Deaths", 1), ("Earned", 1)]),
                 hero(&["Log"], 240.0),
             ],
             PageId::Mission => vec![hero(&["Contract", "Objective", "Client", "Time left", "Objectives"], 340.0)],
-            PageId::Debug | PageId::Status | PageId::Blueprints => vec![],
+            PageId::Debug | PageId::Status | PageId::Blueprints | PageId::Scanning => vec![],
         };
         let rest = match page.id {
             PageId::Social => (if low { 4 } else { 6 }, 72.0, 110.0),
