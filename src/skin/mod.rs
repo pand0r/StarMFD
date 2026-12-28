@@ -79,9 +79,12 @@ pub struct Tab {
     pub on: f32,
 }
 
-/// A missile on its way, as the band over the bottom of the window shows it.
+/// A missile on its way, as the band over the bottom of the window shows it, or no helmet where
+/// there is no air: that one fills the window.
 pub struct Alarm<'a> {
     pub word: &'a str,
+    /// Second line; with one the word also gets a helmet above it (`parts::call`).
+    pub hint: &'a str,
     /// Countermeasures: name and how many are left. Empty when the game reports none.
     pub counters: &'a [(&'static str, u32)],
     pub now: f64,
@@ -132,7 +135,7 @@ pub trait Skin: Sync {
         None
     }
 
-    /// Missile warning: fills `band`; what it paints elsewhere in the window stays at the very edge.
+    /// Missile or helmet warning: fills `band`; what it paints elsewhere in the window stays at the very edge.
     fn missile(&self, p: &Painter, window: Rect, band: Rect, a: &Alarm, th: &Theme);
     /// The ship was hit: the edge of the window lights up …
     fn hit_edge(&self, p: &Painter, window: Rect, th: &Theme);

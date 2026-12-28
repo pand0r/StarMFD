@@ -7,8 +7,10 @@ use sc_telemetry_client::{stream, trigger_game_action, ConnectionStatus, Passphr
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
+use crate::blueprints::{bare, Find};
 use crate::context::Frame;
 use crate::demo::{Scenario, Sim};
+use crate::gamelog::{self, Log};
 use crate::pages;
 use crate::proto::v1::{game_event::GameEventType, TriggerGameActionStatus, TriggerableAction};
 use crate::stats::{Stats, Tracker};
@@ -52,10 +54,13 @@ pub struct Session {
     demo: Option<tokio::task::JoinHandle<()>>,
     results_tx: mpsc::Sender<String>,
     results: mpsc::Receiver<String>,
+    /// Blueprints the game's log names; the list only grows.
+    pub finds: watch::Receiver<Vec<Find>>,
 }
 
 impl Session {
-    pub fn live(rt: &Handle, addr: &str, passphrase: Option<Passphrase>) -> Self {
+    /// `since`: up to where the game's logs were already searched for blueprints.
+    pub fn live(rt: &Handle, addr: &str, passphrase: Option<Passphrase>, since: String) -> Self {
         let (senders, rx) = stream::channels();
         let _guard = rt.enter();
         let task = stream::spawn(
@@ -67,7 +72,7 @@ impl Session {
             },
             senders,
         );
-        Self::new(rt, rx, None, Some(task), None)
+        Self::new(rt, rx, None, Some(task), None, gamelog::follow(rt, since))
     }
 
     pub fn demo(rt: &Handle, sim: Arc<Mutex<Sim>>) -> Self {
@@ -84,6 +89,7 @@ impl Session {
         senders.actions.send_replace(Some(actions));
         senders.status.send_replace(ConnectionStatus::Connected);
         let sim2 = Arc::clone(&sim);
+        let (helmet_tx, helmet) = watch::channel(None);
         let handle = rt.spawn(async move {
             // moves all of them in, not only the ones used below: a dropped sender closes its channel,
             // and the iPad would never get the action list
@@ -91,16 +97,27 @@ impl Session {
             let mut tick = tokio::time::interval(Duration::from_millis(50));
             loop {
                 tick.tick().await;
-                let frame = sim2.lock().unwrap().frame();
+                let (frame, worn) = {
+                    let mut sim = sim2.lock().unwrap();
+                    (sim.frame(), sim.helmet())
+                };
+                helmet_tx.send_replace(Some(worn));
                 senders.life.send_if_modified(|l| l.absorb(&frame));
                 senders.contract.send_if_modified(|c| c.absorb(&frame));
                 senders.frames.send_replace(Some(frame));
             }
         });
-        Self::new(rt, rx, Some(sim), None, Some(handle))
+        Self::new(rt, rx, Some(sim), None, Some(handle), Log { helmet, finds: watch::channel(Vec::new()).1 })
     }
 
-    fn new(rt: &Handle, rx: Receivers, sim: Option<Arc<Mutex<Sim>>>, task: Option<stream::GameTask>, demo: Option<tokio::task::JoinHandle<()>>) -> Self {
+    fn new(
+        rt: &Handle,
+        rx: Receivers,
+        sim: Option<Arc<Mutex<Sim>>>,
+        task: Option<stream::GameTask>,
+        demo: Option<tokio::task::JoinHandle<()>>,
+        log: Log,
+    ) -> Self {
         let (results_tx, results) = mpsc::channel();
         // DOWNED, DEAD and the session's stats are counted here from every frame: the UI paints slower
         // than frames arrive and would miss an event. The task ends by itself when the session's
@@ -109,22 +126,31 @@ impl Session {
         let (died_tx, died) = watch::channel(false);
         let (stats_tx, stats) = watch::channel(Stats::default());
         let (mut frames, contract) = (rx.frames.clone(), rx.contract.clone());
+        let (helmet, new) = (log.helmet, log.finds.clone());
         rt.spawn(async move {
             let (mut low, mut dead) = (None, None);
             let (mut tracker, start) = (Tracker::default(), std::time::Instant::now());
+            let mut told = 0;
             while frames.changed().await.is_ok() {
                 if let Some(f) = &*frames.borrow_and_update() {
                     low = fallen_after(low, f, GameEventType::ActorDowned);
                     dead = fallen_after(dead, f, GameEventType::ActorDead);
+                    for find in new.borrow().iter().skip(told) {
+                        told += 1;
+                        if find.live {
+                            tracker.received(bare(&find.name));
+                        }
+                    }
                     let mut s = tracker.absorb(f, start.elapsed().as_secs_f64()).clone();
                     s.contract = contract.borrow().current().and_then(|c| c.details.as_deref().cloned());
+                    s.helmet = helmet.borrow().map(|h| h as i32);
                     stats_tx.send_replace(s);
                 }
                 downed_tx.send_replace(low.is_some());
                 died_tx.send_replace(dead.is_some());
             }
         });
-        Self { link: Link { rx, sim, downed, died, stats }, rt: rt.clone(), task, demo, results_tx, results }
+        Self { link: Link { rx, sim, downed, died, stats }, rt: rt.clone(), task, demo, results_tx, results, finds: log.finds }
     }
 
     pub fn link(&self) -> Link {
@@ -242,7 +268,7 @@ mod tests {
             .start()
             .await;
         let rt = Handle::current();
-        let session = Session::live(&rt, &mock.addr().to_string(), Passphrase::parse("test-pass").unwrap());
+        let session = Session::live(&rt, &mock.addr().to_string(), Passphrase::parse("test-pass").unwrap(), String::new());
 
         let deadline = Instant::now() + Duration::from_secs(5);
         while session.frame().is_none() || session.action("v_lights").is_none() {

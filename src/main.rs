@@ -1,11 +1,18 @@
 #![windows_subsystem = "windows"]
 
+mod blueprints;
 mod context;
 mod controls;
 mod debug;
 // the web client only shows the scenario names; the simulator runs in the desktop app
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod demo;
+#[cfg(not(target_arch = "wasm32"))]
+mod gamedata;
+#[cfg(not(target_arch = "wasm32"))]
+mod gamelog;
+#[cfg(not(target_arch = "wasm32"))]
+mod gametext;
 mod i18n;
 mod icons;
 mod pages;

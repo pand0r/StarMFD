@@ -231,7 +231,7 @@ impl Skin for Manual {
                     ("Intoxication", 1), ("Location", 2),
                 ]),
                 keys(1, 70.0, 88.0, &[("Contract", 1)]),
-                keys(5, 58.0, 84.0, &[("mobiGlas", 1), ("Starmap", 1), ("Flashlight", 1), ("Helmet on/off", 1), ("Wipe visor", 1)]),
+                keys(5, 58.0, 84.0, &[("mobiGlas", 1), ("Starmap", 1), ("Flashlight", 1), ("Helmet", 1), ("Wipe visor", 1)]),
             ],
             PageId::Social => {
                 let favs: Vec<_> = page.tiles[..page.favs].iter().map(|t| (t.label, 1)).collect();
@@ -253,7 +253,7 @@ impl Skin for Manual {
                 hero(&["Log"], 260.0),
             ],
             PageId::Mission => vec![hero(&["Contract", "Objective", "Client", "Time left", "Objectives"], 330.0)],
-            PageId::Debug | PageId::Status => vec![],
+            PageId::Debug | PageId::Status | PageId::Blueprints => vec![],
         };
         let rest = match page.id {
             PageId::Social => (if low { 4 } else { 6 }, 88.0, 130.0),
@@ -360,6 +360,7 @@ impl Skin for Manual {
                 } else {
                     parts::key(p, t, r.shrink2(vec2(12.0, 4.0)), &ink, 15.0 * k, 20.5 * k, th);
                 }
+                parts::level(p, t, th.primary);
                 if t.fav {
                     star(p, r.right_top() + vec2(-14.0, 14.0), 7.0, ink.value);
                 }
@@ -414,7 +415,7 @@ fn paint(p: &Painter, t: &TileView, th: &Theme) -> Ink {
     }
     if t.action.is_none() {
         p.rect_filled(r, 0.0, th.panel);
-        return Ink { label: th.ink, value: th.text, icon: Color32::TRANSPARENT, glow: Color32::TRANSPARENT };
+        return Ink { label: th.ink, value: th.text, icon: if t.ring.is_some() { th.primary } else { Color32::TRANSPARENT }, glow: Color32::TRANSPARENT };
     }
     let lit = t.on.max(t.press);
     let fill = th.panel.lerp_to_gamma(th.primary, lit.max(if t.hovered && t.enabled { 0.18 } else { 0.0 }));

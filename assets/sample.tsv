@@ -1,0 +1,47 @@
+V	sample
+B	Bramble Backpack Midnight	Armor	Backpack		Heavy		660	Copper=0.02;Spare part#3
+B	Bramble Drill	Industry	Mining laser	1			240	Iron=0.05;Quartz=0.02
+B	Bramble Expedition Legs	Armor	Legs		Medium		870	Iron=0.03;Titanium=0.015
+B	Bramble Fleet	Components	Shield	2	Competition	A	2400	Gold=0.68;Quartz=0.42;Spare part#58
+B	Bramble Focus Module	Industry	Module	1			240	Iron=0.05;Quartz=0.02
+B	Cinder Draught	Components	Cooler	1	Civilian	C	3000	Gold=0.68;Quartz=0.42;Spare part#58
+B	Cinder Salvage Head	Industry	Salvage head	2			240	Iron=0.05;Quartz=0.02
+B	Cinder Scraper Module	Industry	Scraper	1			240	Iron=0.05;Quartz=0.02
+B	Cinder Shotgun "Quiet Harbour"	FPS weapons	Weapon				420	Iron=0.03;Tungsten=0.01
+B	Fathom Hearth	Components	Reactor	2	Industrial	D	3300	Copper=0.35;Quartz=0.35
+B	Fathom Magazine (60 cap)	FPS weapons	Attachment				60	Iron=0.005
+B	Fathom Rock Gadget	Industry	Gadget	1			240	Iron=0.05;Quartz=0.02
+B	Halyard Expedition Arms	Armor	Arms		Light		870	Iron=0.03;Titanium=0.015
+B	Halyard III Repeater	Ship weapons	Gun	3			1800	Tungsten=0.4;Gold=0.12
+B	Halyard Legs Midnight	Armor	Legs		Light		570	Copper=0.02;Spare part#3
+B	Halyard Shade	Components	Shield	1	Stealth	D	2100	Copper=0.35;Quartz=0.35
+B	Halyard V Repeater	Ship weapons	Gun	5			3600	Tungsten=0.9;Gold=0.31
+B	Larkspur Bulwark	Components	Shield	1	Industrial	A	1200	Gold=0.68;Quartz=0.42;Spare part#58
+B	Larkspur Helmet Midnight	Armor	Helmet		Light		300	Copper=0.02;Spare part#3
+B	Larkspur Lookout	Components	Radar	3	Stealth	A	3600	Gold=0.68;Quartz=0.42;Spare part#58
+B	Northwind Expedition Helmet	Armor	Helmet		Medium		870	Iron=0.03;Titanium=0.015
+B	Northwind Rampart	Components	Shield	2	Military	B	1500	Copper=0.35;Quartz=0.35
+B	Northwind Stride	Components	Quantum	1	Competition	B	3900	Copper=0.35;Quartz=0.35
+B	Northwind Torso Midnight	Armor	Torso		Medium		390	Copper=0.02;Spare part#3
+B	Osprey Breeze	Components	Cooler	3	Military	B	2700	Copper=0.35;Quartz=0.35
+B	Osprey Docking Collar	Components	Docking collar	1			900	Titanium=0.5
+B	Osprey Expedition Backpack	Armor	Backpack		Heavy		870	Iron=0.03;Titanium=0.015
+B	Osprey Rifle	FPS weapons	Weapon				300	Iron=0.02	1
+B	Tern Arms Midnight	Armor	Arms		Heavy		480	Copper=0.02;Spare part#3
+B	Tern Expedition Torso	Armor	Torso		Heavy		870	Iron=0.03;Titanium=0.015
+B	Tern Lantern	Other	Other				30	Copper=0.002
+B	Tern Parasol	Components	Shield	3	Civilian	C	1800	Gold=0.68;Quartz=0.42;Spare part#58
+B	Tern Undersuit	Armor	Undersuit				120	Copper=0.01	1
+M	Copper	By ship	4100	Moon 1@System A;Moon 2@System A;Moon 3@System A;Moon 4@System A;Moon 5@System A;Moon 6@System A;Moon 7@System A;Moon 8@System A;Moon 9@System A;Moon 10@System A;Moon 11@System A;Moon 12@System A;Moon 13@System A;Moon 14@System A;Moon 15@System A;Moon 16@System A;Moon 17@System A;Moon 18@System A;Moon 19@System A;Moon 20@System A;Moon 21@System A;Moon 22@System A;Moon 23@System A;Moon 24@System A;Moon 25@System A;Moon 26@System A
+M	Gold	By ship	3600	Inner belt@System A;Moon 4@System B
+M	Iron	By vehicle	4200	Moon 1@System A;Moon 2@System A;all Lagrange points@System A
+M	Quartz	By hand	3000	Moon 3@System A;Outer belt@System B
+M	Spare part			
+M	Titanium	By ship	3800	Outer belt@System B
+M	Tungsten	Harvested		Moon 7@System B
+C	Cargo delivery to …	150	100	1	3,5,9,15,17,19,21,22,24,25,31	44e71db6-73d6-4ca6-83b3-b83496306b63
+C	Escort the convoy past … to …	400	100	1	13,16	sample-2
+C	Sample bounty: … at …	250	50	1	0,2,12,14,18,20,23,26,28,29	sample-3,sample-4
+C	Salvage wanted (small)	0	100	1	1,4,6,7,11	sample-5
+C	A long letter of thanks from the people of a small moon	75	25	1	8,10,30	sample-6
+C	An old favour	500	100	0	3,15,17,21,31	sample-7

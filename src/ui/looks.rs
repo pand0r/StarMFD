@@ -94,6 +94,7 @@ impl Rig {
         let mut out = self.ctx.clone().run_ui(input, |ui| {
             let frame = self.frame();
             self.app.watch(Some(&frame), self.t);
+            self.stats.helmet = Some(self.sim.helmet() as i32);
             self.app.show(ui, Some(frame), self.stats.clone());
         });
         for (id, deltas) in out.textures_delta.set.drain() {
@@ -120,6 +121,20 @@ impl Rig {
             egui::Event::PointerMoved(pos),
             egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() },
         ])
+    }
+
+    /// Taps the text `what`, else the lowest that contains it.
+    fn tap(&mut self, what: &str) {
+        let shapes = self.step(vec![]);
+        let hit = |(clip, t): &(Rect, TextShape)| {
+            let c = t.galley.rect.translate(t.pos.to_vec2()).center();
+            let (text, what) = (t.galley.text().to_lowercase(), what.to_lowercase());
+            (text.contains(&what) && clip.contains(c)).then_some((text == what, c))
+        };
+        let at = texts(&shapes).iter().filter_map(hit).max_by(|a, b| a.0.cmp(&b.0).then(a.1.y.total_cmp(&b.1.y))).unwrap_or_else(|| panic!("no {what} on the page")).1;
+        self.press(at, true);
+        self.press(at, false);
+        self.step(vec![]);
     }
 
     /// Turns panel `i` to a page.
@@ -205,10 +220,49 @@ fn texts(shapes: &[ClippedShape]) -> Vec<(Rect, TextShape)> {
     out
 }
 
+/// The game's texts as they stand after we wrote them, before a patch or after it.
+fn written(patched: bool) -> gametext::Now {
+    gametext::Now {
+        status: Some(gametext::Status::Written { made_with: 0, patched }),
+        game: Some(r"D:\Games\StarCitizen\LIVE".into()),
+        result: Some(Err("a reason".into())),
+        ..Default::default()
+    }
+}
+
+/// The settings about the game's texts read in every skin, whatever their state.
+#[test]
+fn the_text_settings_read() {
+    let part = |n: usize, skin: &'static dyn Skin| {
+        let mut bad = Vec::new();
+        for (j, now) in [written(true), written(false), Default::default(), gametext::Now { status: Some(gametext::Status::Untouched), ..Default::default() }].into_iter().enumerate() {
+            // high enough for the whole sheet
+            let mut rig = Rig::dressed(vec2([640.0, 420.0][j % 2], 2700.0), skin, Scenario::OnFoot, theme::THEMES[(n * 4 + j) % theme::THEMES.len()].1.name);
+            i18n::set_german((n + j) % 2 == 0);
+            rig.app.show_settings = true;
+            rig.app.host.texts.show(now);
+            let mut shapes = rig.settle();
+            assert!(uncover(&mut shapes, &rig.app.applied.unwrap().word(tr("Settings"))), "no settings");
+            // only the sheet's own section counts here
+            let all = texts(&shapes);
+            let y = |what: &str| all.iter().find(|(_, t)| t.galley.text().eq_ignore_ascii_case(what)).map(|(_, t)| t.pos.y).unwrap_or_else(|| panic!("no {what}"));
+            let (from, to) = (y(tr("Texts in the game")), y("iPad / Browser"));
+            shapes.retain(|s| !matches!(&s.shape, Shape::Text(t) if t.pos.y < from || t.pos.y >= to));
+            check(&rig, shapes, &format!("{} {j}", skin.id()), &mut bad);
+        }
+        bad
+    };
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = SKINS.iter().copied().enumerate().map(|(n, skin)| s.spawn(move || part(n, skin))).collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// Pages of a look as pictures, to judge it without opening a window:
 /// `SNAP="glass,2,Aegis,632x740,Pilot,en;…" SNAP_OUT=sheet.png cargo test snap -- --ignored`
 /// (skin, index into `Scenario::ALL`, maker, size, pages of the panels joined by `+`; then as needed
-/// language, `settings` or a held point `x:y`, steps, actions joined by `+`, or `stall`).
+/// language, `settings` or a held point `x:y`, steps, actions joined by `+`, `stall`, or `@text` to tap a text).
 #[test]
 #[ignore]
 fn snap() {
@@ -232,6 +286,7 @@ fn snap() {
         };
         rig.app.show_debug = pages.contains(&"Debug");
         rig.app.show_settings = v.get(6) == Some(&"settings");
+        rig.app.host.texts.show(written(true));
         rig.app.deck.favs = ["emote_salute", "emote_cheer", "emote_sit"].map(String::from).to_vec().into();
         rig.step(vec![]);
         rig.step(vec![]);
@@ -248,6 +303,7 @@ fn snap() {
             match what {
                 "stall" => rig.stall = true,
                 "tank" | "turret" => {}
+                a if a.starts_with('@') => rig.tap(&a[1..]),
                 a => rig.sim.apply(a),
             }
         }
@@ -289,10 +345,11 @@ fn snap() {
 }
 
 /// Every page with the situation that shows it.
-const PAGES: [(Scenario, PageId); 17] = [
+const PAGES: [(Scenario, PageId); 18] = [
     (Scenario::OnFoot, PageId::SelfPage),
     (Scenario::OnFoot, PageId::Social),
     (Scenario::OnFoot, PageId::Log),
+    (Scenario::OnFoot, PageId::Blueprints),
     (Scenario::OnFoot, PageId::Mission),
     (Scenario::Pilot, PageId::Pilot),
     (Scenario::Pilot, PageId::Ship),
@@ -316,7 +373,8 @@ fn no_skin_loses_a_tile() {
     for skin in SKINS.iter().copied() {
         for maker in ["Aegis", "Origin"] {
             let th = skin.dress(theme::for_vehicle(maker, ""));
-            for (_, page) in PAGES {
+            // the blueprints are cards of their own (`browse`)
+            for (_, page) in PAGES.into_iter().filter(|p| p.1 != PageId::Blueprints) {
                 for w in [340.0, 360.0, 420.0, 480.0, 520.0, 590.0, 632.0, 756.0, 900.0, 1188.0] {
                     for h in [420.0, 560.0, 700.0, 960.0, 1240.0] {
                         for favs in [0, 3] {
@@ -478,6 +536,58 @@ fn check(rig: &Rig, shapes: Vec<ClippedShape>, at: &str, bad: &mut Vec<String>) 
     }
 }
 
+/// Every view behind the blueprints page and the contract page reads and holds together, and a mark
+/// made there reaches the collection.
+#[test]
+fn the_blueprints_read_in_every_view() {
+    let part = |n: usize, skin: &'static dyn Skin| {
+        let mut bad = Vec::new();
+        for (j, size) in [vec2(632.0, 740.0), vec2(372.0, 660.0), vec2(1024.0, 768.0)].into_iter().enumerate() {
+            let german = (j + n) % 2 == 0;
+            let mut rig = Rig::dressed(size, skin, Scenario::OnFoot, "Aegis");
+            i18n::set_german(german);
+            rig.app.one_panel = true;
+            (0..3).for_each(|_| drop(rig.step(vec![])));
+            let mut look = |rig: &mut Rig, view: &str| {
+                let shapes = rig.settle();
+                check(rig, shapes, &format!("{} {view} {size:?}{}", skin.id(), if german { " de" } else { "" }), &mut bad);
+            };
+            rig.turn(0, PageId::Blueprints);
+            rig.tap(tr("Components"));
+            look(&mut rig, "group");
+            rig.tap(tr("Shield"));
+            look(&mut rig, "kind");
+            // the first of the wall: what the player has leads
+            let marks = rig.app.blueprints().marks();
+            let all = &catalogue().blueprints;
+            let first = (0..all.len()).filter(|i| all[*i].kind == "Shield").min_by_key(|i| !marks[*i]).unwrap();
+            rig.tap(all[first].name);
+            look(&mut rig, "blueprint");
+            let had = rig.app.blueprints().owned.len();
+            rig.tap(tr("I have it"));
+            assert_eq!(rig.app.blueprints().owned.len().abs_diff(had), 1, "{}: the mark is lost", skin.id());
+            look(&mut rig, "marked");
+            rig.turn(0, PageId::Mission);
+            look(&mut rig, "contracts");
+            rig.app.panels[0].browse = Default::default();
+            rig.turn(0, PageId::Blueprints);
+            rig.tap(tr("Crafting plan"));
+            look(&mut rig, "plan");
+            rig.tap(catalogue().materials[rig.app.blueprints().needs()[0].material].name);
+            look(&mut rig, "material");
+            rig.app.panels[0].browse = Default::default();
+            rig.tap(tr("Materials"));
+            look(&mut rig, "materials");
+        }
+        bad
+    };
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = SKINS.iter().copied().enumerate().map(|(n, skin)| s.spawn(move || part(n, skin))).collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// The hitch line of the server tile keeps its text size whichever window a tap chose.
 #[test]
 fn hitch_line_keeps_its_size() {
@@ -526,6 +636,56 @@ fn every_skin_draws_every_situation() {
     });
 }
 
+/// Takes away the texts below the last `word`: a warning covers them.
+fn uncover(shapes: &mut [ClippedShape], word: &str) -> bool {
+    let Some(first) = shapes.iter().rposition(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == word)) else { return false };
+    for s in &mut shapes[..first] {
+        if matches!(s.shape, Shape::Text(_)) {
+            s.shape = Shape::Noop;
+        }
+    }
+    true
+}
+
+/// No helmet and no air: the warning fills the window in every skin at every size, reads, leaves a
+/// missile its band and goes on a tap; with the helmet on again there is none.
+#[test]
+fn the_helmet_warning_fills_the_window_and_goes_on_a_tap() {
+    let id = egui::Id::unique("helmet");
+    let part = |n: usize, skin: &'static dyn Skin| {
+        let mut bad = Vec::new();
+        for (j, size) in [vec2(1024.0, 600.0), vec2(600.0, 900.0), vec2(372.0, 660.0)].into_iter().enumerate() {
+            for m in 0..=j {
+                let maker = theme::THEMES[(j * 3 + m * 7 + n * 2) % theme::THEMES.len()].1.name;
+                let missile = (j + m) % 2 == 1;
+                let mut rig = Rig::dressed(size, skin, if missile { Scenario::Attack } else { Scenario::Eva }, maker);
+                i18n::set_german((j + n) % 2 == 0);
+                let at = format!("{} {maker} {size:?}{}", skin.id(), if missile { " missile" } else { "" });
+                let up = |rig: &Rig| rig.ctx.layer_id_at(pos2(size.x / 2.0, size.y / 3.0)).is_some_and(|l| l.id == id);
+                (0..40).for_each(|_| drop(rig.step(vec![])));
+                assert!(!up(&rig), "{at}: the helmet is on");
+                rig.sim.apply("toggleEquipHelmet");
+                let mut shapes = rig.settle();
+                assert!(up(&rig) && uncover(&mut shapes, tr("NO HELMET")), "{at}: no warning");
+                check(&rig, shapes, &at, &mut bad);
+                let area = rig.ctx.memory(|m| m.area_rect(id)).unwrap();
+                let bottom = if missile { rig.ctx.memory(|m| m.area_rect(egui::Id::unique("missile"))).unwrap().top() } else { size.y };
+                assert!(area.min == pos2(0.0, 0.0) && (area.max - pos2(size.x, bottom)).length() < 0.6, "{at}: {area:?}");
+                rig.press(area.center(), true);
+                rig.press(area.center(), false);
+                rig.settle();
+                assert!(rig.app.exposure.seen && !up(&rig), "{at}: the tap did not put it away");
+            }
+        }
+        bad
+    };
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = SKINS.iter().copied().enumerate().map(|(n, skin)| s.spawn(move || part(n, skin))).collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}
+
 /// Missile and hit in every skin at every size: the words read, nothing runs into them, and a tap
 /// puts the band away. The smallest window meets the most makers: it is the quickest to look at.
 #[test]
@@ -540,13 +700,7 @@ fn warnings_are_legible_and_go_on_a_tap() {
                 let at = format!("{} {maker} {size:?}", skin.id());
                 // what lies below the warning is covered: its texts do not count
                 let mut look = |rig: &Rig, mut shapes: Vec<ClippedShape>, word: &str| {
-                    let is = |s: &ClippedShape| matches!(&s.shape, Shape::Text(t) if t.galley.text() == word);
-                    let first = shapes.iter().rposition(is).unwrap_or_else(|| panic!("{at}: no {word}"));
-                    for s in &mut shapes[..first] {
-                        if matches!(s.shape, Shape::Text(_)) {
-                            s.shape = Shape::Noop;
-                        }
-                    }
+                    assert!(uncover(&mut shapes, word), "{at}: no {word}");
                     check(rig, shapes, &at, &mut bad);
                 };
                 (0..60).for_each(|_| drop(rig.step(vec![])));

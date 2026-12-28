@@ -70,7 +70,7 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
     let context = context(frame);
     let mut pages = match context {
         Context::Offline | Context::Menu => vec![Status],
-        Context::OnFoot | Context::Eva => vec![SelfPage, Social, Log],
+        Context::OnFoot | Context::Eva => vec![SelfPage, Social, Log, Blueprints],
         Context::Pilot => vec![Pilot, Ship, Weapons, Ifcs],
         Context::Driver => vec![Drive, Ship],
         Context::Gunner => vec![Weapons, Ship],
@@ -93,9 +93,10 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
         pages.retain(|p| *p != page);
         pages.insert(0, page);
     }
-    // a tracked contract adds its page behind the others, in every seat
+    // a tracked contract adds its page behind the others, in every seat; on foot it also lists the
+    // contracts worth taking, so it is always there
     let tracked = frame.and_then(|f| f.actor.as_ref()?.state.as_ref()?.tracked_contract.as_ref()).is_some();
-    if tracked && pages != [Status] {
+    if (tracked || pages.contains(&Blueprints)) && pages != [Status] {
         pages.push(Mission);
     }
     pages
@@ -140,6 +141,8 @@ pub mod tests {
     use ActorLocomotionState as L;
     use PageId::*;
 
+    const ON_FOOT: [PageId; 5] = [SelfPage, Social, Log, Blueprints, Mission];
+
     #[test]
     fn no_frame_or_menu_shows_status() {
         assert_eq!(pages(None), vec![Status]);
@@ -154,8 +157,8 @@ pub mod tests {
     #[test]
     fn each_seat_gets_its_pages() {
         let cases = [
-            (frame(L::OnFoot, R::Unspecified, None), vec![SelfPage, Social, Log]),
-            (frame(L::Eva, R::Unspecified, None), vec![SelfPage, Social, Log]),
+            (frame(L::OnFoot, R::Unspecified, None), ON_FOOT.to_vec()),
+            (frame(L::Eva, R::Unspecified, None), ON_FOOT.to_vec()),
             (
                 frame(L::Seated, R::Pilot, Some(VehicleType::Spaceship)),
                 vec![Pilot, Ship, Weapons, Ifcs],
@@ -164,7 +167,7 @@ pub mod tests {
             (frame(L::Seated, R::Gunner, Some(VehicleType::Spaceship)), vec![Weapons, Ship]),
             (frame(L::Seated, R::Crew, Some(VehicleType::Spaceship)), vec![Ship]),
             // Role not reported yet while sitting down: stay on foot.
-            (frame(L::Seated, R::Unspecified, Some(VehicleType::Spaceship)), vec![SelfPage, Social, Log]),
+            (frame(L::Seated, R::Unspecified, Some(VehicleType::Spaceship)), ON_FOOT.to_vec()),
         ];
         for (f, want) in cases {
             assert_eq!(pages(Some(&f)), want, "{:?}", context(Some(&f)));
@@ -205,7 +208,7 @@ pub mod tests {
         // Seen in the game (5.0.4, C8R Pisces): about 6 s without role and vehicle, both ways.
         let mut f = frame(L::Seated, R::Unspecified, None);
         f.actor.as_mut().unwrap().state.as_mut().unwrap().operator_mode = Some(ActorOperatorMode::Mining as i32);
-        assert_eq!(pages(Some(&f)), vec![SelfPage, Social, Log]);
+        assert_eq!(pages(Some(&f)), ON_FOOT);
     }
 
     #[test]

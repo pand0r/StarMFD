@@ -20,6 +20,7 @@ use sc_telemetry_client::ConnectionStatus;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc as tmpsc, watch};
 
+use crate::blueprints::{catalogue, Catalogue, Collection};
 use crate::demo::Scenario;
 use crate::telemetry::Link;
 use crate::theme;
@@ -46,6 +47,8 @@ struct Shared {
     demo_requests: mpsc::Sender<bool>,
     /// The settings all devices share; the app's window reads and writes the same channel.
     prefs: watch::Sender<Prefs>,
+    /// The player's blueprints, shared the same way.
+    blueprints: watch::Sender<Collection>,
     ctx: egui::Context,
     clients: Arc<AtomicUsize>,
 }
@@ -61,7 +64,7 @@ pub struct Server {
 
 impl Server {
     /// Binds the port (error: port in use) and serves in the background.
-    pub fn start(rt: &Handle, token: String, link: Link, prefs: watch::Sender<Prefs>, ctx: egui::Context) -> std::io::Result<Self> {
+    pub fn start(rt: &Handle, token: String, link: Link, prefs: watch::Sender<Prefs>, blueprints: watch::Sender<Collection>, ctx: egui::Context) -> std::io::Result<Self> {
         let listener = rt.block_on(bind(SocketAddr::from(([0, 0, 0, 0], PORT))))?;
         // actions must not wait for Nagle's algorithm
         let listener = listener.tap_io(|tcp| {
@@ -71,7 +74,7 @@ impl Server {
         let (link_tx, link_rx) = watch::channel(link);
         let (demo_tx, demo_rx) = mpsc::channel();
         let clients = Arc::new(AtomicUsize::new(0));
-        let app = router(Shared { token, link: link_rx, demo_requests: demo_tx, prefs, ctx, clients: Arc::clone(&clients) });
+        let app = router(Shared { token, link: link_rx, demo_requests: demo_tx, prefs, blueprints, ctx, clients: Arc::clone(&clients) });
         let task = rt.spawn(async move {
             let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
@@ -196,10 +199,13 @@ async fn client(mut socket: WebSocket, s: Shared) {
     // the settings too
     let mut prefs = s.prefs.subscribe();
     prefs.mark_changed();
+    let mut blueprints = s.blueprints.subscribe();
+    blueprints.mark_changed();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let (results_tx, mut results) = tmpsc::unbounded_channel();
     // like the action list, the log goes out only when it changed
     let mut sent_log = None;
+    let mut sent_catalogue: Option<&'static Catalogue> = None;
     loop {
         let mut result = None;
         tokio::select! {
@@ -247,6 +253,13 @@ async fn client(mut socket: WebSocket, s: Shared) {
         if prefs.has_changed().unwrap_or(false) {
             update.prefs = Some(prefs.borrow_and_update().clone());
         }
+        let c = catalogue();
+        if !sent_catalogue.replace(c).is_some_and(|old| std::ptr::eq(old, c)) {
+            update.catalogue = Some(c.shared());
+        }
+        if blueprints.has_changed().unwrap_or(false) {
+            update.blueprints = Some(blueprints.borrow_and_update().clone());
+        }
         if !send(&mut socket, Message::Binary(update.encode_to_vec().into())).await {
             return;
         }
@@ -286,6 +299,8 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
         stats: Some(stats),
         version: wire::VERSION.into(),
         prefs: None,
+        blueprints: None,
+        catalogue: None,
     }
 }
 
@@ -313,6 +328,15 @@ fn command(s: &Shared, link: &Link, bytes: &[u8], results: &tmpsc::UnboundedSend
         s.prefs.send_replace(p);
         s.ctx.request_repaint();
     }
+    let c = catalogue();
+    if let Some(i) = cmd.blueprint.and_then(|name| c.find(&name)) {
+        let name = c.blueprints[i].name;
+        s.blueprints.send_modify(|b| match cmd.planned {
+            Some(count) => b.set_planned(name, count),
+            None => b.mark(name, cmd.marked),
+        });
+        s.ctx.request_repaint();
+    }
     if let Some(on) = cmd.demo {
         let _ = s.demo_requests.send(on);
         s.ctx.request_repaint();
@@ -338,7 +362,7 @@ mod tests {
         let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
         let (link_tx, link_rx) = watch::channel(session.link());
         let (demo_tx, _) = mpsc::channel();
-        let shared = Shared { token: "tok".into(), link: link_rx, demo_requests: demo_tx, prefs: watch::Sender::default(), ctx: egui::Context::default(), clients: Default::default() };
+        let shared = Shared { token: "tok".into(), link: link_rx, demo_requests: demo_tx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), ctx: egui::Context::default(), clients: Default::default() };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router(shared).into_make_service_with_connect_info::<SocketAddr>()).await });
@@ -428,8 +452,8 @@ mod tests {
         assert!(!without.has_actions && without.actions.is_empty());
     }
 
-    /// The settings in the next update that brings some.
-    async fn next_prefs(tcp: &mut TcpStream) -> Prefs {
+    /// What `pick` takes out of the next update that has it.
+    async fn next<T>(tcp: &mut TcpStream, pick: fn(Update) -> Option<T>) -> T {
         loop {
             let mut head = [0u8; 2];
             tcp.read_exact(&mut head).await.unwrap();
@@ -442,10 +466,34 @@ mod tests {
             tcp.read_exact(&mut body).await.unwrap();
             // 0x82 is a binary message, the rest are pings
             if head[0] == 0x82 {
-                if let Some(p) = Update::decode(body.as_slice()).unwrap().prefs {
-                    return p;
+                if let Some(x) = pick(Update::decode(body.as_slice()).unwrap()) {
+                    return x;
                 }
             }
+        }
+    }
+
+    async fn next_prefs(tcp: &mut TcpStream) -> Prefs {
+        next(tcp, |u| u.prefs).await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_blueprint_marked_on_one_ipad_reaches_the_others() {
+        let (addr, _link, _session) = serve().await;
+        let (_, mut a) = get(addr, "/tok/ws", UPGRADE).await;
+        let (_, mut b) = get(addr, "/tok/ws", UPGRADE).await;
+        for tcp in [&mut a, &mut b] {
+            let (text, have) = next(tcp, |u| u.catalogue.zip(u.blueprints)).await;
+            assert_eq!((text, have), (catalogue().shared(), Collection::default()), "both start with the PC's");
+        }
+        let one = catalogue().blueprints[0].name;
+        for name in ["no such thing", one] {
+            let cmd = Command { blueprint: Some(name.into()), marked: true, ..Default::default() }.encode_to_vec();
+            a.write_all(&[&[0x82, 0x80 | cmd.len() as u8, 0, 0, 0, 0], cmd.as_slice()].concat()).await.unwrap();
+        }
+        for tcp in [&mut a, &mut b] {
+            let names: Vec<_> = next(tcp, |u| u.blueprints).await.owned.into_iter().map(|o| o.name).collect();
+            assert_eq!(names, [one]);
         }
     }
 

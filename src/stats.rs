@@ -20,7 +20,7 @@ pub struct Entry {
     /// A name from the game that goes with it (place, ship, jurisdiction); may be empty.
     #[prost(string, tag = "3")]
     pub name: String,
-    /// The law around the player changed: shown over the panels for a moment.
+    /// The law around the player changed, or a blueprint came: shown over the panels for a moment.
     #[prost(bool, tag = "4")]
     pub notice: bool,
 }
@@ -29,6 +29,17 @@ impl Entry {
     pub fn text(&self) -> String {
         format!("{} {}", tr(&self.what), self.name).trim_end().to_string()
     }
+}
+
+/// Where the player's helmet is. The game's log tells it, not the telemetry (`gamelog.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum Helmet {
+    /// Neither on the head nor at hand.
+    Off = 0,
+    On = 1,
+    Hand = 2,
+    Hip = 3,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -67,6 +78,9 @@ pub struct Stats {
     pub h2_held: Option<f32>,
     #[prost(float, optional, tag = "12")]
     pub qt_held: Option<f32>,
+    /// Unset while the log has not told.
+    #[prost(enumeration = "Helmet", optional, tag = "13")]
+    pub helmet: Option<i32>,
 }
 
 impl Stats {
@@ -179,6 +193,11 @@ mod tracker {
                 s.log.remove(0);
             }
             s.log_rev += 1;
+        }
+
+        /// A blueprint the game's log named just now.
+        pub fn received(&mut self, blueprint: &str) {
+            self.log("BLUEPRINT", blueprint, true);
         }
 
         /// Takes in one frame; `t` is the time it arrived, in seconds.
@@ -389,6 +408,14 @@ mod tracker {
             assert_eq!(at("Lorville", Some("Hurston"), false, 0), [("LEFT ARMISTICE ".to_string(), true)]);
             let log = at("Space", None, false, 2);
             assert_eq!(log[1..], [("ARRIVED Space".to_string(), false), ("NO JURISDICTION ".to_string(), true), ("CRIMESTAT 2".to_string(), true)]);
+        }
+
+        #[test]
+        fn a_blueprint_received_is_a_notice() {
+            let mut tr = Tracker::default();
+            tr.received("Citadel");
+            let e = tr.absorb(&on_foot(), 0.0).log[0].clone();
+            assert_eq!((e.text().as_str(), e.notice), ("BLUEPRINT Citadel", true));
         }
 
         #[test]

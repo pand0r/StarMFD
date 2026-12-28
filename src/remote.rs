@@ -8,6 +8,7 @@ use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use prost::Message;
 use web_time::{Duration, Instant};
 
+use crate::blueprints::{catalogue, set_catalogue, Catalogue, Collection};
 use crate::context::Frame;
 use crate::demo::Scenario;
 use crate::i18n::tr;
@@ -109,6 +110,10 @@ impl Session {
                                 u.prefs = None;
                             }
                             st.results.extend(u.result.clone());
+                            // the same one comes again with every new connection
+                            if let Some(text) = u.catalogue.take().filter(|t| t != catalogue().text) {
+                                set_catalogue(Catalogue::read(text));
+                            }
                             u.keep_actions(st.update.take());
                             st.update = Some(u);
                         }
@@ -224,6 +229,25 @@ impl Session {
         // like the demo parameters: not back to the old ones until the desktop app's answer
         if let Some(u) = self.state.borrow_mut().update.as_mut() {
             u.prefs = Some(prefs);
+        }
+    }
+
+    pub fn blueprints(&self) -> Collection {
+        self.state.borrow().update.as_ref().and_then(|u| u.blueprints.clone()).unwrap_or_default()
+    }
+
+    pub fn mark_blueprint(&self, name: &str, on: bool) {
+        self.send(Command { blueprint: Some(name.into()), marked: on, ..Default::default() });
+        // shows at once, like the settings
+        if let Some(b) = self.state.borrow_mut().update.as_mut().and_then(|u| u.blueprints.as_mut()) {
+            b.mark(name, on);
+        }
+    }
+
+    pub fn plan_blueprint(&self, name: &str, count: u32) {
+        self.send(Command { blueprint: Some(name.into()), planned: Some(count), ..Default::default() });
+        if let Some(b) = self.state.borrow_mut().update.as_mut().and_then(|u| u.blueprints.as_mut()) {
+            b.set_planned(name, count);
         }
     }
 

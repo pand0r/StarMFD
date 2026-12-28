@@ -124,7 +124,7 @@ impl Skin for Livery {
                     ("Intoxication", 1), ("Location", 2),
                 ]),
                 keys(1, 76.0, 100.0, &[("Contract", 1)]),
-                keys(5, 62.0, 92.0, &[("mobiGlas", 1), ("Starmap", 1), ("Flashlight", 1), ("Helmet on/off", 1), ("Wipe visor", 1)]),
+                keys(5, 62.0, 92.0, &[("mobiGlas", 1), ("Starmap", 1), ("Flashlight", 1), ("Helmet", 1), ("Wipe visor", 1)]),
             ],
             PageId::Social => {
                 let favs: Vec<_> = page.tiles[..page.favs].iter().map(|t| (t.label, 1)).collect();
@@ -153,7 +153,7 @@ impl Skin for Livery {
                 hero(&["Log"], 260.0),
             ],
             PageId::Mission => vec![hero(&["Contract", "Objective", "Client", "Time left", "Objectives"], 330.0)],
-            PageId::Debug | PageId::Status => vec![],
+            PageId::Debug | PageId::Status | PageId::Blueprints => vec![],
         };
         let rest = match page.id {
             PageId::Social => (if low { 4 } else { 6 }, 74.0, 130.0),
@@ -244,11 +244,12 @@ impl Skin for Livery {
             _ => {
                 let ink = paint(p, t, th);
                 let k = (t.rect.height() / 74.0).clamp(0.8, 1.35);
-                if t.rect.height() >= 100.0 && t.action.is_some() && !t.value.contains('\n') {
+                if t.rect.height() >= 100.0 && t.action.is_some() && !t.card && !t.value.contains('\n') {
                     poster(p, t, &ink, th);
                 } else {
                     parts::key(p, t, t.rect.shrink2(vec2(12.0, 5.0)), &ink, 15.0 * k, 28.0 * k, th);
                 }
+                parts::level(p, t, th.primary);
                 if t.fav {
                     star(p, t.rect.right_top() + vec2(-14.0, 14.0), 7.0, ink.value);
                 }
@@ -282,7 +283,7 @@ fn paint(p: &Painter, t: &TileView, th: &Theme) -> Ink {
     let r = t.rect;
     if t.action.is_none() {
         p.rect_filled(r, 0.0, th.panel);
-        return Ink { label: th.ink, value: th.text, icon: Color32::TRANSPARENT, glow: Color32::TRANSPARENT };
+        return Ink { label: th.ink, value: th.text, icon: if t.ring.is_some() { th.primary } else { Color32::TRANSPARENT }, glow: Color32::TRANSPARENT };
     }
     let (fill, col) = if t.busy.is_some() || t.ignition.is_some() {
         (th.warn, over_warn(th))

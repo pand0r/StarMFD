@@ -20,6 +20,10 @@ Barlow Semi Condensed, Doto and National Park under the SIL Open Font License
 1.1 (assets/fonts/OFL.txt, also LICENSES/OFL-1.1.txt). The fonts are embedded
 in the exe and the web client.
 
+Names, materials and contracts of the game are not part of StarMFD: it reads
+them from the player's own installation, on the player's PC. assets/sample.tsv
+holds made-up examples.
+
 Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of
 Cloud Imperium Games. StarMFD is unofficial and independent. It is neither
 endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.

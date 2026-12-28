@@ -10,7 +10,7 @@ use crate::theme::{legible, Theme};
 /// Text that steps back (`a` = how strong), still readable on the sheet, which some skins have light.
 fn quiet(th: &Theme, a: f32) -> Color32 {
     let ground = th.bg.lerp_to_gamma(th.panel, 0.5);
-    legible(ground.lerp_to_gamma(th.text, a), th.text, &[ground, th.bg], 4.6)
+    legible(ground.lerp_to_gamma(th.text, a), th.text, &[ground, th.bg], 5.0)
 }
 
 /// Background of the settings sheet: opaque panel, the skin's pattern, glowing left edge with accent ticks.

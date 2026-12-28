@@ -9,8 +9,9 @@ use eframe::egui::{text::LayoutJob, Align, Align2, Color32, FontId, Galley, Mesh
 use super::layout::{group, Block};
 use super::Alarm;
 use crate::i18n::tr;
+use crate::icons;
 use crate::readings::Data;
-use crate::paint::{display, ease, fitted, font, left_of, steady, text_in, MIN_TEXT};
+use crate::paint::{display, ease, fitted, font, icon, left_of, steady, text_in, MIN_TEXT};
 use crate::theme::{Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
 
@@ -201,7 +202,7 @@ pub struct Ink {
 /// `small` and `big` are type sizes; both shrink together when `r` is low.
 pub fn key(p: &Painter, t: &TileView, r: Rect, ink: &Ink, small: f32, big: f32, th: &Theme) {
     let has_icon = t.icon.is_some() && ink.icon != Color32::TRANSPARENT;
-    let side = (big * 1.55).min(r.height()).min(44.0);
+    let side = if t.ring.is_some() { (r.height() * 0.9).min(r.width() * 0.4) } else { (big * 1.55).min(r.height()).min(44.0) };
     // narrow keys do without the icon rather than without a readable name
     let pic = has_icon && r.width() > side + big * 3.2;
     if t.look == Look::Button {
@@ -262,6 +263,14 @@ pub fn key(p: &Painter, t: &TileView, r: Rect, ink: &Ink, small: f32, big: f32, 
         text_in(p, pos2(text.left(), y), Align2::LEFT_TOP, line, small, text.width(), font, ink.label);
         y += step;
     }
+}
+
+/// A tile's share of something as a bar along its lower edge.
+pub fn level(p: &Painter, t: &TileView, col: Color32) {
+    let Some(v) = t.level else { return };
+    let r = Rect::from_min_max(pos2(t.rect.left() + 12.0, t.rect.bottom() - 13.0), t.rect.max - vec2(12.0, 9.0));
+    p.rect_filled(r, 1.0, col.gamma_multiply(0.22));
+    p.rect_filled(r.with_max_x(r.left() + r.width() * v), 1.0, col);
 }
 
 /// How much larger than normal a key's type may be. A state fills a tall key better than a name with its icon.
@@ -460,12 +469,21 @@ pub fn alarm_middle(r: Rect, main: Rect) -> Rect {
     r.shrink2(vec2(r.right() - main.right(), 0.0))
 }
 
-/// The alarm's word in the middle of `r`, with arrows running towards it from both sides.
+/// The alarm's word in the middle of `r`, with arrows running towards it from both sides. With a
+/// hint it is the helmet's: that stands above the word, the hint below.
 pub fn call(p: &Painter, r: Rect, a: &Alarm, size: f32, col: Color32) {
     // where it is tight, rather a larger word than more arrows
-    let share = if r.width() < 400.0 { 0.62 } else { 0.52 };
-    let size = fitted(p, a.word, size, r.width() * share, display);
+    let helmet = !a.hint.is_empty();
+    let share = if helmet || r.width() < 400.0 { 0.62 } else { 0.52 };
+    let size = fitted(p, a.word, if helmet { size.min(r.height() * 0.24) } else { size }, r.width() * share, display);
+    // helmet, word and hint together stand in the middle
+    let r = if helmet { r.translate(vec2(0.0, size * 0.45)) } else { r };
     let half = p.text(r.center(), Align2::CENTER_CENTER, a.word, display(size), col).width() / 2.0;
+    if helmet {
+        let at = Rect::from_center_size(r.center() - vec2(0.0, size * 1.3), Vec2::splat((size * 1.5).round()));
+        icon(p, icons::helmet(), at.size(), at, col);
+        text_in(p, r.center() + vec2(0.0, size * 0.9), Align2::CENTER_CENTER, a.hint, size * 0.45, r.width() * 0.86, display, col);
+    }
     let h = size * 0.56;
     let (w, step, near) = (h * 0.3, h * 0.58, half + size * 0.4);
     let n = ((r.width() / 2.0 - near - h * 0.7) / step).floor().clamp(0.0, 4.0) as usize;

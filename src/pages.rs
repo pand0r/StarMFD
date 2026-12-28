@@ -6,8 +6,8 @@ use crate::proto::v1::{
     VehicleMasterMode, VehiclePowerState, VehicleState, VehicleType, WeaponsFrame,
 };
 
-use crate::context::Frame;
-use crate::stats;
+use crate::context::{self, Context, Frame};
+use crate::stats::{self, Helmet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PageId {
@@ -23,6 +23,7 @@ pub enum PageId {
     Salvage,
     Scanning,
     Log,
+    Blueprints,
     Mission,
     Debug,
 }
@@ -42,6 +43,7 @@ impl PageId {
             PageId::Salvage => "Salvage",
             PageId::Scanning => "Scan",
             PageId::Log => "Log",
+            PageId::Blueprints => "Blueprints",
             PageId::Mission => "Contract",
             PageId::Debug => "Debug",
         }
@@ -301,12 +303,25 @@ pub fn hit(f: &Frame) -> bool {
 // shortcut: a guess, untested in the game.
 const LOW_O2: f32 = 0.75;
 
-/// Dangers worth a word on every page, most urgent first (status bar). The game reports no helmet
-/// state, so missing air shows only once the blood oxygen drops.
+/// Where the helmet is, `None` as long as the game's log has not told (`gamelog.rs`).
+fn helmet() -> Option<Helmet> {
+    stats::with(|s| s.helmet).and_then(|h| Helmet::try_from(h).ok())
+}
+/// Nothing to breathe around the player, and the helmet is not on the head.
+pub fn exposed(f: &Frame) -> bool {
+    !matches!(context::context(Some(f)), Context::Offline | Context::Menu)
+        && helmet().is_some_and(|h| h != Helmet::On)
+        && actor(f).and_then(|a| a.environment.as_ref()).is_some_and(|e| !e.breathable_atmosphere)
+}
+
+/// Dangers worth a word on every page, most urgent first (status bar).
 pub fn alerts(f: &Frame) -> Vec<&'static str> {
     let mut v = Vec::new();
     if missile(f) {
         v.push("MISSILE");
+    }
+    if exposed(f) {
+        v.push("NO HELMET");
     }
     if stall(f) {
         v.push("STALL");
@@ -645,7 +660,19 @@ fn self_page() -> Vec<Tile> {
         button("mobiGlas", "mobiglas"),
         button("Starmap", "v_starmap"),
         button("Flashlight", "toggle_flashlight"),
-        button("Helmet on/off", "toggleEquipHelmet"),
+        t(
+            "Helmet",
+            Kind::Mode(|_| {
+                let place = match helmet()? {
+                    Helmet::On => "Worn",
+                    Helmet::Hand => "In hand",
+                    Helmet::Hip => "On hip",
+                    Helmet::Off => "None",
+                };
+                Some((place.into(), false))
+            }),
+            Some("toggleEquipHelmet"),
+        ),
         button("Wipe visor", "visor_wipe"),
     ]
 }
@@ -789,7 +816,8 @@ fn debug_page() -> Vec<Tile> {
 
 pub fn tiles(page: PageId) -> Vec<Tile> {
     match page {
-        PageId::Status => vec![],
+        // the BLUEPRINTS page draws itself (`ui/browse.rs`)
+        PageId::Status | PageId::Blueprints => vec![],
         PageId::SelfPage => self_page(),
         PageId::Social => social(),
         PageId::Pilot => pilot(),
@@ -927,6 +955,27 @@ mod tests {
         assert_eq!((missile(&f), hit(&f)), (false, true));
         assert!(alerts(&f).is_empty());
         assert!(!missile(&Frame::default()) && !hit(&with(A::Unspecified, A::Unspecified)));
+    }
+
+    #[test]
+    fn no_helmet_is_a_danger_only_without_air_and_when_known() {
+        use crate::context::tests::frame;
+        use crate::proto::v1::{ActorCrewRole, ActorEnvironment, ActorLocomotionState};
+        let at = |helmet: Option<Helmet>, breathable_atmosphere: bool| {
+            stats::set(stats::Stats { helmet: helmet.map(|h| h as i32), ..Default::default() });
+            let mut f = frame(ActorLocomotionState::OnFoot, ActorCrewRole::Unspecified, None);
+            f.actor.as_mut().unwrap().environment = Some(ActorEnvironment { breathable_atmosphere, ..Default::default() });
+            (exposed(&f), alerts(&f).contains(&"NO HELMET"))
+        };
+        for h in [Helmet::Off, Helmet::Hand, Helmet::Hip] {
+            assert_eq!(at(Some(h), false), (true, true), "{h:?}");
+            assert_eq!(at(Some(h), true), (false, false), "{h:?}");
+        }
+        assert_eq!(at(Some(Helmet::On), false), (false, false));
+        assert_eq!(at(None, false), (false, false), "the log has not told yet");
+        at(Some(Helmet::Off), false);
+        assert!(!exposed(&Frame::default()), "the main menu has no air either");
+        stats::set(Default::default());
     }
 
     #[test]

@@ -5,12 +5,17 @@
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::epaint::ClippedShape;
-use eframe::egui::{self, Color32, FontId, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Color32, FontId, ImageSource, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 #[cfg(not(target_arch = "wasm32"))]
 use sc_telemetry_client::{ConnectionStatus, Passphrase, PASSPHRASE_HINT};
 use crate::proto::v1::{ActorLocomotionState, GameState};
 
+use crate::blueprints::{catalogue, Collection};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::blueprints::{set_catalogue, Catalogue};
 use crate::context::{self, Context, Frame};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::gametext::{self, Job, Texts};
 use crate::controls::{caption, choices, section, segmented, sheet_bg, sheet_header, sheet_style, toggle};
 use crate::debug::{Level, Monitor};
 use crate::i18n::{self, tr};
@@ -18,7 +23,7 @@ use crate::demo::Scenario;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::demo::Sim;
 use crate::pages::{self, PageId};
-use crate::paint::{display, ease, glow_arc, outline, plate};
+use crate::paint::{display, ease, glow_arc, outline, plate, text_in};
 use crate::readings::Data;
 use crate::skin::{self, Alarm, Page, Skin, Tab};
 use crate::stats;
@@ -35,6 +40,9 @@ use crate::theme::{self, Fader, Theme};
 use crate::wire::Prefs;
 use crate::tiles::{ack_label, answered, long_presses, Deck};
 
+mod browse;
+use browse::{Browse, Change};
+
 /// Minimum panel width before another MFD panel is added side by side.
 const PANEL_MIN_W: f32 = 480.0;
 const BAR_H: f32 = 44.0;
@@ -47,6 +55,8 @@ const STALE_AFTER: f64 = 5.0;
 const TOAST_TIME: f64 = 4.0;
 /// Seconds the missile band outlasts its lamp, so a lamp that flickers does not make it jump.
 const MISSILE_HOLD: f64 = 1.0;
+/// Seconds without helmet and air before the warning: the way through an airlock may flicker.
+const EXPOSED_AFTER: f64 = 0.5;
 /// Seconds a hit lights up.
 const HIT_TIME: f64 = 1.4;
 
@@ -63,6 +73,8 @@ pub struct Options {
 #[derive(Default)]
 struct PanelState {
     chosen: std::collections::HashMap<(Context, PageId), PageId>,
+    /// Where the BLUEPRINTS and the CONTRACT page stand.
+    browse: [Browse; 2],
     /// Only for a skin that turns its pages (`Skin::turn_time`).
     shown: Option<Shown>,
     turn: Option<Turn>,
@@ -126,6 +138,25 @@ impl Threat {
     }
 }
 
+/// No helmet where there is no air.
+#[derive(Default)]
+struct Exposure {
+    since: Option<f64>,
+    /// The player tapped the warning away; it is back the next time.
+    seen: bool,
+}
+
+impl Exposure {
+    /// Whether the warning is up.
+    fn update(&mut self, exposed: bool, now: f64) -> bool {
+        if !exposed {
+            *self = Self::default();
+            return false;
+        }
+        now - *self.since.get_or_insert(now) >= EXPOSED_AFTER && !self.seen
+    }
+}
+
 /// What a panel painted in the last frame: the tabs, then from `body` on the page.
 struct Shown {
     page: PageId,
@@ -167,6 +198,7 @@ pub struct App {
     /// Log revision already looked at for `toast`; `None` while no frames arrive (see `news`).
     seen_log: Option<u32>,
     threat: Threat,
+    exposure: Exposure,
     /// What the pages show in this frame, for the missile band (`warn`).
     shown: std::cell::RefCell<OnScreen>,
     /// Newest frame sequence number and when it changed, for STALE.
@@ -201,6 +233,21 @@ struct Host {
     web_error: Option<String>,
     /// The settings all devices share, for the web server.
     prefs: tokio::sync::watch::Sender<Prefs>,
+    /// The player's blueprints; a sample in demo mode.
+    blueprints: tokio::sync::watch::Sender<Collection>,
+    /// The real ones while the demo shows its sample.
+    kept: Option<Collection>,
+    /// The catalogue made from the game on this PC, or why there is none yet.
+    catalogue: Result<&'static Catalogue, String>,
+    /// Brings it from the thread that makes it; closed once that is done.
+    making: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// The game was connected at the last look.
+    linked: bool,
+    /// The contract texts in the game itself, and what goes into them.
+    texts: Texts,
+    text_options: gametext::Options,
+    /// The settings were open in the last frame: how the texts stand is looked up when they open.
+    sheet_open: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -238,23 +285,100 @@ impl Host {
             web: None,
             web_error: None,
             prefs: tokio::sync::watch::Sender::new(prefs),
+            blueprints: tokio::sync::watch::Sender::new(Collection::from_text(&get("blueprints").unwrap_or_default())),
+            kept: None,
+            catalogue: if cfg!(test) { Ok(catalogue()) } else { Err(catalogue().note.into()) },
+            making: None,
+            linked: false,
+            // one folder for all profiles: they share the game
+            texts: Texts::new(eframe::storage_dir("StarMFD").map(|d| d.join("texts"))),
+            text_options: gametext::Options::without(&get("texts_off").unwrap_or_default()),
+            sheet_open: false,
         };
+        // after a patch the game's texts have to be written again; tests leave the game alone
+        if !cfg!(test) {
+            host.text_job(Job::Look);
+            host.make_catalogue();
+        }
         let session = host.connect();
         host.start_web(&session);
         (host, session)
     }
 
+    /// Looks whether the game is another than the catalogue is for, and makes a new one then: some
+    /// seconds of work in the background, else nothing.
+    fn make_catalogue(&mut self) {
+        let Some(kept) = eframe::storage_dir("StarMFD").map(|d| d.join("catalogue.tsv")).filter(|_| self.making.is_none()) else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        self.making = Some(rx);
+        std::thread::spawn(move || {
+            let game = crate::gamelog::game_dir().ok_or_else(|| tr("No game found").to_string());
+            let _ = tx.send(game.and_then(|g| crate::gamedata::load(&g, &kept)));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Takes over a catalogue that is ready. Call it from `App::logic`.
+    fn take_catalogue(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let made = match self.making.as_ref().map(|rx| rx.try_recv()) {
+            None | Some(Err(TryRecvError::Empty)) => return,
+            Some(Ok(made)) => made,
+            Some(Err(TryRecvError::Disconnected)) => Err(tr("Data.p4k is not laid out as expected").into()),
+        };
+        self.making = None;
+        match (made, &self.catalogue) {
+            (Ok(text), Ok(old)) if text == old.text => return,
+            // the one for the game before the patch is better than none
+            (Err(_), Ok(_)) => return,
+            (Ok(text), _) => self.catalogue = Ok(Catalogue::read(text)),
+            (Err(e), _) => self.catalogue = Err(e),
+        }
+        self.show_catalogue();
+    }
+
+    /// The game's, also in the demo; without a game the demo has made-up things to show.
+    fn show_catalogue(&mut self) {
+        set_catalogue(match &self.catalogue {
+            Ok(c) => c,
+            Err(_) if self.demo => Catalogue::sample(),
+            Err(e) => Catalogue::none(e),
+        });
+        if self.kept.is_some() {
+            self.blueprints.send_replace(Collection::demo());
+        }
+    }
+
+    /// The player's own blueprints, also in demo mode.
+    fn real_marks(&self) -> Vec<bool> {
+        self.kept.as_ref().map_or_else(|| self.blueprints.borrow().marks(), Collection::marks)
+    }
+
+    fn text_job(&self, job: Job) {
+        let ctx = self.ctx.clone();
+        self.texts.start(job, self.real_marks(), move || ctx.request_repaint());
+    }
+
     /// A new session for the current settings.
     fn connect(&mut self) -> Session {
         self.pass_error = None;
+        self.show_catalogue();
         if self.demo {
+            if self.kept.is_none() {
+                self.kept = Some(self.blueprints.send_replace(Collection::demo()));
+            }
             return Session::demo(self.rt.handle(), Arc::clone(&self.sim));
         }
         let pass = Passphrase::parse(&self.passphrase).unwrap_or_else(|e| {
             self.pass_error = Some(e.to_string());
             None
         });
-        Session::live(self.rt.handle(), self.addr.trim(), pass)
+        if let Some(real) = self.kept.take() {
+            self.blueprints.send_replace(real);
+        }
+        let since = self.blueprints.borrow().since.clone();
+        Session::live(self.rt.handle(), self.addr.trim(), pass, since)
     }
 
     /// (Re)starts or stops the web server to match `web_on`.
@@ -262,7 +386,7 @@ impl Host {
         self.web = None; // frees the port first
         self.web_error = None;
         if self.web_on {
-            match web::Server::start(self.rt.handle(), self.web_token.clone(), session.link(), self.prefs.clone(), self.ctx.clone()) {
+            match web::Server::start(self.rt.handle(), self.web_token.clone(), session.link(), self.prefs.clone(), self.blueprints.clone(), self.ctx.clone()) {
                 Ok(s) => self.web = Some(s),
                 Err(e) => self.web_error = Some(format!("Port {}: {e}", web::PORT)),
             }
@@ -318,6 +442,7 @@ impl App {
             toast: None,
             seen_log: None,
             threat: Threat::default(),
+            exposure: Exposure::default(),
             shown: Default::default(),
             seq: (None, 0.0),
             show_debug: prefs.debug,
@@ -350,6 +475,29 @@ impl App {
         }
         #[cfg(target_arch = "wasm32")]
         self.session.set_demo(on);
+    }
+
+    fn blueprints(&self) -> Collection {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.host.blueprints.borrow().clone();
+        #[cfg(target_arch = "wasm32")]
+        self.session.blueprints()
+    }
+
+    fn mark_blueprint(&self, i: usize, on: bool) {
+        let name = catalogue().blueprints[i].name;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.host.blueprints.send_modify(|b| b.mark(name, on));
+        #[cfg(target_arch = "wasm32")]
+        self.session.mark_blueprint(name, on);
+    }
+
+    fn plan_blueprint(&self, i: usize, count: u32) {
+        let name = catalogue().blueprints[i].name;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.host.blueprints.send_modify(|b| b.set_planned(name, count));
+        #[cfg(target_arch = "wasm32")]
+        self.session.plan_blueprint(name, count);
     }
 
     /// The shared settings as they are here.
@@ -451,6 +599,8 @@ impl eframe::App for App {
             storage.set_string("updates", flag(h.check_updates));
             storage.set_string("web", flag(h.web_on));
             storage.set_string("web_token", h.web_token.clone());
+            storage.set_string("texts_off", h.text_options.off());
+            storage.set_string("blueprints", h.kept.as_ref().map_or_else(|| h.blueprints.borrow().to_text(), |c| c.to_text()));
         }
     }
 
@@ -476,6 +626,16 @@ impl eframe::App for App {
                     self.set_demo(on);
                 }
             }
+            self.host.take_catalogue();
+            let linked = !self.host.demo && matches!(self.session.status(), ConnectionStatus::Connected);
+            if linked && !std::mem::replace(&mut self.host.linked, linked) {
+                // StarMFD may have been running since before a patch
+                self.host.make_catalogue();
+            }
+            self.host.linked = linked;
+            // what the game's log says the player received
+            let finds = self.session.finds.borrow().clone();
+            self.host.blueprints.send_if_modified(|b| b.absorb(&finds));
             // minimized, no `ui()` asks for the next run: twice per report of the server (one a second)
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -644,18 +804,30 @@ impl App {
     }
 
     /// A missile on its way: a band over the status bar and the keys above it, never over an
-    /// instrument. A tap puts it away, the status bar goes on blinking. A hit: a short flash.
+    /// instrument. A hit: a short flash. No helmet where there is no air: the whole window, or what
+    /// a missile leaves of it. A tap puts a warning away, the status bar goes on blinking.
     fn warn(&mut self, ctx: &egui::Context, th: &Theme, frame: Option<&Frame>, now: f64) {
         self.threat.update(frame.is_some_and(pages::missile), frame.is_some_and(pages::hit), now);
         let window = ctx.content_rect();
         let band = self.shown.take().band(window);
         let incoming = self.threat.incoming(now) && !self.threat.seen;
+        // DEAD and DOWNED have the window to themselves
+        let up = !self.session.died() && !self.session.downed();
+        if self.exposure.update(up && frame.is_some_and(pages::exposed), now) {
+            let id = egui::Id::unique("helmet");
+            let r = if incoming { window.with_max_y(band.top()) } else { window };
+            let tap = egui::Area::new(id).order(egui::Order::Middle).fixed_pos(r.min).constrain(false).show(ctx, |ui| ui.allocate_rect(r, Sense::click()));
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, id));
+            self.skin.missile(&p, r, r, &Alarm { word: tr("NO HELMET"), hint: tr("No breathable air"), counters: &[], now }, th);
+            self.exposure.seen = tap.inner.clicked();
+            ctx.request_repaint();
+        }
         if incoming {
             let id = egui::Id::unique("missile");
             let tap = egui::Area::new(id).order(egui::Order::Middle).fixed_pos(band.min).constrain(false).show(ctx, |ui| ui.allocate_rect(band, Sense::click()));
             let counters = frame.map(|f| Data::new(f, ctx, &self.monitor, now, false).counters()).unwrap_or_default();
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, id));
-            self.skin.missile(&p, window, band, &Alarm { word: tr("MISSILE"), counters: &counters, now }, th);
+            self.skin.missile(&p, window, band, &Alarm { word: tr("MISSILE"), hint: "", counters: &counters, now }, th);
             self.threat.seen = tap.inner.clicked();
             ctx.request_repaint();
         }
@@ -736,6 +908,14 @@ impl App {
                             self.notice = Some((format!("{}\n{ACTIONS_CFG}", tr(ACTIONS_HINT)), resp.rect.left(), now));
                         }
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if matches!(self.host.texts.now().status, Some(gametext::Status::Written { patched: true, .. })) {
+                        ui.separator();
+                        let text = egui::RichText::new(th.word(tr("Game texts out of date"))).strong().color(th.warn);
+                        if ui.add(egui::Label::new(text).sense(Sense::click())).clicked() {
+                            self.show_settings = true;
+                        }
+                    }
                     if !alerts.is_empty() {
                         ui.separator();
                         let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
@@ -770,6 +950,54 @@ impl App {
                     });
                 });
             });
+    }
+
+    /// What StarMFD adds to the contract texts in the game, and the buttons that write and undo it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn game_texts(&mut self, ui: &mut Ui, th: &Theme) {
+        use gametext::{Options, Status};
+        let h = &mut self.host;
+        caption(ui, th, tr("Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder, only when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced."));
+        for (_, name, hint, at) in Options::ALL {
+            toggle(ui, th, at(&mut h.text_options), tr(name), Some(tr(hint)));
+        }
+        let now = h.texts.now();
+        let Some(status) = now.status else {
+            caption(ui, th, tr(if now.busy { "Looking for the game …" } else { "No game found" }));
+            return;
+        };
+        // what goes into the texts is not known yet
+        if let Err(e) = &h.catalogue {
+            caption(ui, th, tr(e));
+            return;
+        }
+        ui.add_space(4.0);
+        let up_to_date = Status::Written { made_with: gametext::fingerprint(catalogue(), h.text_options, &h.real_marks()), patched: false };
+        let state = match &status {
+            _ if now.busy => "One moment …",
+            Status::Untouched => "Not written yet",
+            Status::Written { patched: true, .. } => "The game has been updated: write the texts again",
+            s if *s == up_to_date => "Written and up to date",
+            Status::Written { .. } => "Your blueprints or these settings have changed: write the texts again",
+        };
+        caption(ui, th, tr(state));
+        if let Some(game) = &now.game {
+            caption(ui, th, &game.display().to_string());
+        }
+        ui.horizontal_wrapped(|ui| {
+            let size = display(self.skin.type_size() - 1.0);
+            if h.text_options != Options::from_text("") && bar_button(ui, self.skin, th, &th.word(tr("Write into the game")), size.clone(), !now.busy && status != up_to_date).clicked() {
+                h.text_job(Job::Write(h.text_options));
+            }
+            if status != Status::Untouched && bar_button(ui, self.skin, th, &th.word(tr("Restore the original")), size, false).clicked() {
+                h.text_job(Job::Restore);
+            }
+        });
+        match &now.result {
+            Some(Ok(done)) => caption(ui, th, tr(done)),
+            Some(Err(e)) => drop(ui.label(egui::RichText::new(e).color(th.alert))),
+            None => {}
+        }
     }
 
     /// Fullscreen and self-update; the web client has neither.
@@ -910,6 +1138,10 @@ impl App {
             row.push(Tab { rect: r, text: tr(p.title(frame)).to_string(), on: ctx.animate_bool_with_time(tab_id.with("on"), *p == page, 0.25) });
             if resp.clicked() {
                 self.panels[i].chosen.insert(key, *p);
+                // the tab of the open page leads back to its start
+                if *p == page {
+                    self.panels[i].browse = Default::default();
+                }
             }
         }
         let active = pages.iter().position(|p| *p == page).unwrap_or(0) as f32;
@@ -921,12 +1153,22 @@ impl App {
         let paused = frame.and_then(|f| f.game.as_ref()).is_some_and(|g| g.menu_open);
         let dim = stale || paused || frame.is_none();
         let mut start_demo = false;
+        let mut change = None;
+        let lookup = [PageId::Blueprints, PageId::Mission].iter().position(|p| *p == page);
+        let mut nav = lookup.map(|k| std::mem::take(&mut self.panels[i].browse[k])).unwrap_or_default();
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
             if page == PageId::Status {
                 start_demo = self.status_page(ui, th, frame);
             } else {
-                let out = egui::ScrollArea::vertical().id_salt(("scroll", i)).show(ui, |ui| {
-                    self.page(ui, page, th, frame, dim, now, body.height());
+                let out = egui::ScrollArea::vertical().id_salt(("scroll", i, lookup, nav.key())).show(ui, |ui| {
+                    if lookup.is_none() {
+                        self.page(ui, page, th, frame, dim, now, body.height());
+                        return;
+                    }
+                    if page == PageId::Mission && nav.at_start() && frame.is_some_and(|f| pages::contract(f).is_some()) {
+                        self.page(ui, page, th, frame, dim, now, body.height() * 0.36);
+                    }
+                    change = self.browse(ui, &mut nav, page, th, frame, dim, now, body.height());
                 });
                 if dim {
                     self.skin.veil(ui.painter(), body, th);
@@ -935,6 +1177,14 @@ impl App {
                 scroll_hint(ui.painter(), body, th, out.state.clamped_offset().y > 1.0, below > 1.0);
             }
         });
+        if let Some(k) = lookup {
+            self.panels[i].browse[k] = nav;
+        }
+        match change {
+            Some(Change::Own(blueprint, on)) => self.mark_blueprint(blueprint, on),
+            Some(Change::Plan(blueprint, count)) => self.plan_blueprint(blueprint, count),
+            None => {}
+        }
         if start_demo {
             self.set_demo(true);
         }
@@ -1064,6 +1314,10 @@ impl App {
 
     /// Settings as a side sheet that slides in from the right over a dimmed backdrop.
     fn settings(&mut self, ctx: &egui::Context, th: &Theme) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::mem::replace(&mut self.host.sheet_open, self.show_settings) != self.show_settings && self.show_settings && !cfg!(test) {
+            self.host.text_job(Job::Look);
+        }
         let k = ease(ctx.animate_bool_with_time(egui::Id::unique("settings_open"), self.show_settings, 0.25));
         if k <= 0.001 {
             return;
@@ -1150,6 +1404,8 @@ impl App {
 
                         #[cfg(not(target_arch = "wasm32"))]
                         {
+                            section(ui, th, tr("Texts in the game"));
+                            self.game_texts(ui, th);
                             section(ui, th, "iPad / Browser");
                             self.web_server(ui, th);
                             let h = &mut self.host;
@@ -1496,6 +1752,18 @@ mod tests {
         assert!(!shown(&t, 20.1) && t.flash(20.1) == Some(0.0));
         t.update(false, true, 20.1 + HIT_TIME);
         assert_eq!(t.flash(20.1 + HIT_TIME), None);
+    }
+
+    #[test]
+    fn the_helmet_warning_waits_a_moment_and_comes_back_after_a_tap_only_anew() {
+        let mut e = Exposure::default();
+        assert!(!e.update(true, 10.0));
+        assert!(!e.update(false, 10.2), "a flicker is no danger");
+        assert!(!e.update(true, 10.3) && !e.update(true, 10.7) && e.update(true, 10.9));
+        e.seen = true;
+        assert!(!e.update(true, 60.0));
+        e.update(false, 61.0);
+        assert!(!e.update(true, 62.0) && e.update(true, 63.0));
     }
 
     #[test]

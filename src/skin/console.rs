@@ -170,7 +170,7 @@ impl Skin for Console {
                     ("Intoxication", 1), ("Location", 2),
                 ]),
                 keys(1, 66.0, 82.0, &[("Contract", 1)]),
-                keys(5, 62.0, 86.0, &[("mobiGlas", 1), ("Starmap", 1), ("Flashlight", 1), ("Helmet on/off", 1), ("Wipe visor", 1)]),
+                keys(5, 62.0, 86.0, &[("mobiGlas", 1), ("Starmap", 1), ("Flashlight", 1), ("Helmet", 1), ("Wipe visor", 1)]),
             ],
             PageId::Social => {
                 let favs: Vec<_> = page.tiles[..page.favs].iter().map(|t| (t.label, 1)).collect();
@@ -192,7 +192,7 @@ impl Skin for Console {
                 hero(&["Log"], 240.0),
             ],
             PageId::Mission => vec![hero(&["Contract", "Objective", "Client", "Time left", "Objectives"], 340.0)],
-            PageId::Debug | PageId::Status => vec![],
+            PageId::Debug | PageId::Status | PageId::Blueprints => vec![],
         };
         let rest = match page.id {
             PageId::Social => (if low { 4 } else { 6 }, 72.0, 110.0),
@@ -307,7 +307,7 @@ impl Skin for Console {
                 p.text(inner.left_top(), Align2::LEFT_TOP, &t.label, font(13.5), FAINT);
                 classic::instrument(w, p, Rect::from_min_max(inner.min + vec2(0.0, 19.0), inner.max), d, &on_glass, t.unit, &t.keys);
             }
-            _ if t.action.is_none() => window(p, t, th),
+            _ if t.action.is_none() && t.ring.is_none() => window(p, t, th),
             _ if t.powered || t.danger => guarded(p, t, th),
             Look::Value if t.switchy => {
                 let power = ["Reactor", "Engines", "Weapons", "Shields", "Power"].contains(&t.key);
@@ -321,6 +321,14 @@ impl Skin for Console {
             }
             Look::Value if t.key == "Master" && r.width() >= 150.0 && r.height() >= 80.0 => knob(p, t, th),
             _ if t.look == Look::Button && r.height() >= 180.0 => push_button(p, t, th),
+            _ if t.card && t.on > 0.0 => {
+                // lit through from behind
+                let top = cap(p, r, 0.25, t.hovered);
+                p.rect_filled(top, 8.0, th.accent.lerp_to_gamma(Color32::WHITE, 0.3 * t.press));
+                let on = Theme::over(th.accent);
+                let k = parts::key_scale(t);
+                parts::key(p, t, top.shrink2(vec2(11.0, 4.0)), &Ink { label: on, value: on, icon: on, glow: on }, 13.0 * k, 17.0 * k, th);
+            }
             _ => {
                 let top = cap(p, r, t.press.max(if t.fav { 0.25 } else { 0.0 }), t.hovered);
                 // a starting ship lights the whole key, from left to right
@@ -329,10 +337,11 @@ impl Skin for Console {
                     p.rect_filled(lit, 8.0, th.accent.gamma_multiply(0.2 + 0.15 * t.blink));
                 }
                 hold_fill(p, &outline(top, Corner::Round(8.0)), t, th);
-                let value = if t.look == Look::Button { LETTER } else { th.accent };
+                let value = if t.look == Look::Button || t.card && t.level.is_none() { LETTER } else { th.accent };
                 let ink = Ink { label: LETTER, value: t.busy.map_or(value, |_| YELLOW), icon: th.accent, glow: Color32::WHITE };
                 let k = parts::key_scale(t);
                 parts::key(p, t, top.shrink2(vec2(11.0, 4.0)), &ink, 13.0 * k, 17.0 * k, &Theme { warn: YELLOW, alert: rgb(0xFF7565), ..*th });
+                parts::level(p, t, th.accent);
                 if t.fav {
                     star(p, top.right_top() + vec2(-12.0, 12.0), 6.0, th.accent);
                 }
@@ -660,7 +669,7 @@ fn rocker(p: &Painter, t: &TileView, th: &Theme) {
 /// The landing gear lever, swinging in its slot: down is down.
 fn lever(p: &Painter, t: &TileView, th: &Theme) {
     let r = t.rect;
-    p.rect_filled(r, 10.0, Color32::BLACK.gamma_multiply(0.1 + 0.06 * t.press));
+    p.rect_filled(r, 10.0, Color32::BLACK.gamma_multiply(0.03 + 0.06 * t.press));
     p.rect_stroke(r, 10.0, Stroke::new(2.0, Color32::BLACK.gamma_multiply(0.28)), StrokeKind::Inside);
     hold_fill(p, &outline(r, Corner::Round(10.0)), t, th);
     let name = words_mid(p, &th.label(&t.label), 14.5, vec2(r.width() - 12.0, 36.0), font, th.text);

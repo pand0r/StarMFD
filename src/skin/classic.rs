@@ -97,13 +97,18 @@ impl Skin for Classic {
 
     fn tabs(&self, p: &Painter, tabs: &[Tab], x: f32, th: &Theme) {
         // one size for all names: the longest sets it
-        let size = tabs.iter().fold(14.0, |size, t| fitted(p, &th.word(&t.text), size, t.rect.width() - 16.0, display));
+        let fits = |most: f32, face| tabs.iter().fold(most, |size, t| fitted(p, &th.word(&t.text), size, t.rect.width() - 16.0, face));
+        // five tabs on a phone: the narrow body font stays readable where the wide one would not
+        let (size, face): (f32, fn(f32) -> FontId) = match fits(14.0, display) {
+            size if size >= MIN_TEXT => (size, display),
+            _ => (fits(15.0, font), font),
+        };
         for t in tabs {
             let fill = th.panel.lerp_to_gamma(th.primary, 0.3 * t.on);
             frame_shape(p, t.rect, th, fill, th.primary.gamma_multiply(0.4 + 0.6 * t.on), t.on);
             // five tabs in a narrow panel (debug page on): the names shrink instead of touching the frame
             let col = th.text.lerp_to_gamma(th.accent, t.on);
-            text_in(p, t.rect.center(), Align2::CENTER_CENTER, &th.word(&t.text), size, t.rect.width() - 16.0, display, col);
+            text_in(p, t.rect.center(), Align2::CENTER_CENTER, &th.word(&t.text), size, t.rect.width() - 16.0, face, col);
         }
         // underline glides to the active tab
         let Some(first) = tabs.first().map(|t| t.rect) else { return };
@@ -151,7 +156,15 @@ impl Skin for Classic {
         let ink = screen_plate(p, r, 18.0, col, 0.55 * beat, th);
         let (main, side) = parts::alarm_parts(r, a, 30.0);
         let middle = parts::alarm_middle(r, main);
-        sweep(p, middle.shrink(3.0), a.now, col);
+        let ink = if a.hint.is_empty() {
+            sweep(p, middle.shrink(3.0), a.now, col);
+            ink
+        } else {
+            // over the whole window beams would run through the word: the plate itself lights up
+            let lit = |k: f32| th.bg.lerp_to_gamma(col, 0.3 + 0.5 * k);
+            p.add(Shape::convex_polygon(outline(r.shrink(5.0), Corner::Chamfer(15.0)), lit(beat), Stroke::NONE));
+            Theme::over(lit(0.78))
+        };
         parts::call(p, middle, a, r.height() * 0.68, ink);
         if let Some(side) = side {
             parts::rounds(p, side.shrink2(vec2(14.0, 4.0)), a, 24.0, ink, Color32::WHITE, th, font);
@@ -284,8 +297,9 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
         }
         Look::Value => {
             // long makers ("Musashi Industrial & Starflight Concern") shrink instead of being cut off
-            text_in(p, inner.left_top(), Align2::LEFT_TOP, &label, small, inner.width(), font, fade(th.primary));
-            if t.switchy || t.busy.is_some() {
+            let lamp = if t.card && t.on > 0.0 { 16.0 } else { 0.0 };
+            text_in(p, inner.left_top(), Align2::LEFT_TOP, &label, small, inner.width() - lamp, font, fade(if lamp > 0.0 { th.text } else { th.primary }));
+            if t.switchy || t.busy.is_some() || t.card && t.on > 0.0 {
                 // status LED: grows a halo when switching on, blinks amber while in between
                 let led = pos2(inner.right() - 5.0, inner.top() + small / 2.0);
                 if t.busy.is_some() {
@@ -299,8 +313,13 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
             }
             let mut value_rect = Rect::from_min_max(pos2(inner.left(), inner.top() + small + 2.0), inner.max);
             if t.icon.is_some() {
-                let side = (value_rect.height() * 0.62).min(value_rect.width() * 0.3).min(44.0);
-                let r = Rect::from_center_size(pos2(value_rect.right() - side / 2.0, value_rect.center().y), vec2(side, side));
+                let mut side = (value_rect.height() * 0.62).min(value_rect.width() * 0.3).min(44.0);
+                let mut mid = value_rect.center().y;
+                if t.ring.is_some() {
+                    side = (inner.height() * 0.9).min(inner.width() * 0.4);
+                    mid = inner.center().y;
+                }
+                let r = Rect::from_center_size(pos2(value_rect.right() - side / 2.0, mid), vec2(side, side));
                 t.paint_icon(ui, r, icon_col.gamma_multiply(0.8), th.accent);
                 value_rect.max.x -= side + 6.0;
             }
@@ -313,7 +332,13 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
                 let lines = text.lines().count().max(1) as f32;
                 let size = ((h * 0.3) / lines.sqrt()).clamp(12.0, 36.0);
                 let area = Rect::from_min_max(pos2(value_rect.left(), value_rect.top() + sub_h), value_rect.max);
-                let g = fit(p, text, size, area, text_col.gamma_multiply(alpha), lines <= 1.0);
+                let g = if t.card {
+                    // names wrap instead of shrinking to one line; only figures stand in the display font
+                    let face = if text.contains(char::is_alphabetic) { font } else { display };
+                    parts::words(p, &text, size.min(26.0), area.size(), face, text_col.gamma_multiply(alpha))
+                } else {
+                    fit(p, text, size, area, text_col.gamma_multiply(alpha), lines <= 1.0)
+                };
                 let top = (value_rect.center().y - (g.size().y + sub_h) / 2.0 + sub_h).max(area.top()) + dy;
                 if let Some(s) = &sub {
                     let col = fade(th.primary).gamma_multiply(0.75 * alpha);
@@ -331,6 +356,7 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
                 }
                 _ => draw(&t.value, 1.0, 0.0),
             }
+            parts::level(p, t, fade(th.primary));
         }
     }
 }

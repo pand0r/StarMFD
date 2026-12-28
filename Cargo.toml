@@ -14,6 +14,7 @@ prost = "0.14"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 axum = { version = "0.8", features = ["ws"] }
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
+ruzstd = "0.8"
 sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
 sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
 self_update = { version = "1.4", default-features = false, features = ["ureq", "rustls", "github", "archive-zip", "compression-zip-deflate", "checksums"] }
@@ -31,3 +32,7 @@ winresource = "0.1"
 
 [dev-dependencies]
 sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4" }
+
+# unpacks hundreds of MB; slow without
+[profile.dev.package.ruzstd]
+opt-level = 3

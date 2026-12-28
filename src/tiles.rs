@@ -4,13 +4,13 @@
 
 use std::cell::RefCell;
 
-use eframe::egui::{self, Color32, Context, Id, ImageSource, Painter, Pos2, Rect, Sense, Ui, emath::GuiRounding as _, vec2};
+use eframe::egui::{self, Color32, Context, Id, ImageSource, Painter, Pos2, Rect, Sense, Stroke, Ui, emath::GuiRounding as _, vec2};
 
 use crate::context::Frame;
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, Kind, PageId, Switch, Tile, Widget, POWER_BUTTONS};
-use crate::paint::{ease, flip, icon, icon_turned};
+use crate::paint::{arc, ease, flip, icon, icon_turned};
 use crate::readings::{hitch_window_id, HITCH_WINDOWS};
 #[cfg(target_arch = "wasm32")]
 use crate::remote::Session;
@@ -92,13 +92,82 @@ pub struct TileView {
     pub keys: PowerKeys,
     /// Height of one grid cell; type sizes follow it, so wide and tall tiles match their neighbours.
     pub unit: f32,
+    /// A card of a list (`ui/browse.rs`): its value is a name that may take several lines, and it is lit
+    /// as a whole while `on`.
+    pub card: bool,
+    /// A share 0..1, as a bar along the lower edge (`parts::level`).
+    pub level: Option<f32>,
+    /// The same as a ring where the icon would be.
+    pub ring: Option<f32>,
 }
 
 impl TileView {
+    /// A card that stands for no tile of the game.
+    pub fn card(rect: Rect, id: Id, label: String, value: String, on: bool, enabled: bool) -> Self {
+        Self {
+            rect,
+            id,
+            look: Look::Value,
+            key: "",
+            label,
+            note: None,
+            sub: None,
+            value,
+            word: false,
+            old: None,
+            since: f32::INFINITY,
+            state: None,
+            switchy: false,
+            on: if on { 1.0 } else { 0.0 },
+            press: 0.0,
+            hovered: false,
+            enabled,
+            busy: None,
+            blink: 0.0,
+            starter: false,
+            ignition: None,
+            powered: false,
+            hold: None,
+            danger: false,
+            fav: false,
+            ripple: None,
+            // the skins tell a key from a reading by it; it is no action of the game
+            action: enabled.then_some("browse"),
+            icon: None,
+            pair: None,
+            gear: None,
+            keys: PowerKeys::default(),
+            unit: rect.height(),
+            card: true,
+            level: None,
+            ring: None,
+        }
+    }
+
+    /// Drawn like the skin's switches instead.
+    pub fn as_switch(&mut self) {
+        (self.card, self.switchy, self.word) = (false, true, true);
+        self.state = Some(Switch::from(self.on > 0.5));
+    }
+
+    /// Shows its level as a ring in the icon's place.
+    pub fn as_ring(&mut self) {
+        self.ring = self.level.take();
+        // keeps the place free
+        self.icon = Some(icons::helmet());
+    }
+
     /// The icon in its current state: doors and lights flip like a card, the gear's arrow turns.
     pub fn paint_icon(&self, p: &Painter, r: Rect, tint: Color32, glow: Color32) {
         // whole pixels keep a resting icon sharp
         let sharp = r.round_to_pixels(p.ctx().pixels_per_point());
+        if let Some(v) = self.ring {
+            let width = r.width() * 0.13;
+            let rad = (r.width().min(r.height()) - width) / 2.0;
+            arc(p, r.center(), rad, -90.0, 270.0, Stroke::new(width, tint.gamma_multiply(0.22)));
+            arc(p, r.center(), rad, -90.0, -90.0 + 360.0 * v, Stroke::new(width, tint));
+            return;
+        }
         if let Some(up) = self.gear {
             let (wheel, arrow) = icons::landing_gear();
             icon(p, wheel, sharp.size(), sharp, tint);
@@ -381,7 +450,7 @@ impl Deck {
         };
         // a switch the game reports no state for (VTOL on some ships) works like a plain button
         let switchy = matches!(t.kind, Kind::Flag(_) | Kind::Switch(_));
-        let stateless = switchy && state.is_none() && action.is_some();
+        let stateless = action.is_some() && (switchy && state.is_none() || matches!(t.kind, Kind::Mode(read) if read(f).is_none()));
         // plain buttons have no state in the game: show at least whether it took the key press
         let ack: Option<(f64, Option<String>)> =
             cur_action.filter(|_| matches!(t.kind, Kind::Button) || stateless).and_then(|a| ctx.data(|d| d.get_temp(ack_id(a))));
@@ -477,6 +546,9 @@ impl Deck {
             }),
             keys: zones.map(|z| self.power_keys(session, ui, id, &z, now)).unwrap_or_default(),
             unit,
+            card: false,
+            level: None,
+            ring: None,
         }
     }
 }

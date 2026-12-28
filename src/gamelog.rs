@@ -1,0 +1,369 @@
+//! Where the helmet is, and which blueprints the player received. The telemetry says neither, but
+//! the game writes a line into its `Game.log` whenever an item changes its place on the character,
+//! and one for every notification. Read only, never sent anywhere but to the player's own iPad.
+
+use std::fs::File;
+use std::io::{Read as _, Seek as _, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use tokio::runtime::Handle;
+use tokio::sync::watch;
+
+use crate::blueprints::Find;
+use crate::stats::Helmet;
+
+const POLL: Duration = Duration::from_millis(250);
+/// Polls between two looks at the launcher's log: the player may start another channel (PTU).
+const LOOK_AGAIN: u32 = 40;
+
+/// Channels that share the player's progress; the blueprints of a test server do not count.
+const REAL: [&str; 2] = ["LIVE", "HOTFIX"];
+
+pub struct Log {
+    /// `None` until a line tells.
+    pub helmet: watch::Receiver<Option<Helmet>>,
+    /// Every blueprint received after the time asked for; the list only grows.
+    pub finds: watch::Receiver<Vec<Find>>,
+}
+
+/// Follows the log of the game the RSI Launcher started last. The logs the game has put aside are
+/// read once, for the blueprints received after `since` (a time stamp of the log, empty for all).
+/// Ends by itself once nobody listens any more.
+pub fn follow(rt: &Handle, since: String) -> Log {
+    let (tx, helmet) = watch::channel(None);
+    let (finds_tx, finds) = watch::channel(Vec::new());
+    rt.spawn(async move {
+        let mut tail = Tail::default();
+        let mut old = None;
+        let (mut started, mut done) = (false, false);
+        let mut found = Vec::new();
+        let mut tick = tokio::time::interval(POLL);
+        let mut n = 0;
+        while !tx.is_closed() {
+            tick.tick().await;
+            if n % LOOK_AGAIN == 0 {
+                let dir = game_dir();
+                if let Some(dir) = dir.clone().filter(|_| !started) {
+                    let since = since.clone();
+                    old = Some(tokio::task::spawn_blocking(move || old_finds(&dir, &since)));
+                    started = true;
+                }
+                tail.open(dir.map(|d| d.join("Game.log")));
+            }
+            n += 1;
+            tail.read();
+            found.extend(tail.finds.drain(..).filter(|f| f.at > since));
+            // the old ones go out first: whoever takes them in notes how far they reach
+            if let Some(task) = old.take_if(|t| t.is_finished()) {
+                found.splice(0..0, task.await.unwrap_or_default());
+                done = true;
+            }
+            if done && !found.is_empty() {
+                finds_tx.send_modify(|f| f.append(&mut found));
+            }
+            tx.send_if_modified(|h| std::mem::replace(h, tail.worn.helmet()) != tail.worn.helmet());
+        }
+    });
+    Log { helmet, finds }
+}
+
+/// Time stamp and name of the blueprint this line says the player received.
+// shortcut: only the English text; a game in another language logs its own (loc key
+// `crafting_hud_notification_received_blueprint`) and its own names. Those are marked by hand.
+fn received(line: &str) -> Option<(&str, &str)> {
+    let what = line.split_once("<SHUDEvent_OnNotification> Added notification \"Received Blueprint: ")?.1;
+    let at = line.strip_prefix('<')?.split_once('>')?.0;
+    Some((at, what.split_once(": \" [")?.0))
+}
+
+/// Blueprints in the logs of earlier starts, on every channel that counts.
+fn old_finds(dir: &Path, since: &str) -> Vec<Find> {
+    let mut logs: Vec<PathBuf> = Vec::new();
+    for channel in REAL.iter().filter_map(|c| Some(dir.parent()?.join(c))) {
+        logs.extend(std::fs::read_dir(channel.join("logbackups")).into_iter().flatten().flatten().map(|e| e.path()));
+        // the log of `dir` itself is followed anyway
+        logs.extend(Some(channel.join("Game.log")).filter(|_| channel != dir));
+    }
+    // a log last written before `since` holds nothing newer
+    logs.retain(|p| p.extension().is_some_and(|e| e == "log") && std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| stamp(t).as_str() >= since));
+    let mut finds = Vec::new();
+    for log in logs {
+        let Ok(bytes) = std::fs::read(log) else { continue };
+        for (at, name) in String::from_utf8_lossy(&bytes).lines().filter_map(received).filter(|(at, _)| *at > since) {
+            finds.push(Find { at: at.into(), name: name.into(), live: false });
+        }
+    }
+    finds
+}
+
+/// A file's time as the log writes it, without the fraction: "2026-12-27T12:13:35".
+fn stamp(t: SystemTime) -> String {
+    let s = t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    // days since 0000-03-01, in eras of 400 years (Howard Hinnant's civil_from_days)
+    let z = s / 86_400 + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", s / 3_600 % 24, s / 60 % 60, s % 60)
+}
+
+/// The folder of the last start in the launcher's log, e.g. `D:\StarCitizen\StarCitizen\LIVE`.
+pub fn game_dir() -> Option<PathBuf> {
+    let log = Path::new(&std::env::var_os("APPDATA")?).join("rsilauncher").join("logs").join("log.log");
+    let started = std::fs::read(log).ok().and_then(|b| last_start(&String::from_utf8_lossy(&b)));
+    // shortcut: a fresh launcher log knows no start yet; then only the default folder is tried.
+    started.or_else(|| Some(PathBuf::from(r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE")))
+}
+
+fn last_start(log: &str) -> Option<PathBuf> {
+    let line = log.lines().rev().find(|l| l.contains("Launching Star Citizen "))?;
+    // a JSON string: every backslash is doubled
+    Some(between(line, " from (", ")\"")?.replace(r"\\", r"\").into())
+}
+
+/// Reads what was added to a log since the last time.
+#[derive(Default)]
+struct Tail {
+    path: Option<PathBuf>,
+    at: u64,
+    /// The beginning of a line that is not finished yet.
+    rest: Vec<u8>,
+    worn: Worn,
+    /// Blueprints since the last look; the caller takes them out.
+    finds: Vec<Find>,
+}
+
+impl Tail {
+    fn open(&mut self, path: Option<PathBuf>) {
+        if path != self.path {
+            *self = Self { path, ..Default::default() };
+        }
+    }
+
+    fn read(&mut self) {
+        // opened anew each time: at its next start the game renames the file and begins another one
+        let Some(mut file) = self.path.as_ref().and_then(|p| File::open(p).ok()) else { return };
+        let len = file.metadata().map_or(0, |m| m.len());
+        if len < self.at {
+            *self = Self { path: self.path.take(), ..Default::default() };
+        }
+        // what the log held before the first look is no news
+        let live = self.at > 0;
+        let real = self.path.as_ref().and_then(|p| p.parent()?.file_name()).is_some_and(|c| REAL.iter().any(|r| c == *r));
+        if len == self.at || file.seek(SeekFrom::Start(self.at)).is_err() {
+            return;
+        }
+        // what an error left unread comes with the next poll
+        self.at += file.read_to_end(&mut self.rest).unwrap_or(0) as u64;
+        let end = self.rest.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        let lines: Vec<u8> = self.rest.drain(..end).collect();
+        for l in String::from_utf8_lossy(&lines).lines() {
+            self.worn.line(l);
+            if let Some((at, name)) = received(l).filter(|_| real) {
+                self.finds.push(Find { at: at.into(), name: name.into(), live });
+            }
+        }
+    }
+}
+
+/// The player's helmet as the lines so far tell it. The game logs only the player's own items
+/// (5.0.4: one name in each of seven logs).
+#[derive(Default)]
+struct Worn {
+    at: Option<Helmet>,
+    /// Id of the helmet `at` is about; another one may be picked up meanwhile.
+    id: String,
+}
+
+impl Worn {
+    fn helmet(&self) -> Option<Helmet> {
+        self.at
+    }
+
+    fn line(&mut self, line: &str) {
+        if line.contains("<AttachmentReceived>") {
+            let Some((item, port)) = between(line, " Attachment[", "]").zip(between(line, " Port[", "]")) else { return };
+            // entity name, class, id
+            let mut item = item.split(", ").skip(1);
+            let (Some(class), Some(id)) = (item.next(), item.next()) else { return };
+            match port {
+                // a new body: what it wears is listed right after it
+                "Body_ItemPort" => self.put(Helmet::Off, ""),
+                // the game's name for an empty head
+                "Armor_Helmet" if class == "Default" => {
+                    if self.at == Some(Helmet::On) {
+                        self.put(Helmet::Off, "");
+                    }
+                }
+                "Armor_Helmet" => self.put(Helmet::On, id),
+                // a second helmet on the hip leaves the one on the head
+                "helmethook_attach" if self.at != Some(Helmet::On) || self.id == id => self.put(Helmet::Hip, id),
+                "weapon_attach_hand_left" | "weapon_attach_hand_right" => {
+                    let bare = matches!(self.at, None | Some(Helmet::Off)) && class.contains("helmet");
+                    if self.id == id || bare {
+                        self.put(Helmet::Hand, id);
+                    }
+                }
+                _ => {}
+            }
+        } else if line.contains("<StoreItem>") && between(line, "' [", "]").is_some_and(|id| id == self.id) {
+            self.put(Helmet::Off, "");
+        }
+    }
+
+    fn put(&mut self, at: Helmet, id: &str) {
+        (self.at, self.id) = (Some(at), id.into());
+    }
+}
+
+fn between<'a>(text: &'a str, from: &str, to: &str) -> Option<&'a str> {
+    let rest = &text[text.find(from)? + from.len()..];
+    Some(&rest[..rest.find(to)?])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As the game writes it (5.0.4).
+    fn attach(class: &str, id: u32, port: &str) -> String {
+        format!("<2026-12-27T09:18:40.631Z> [Notice] <AttachmentReceived> Player[Demo] Attachment[{class}_{id}, {class}, {id}] Status[persistent] Port[{port}] Elapsed[0.402315] [Team_CoreGameplayFeatures][Inventory]\n")
+    }
+    fn store(class: &str, id: u32) -> String {
+        format!("<2026-12-26T19:25:54.854Z> [Notice] <StoreItem> Request[366] store '{class}_{id}' [{id}] by 'Demo' [77] To Inventory[INVALID] Class[{class}] Rank[amt] ItemsCount[4] [Team_CoreGameplayFeatures][Inventory]\n")
+    }
+    const MINE: &str = "sasu_medium_armor_helmet_01_01_19";
+
+    #[test]
+    fn the_helmet_goes_from_head_to_hand_to_hip_and_back() {
+        let mut w = Worn::default();
+        let mut after = |l: String| {
+            w.line(&l);
+            w.helmet()
+        };
+        assert_eq!(after("<x> [Notice] <Something else> Port[Armor_Helmet]".into()), None);
+        assert_eq!(after(attach("body_01_noMagicPocket", 1, "Body_ItemPort")), Some(Helmet::Off));
+        assert_eq!(after(attach(MINE, 8164, "Armor_Helmet")), Some(Helmet::On));
+        assert_eq!(after(attach(MINE, 8164, "weapon_attach_hand_left")), Some(Helmet::Hand));
+        assert_eq!(after(attach(MINE, 8164, "helmethook_attach")), Some(Helmet::Hip));
+        // a gun in the hand is no helmet
+        assert_eq!(after(attach("klwe_pistol_energy_01", 5, "weapon_attach_hand_right")), Some(Helmet::Hip));
+        assert_eq!(after(attach(MINE, 8164, "Armor_Helmet")), Some(Helmet::On));
+        // someone else's helmet, picked up while one's own stays on
+        assert_eq!(after(attach("ksar_armor_light_helmet_01_01_11", 9, "weapon_attach_hand_left")), Some(Helmet::On));
+        assert_eq!(after(attach("ksar_armor_light_helmet_01_01_11", 9, "helmethook_attach")), Some(Helmet::On));
+        assert_eq!(after(store("ksar_armor_light_helmet_01_01_11", 9)), Some(Helmet::On));
+        assert_eq!(after(store(MINE, 8164)), Some(Helmet::Off));
+        // the empty head comes as an item of its own
+        assert_eq!(after(attach("Default", 9658, "Armor_Helmet")), Some(Helmet::Off));
+        assert_eq!(after(attach("ksar_armor_light_helmet_01_01_11", 9, "Armor_Helmet")), Some(Helmet::On));
+        assert_eq!(after(attach("Default", 9659, "Armor_Helmet")), Some(Helmet::Off));
+        // back from the dead in a hospital gown
+        assert_eq!(after(attach(MINE, 8164, "Armor_Helmet")), Some(Helmet::On));
+        assert_eq!(after(attach("body_01_noMagicPocket", 2, "Body_ItemPort")), Some(Helmet::Off));
+    }
+
+    #[test]
+    fn the_log_is_followed_across_half_lines_and_a_new_start() {
+        use std::io::Write as _;
+        let path = std::env::temp_dir().join(format!("starmfd-gamelog-{}.log", std::process::id()));
+        let mut tail = Tail::default();
+        tail.open(Some(path.clone()));
+        tail.read();
+        assert_eq!(tail.worn.helmet(), None, "no log yet");
+        let line = attach(MINE, 8164, "Armor_Helmet");
+        let (a, b) = line.split_at(60);
+        std::fs::write(&path, a).unwrap();
+        tail.read();
+        assert_eq!(tail.worn.helmet(), None);
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b.as_bytes()).unwrap();
+        tail.read();
+        assert_eq!(tail.worn.helmet(), Some(Helmet::On));
+        // the game starts again
+        std::fs::write(&path, "<x> Log started\n").unwrap();
+        tail.read();
+        assert_eq!(tail.worn.helmet(), None);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn blueprints_come_from_old_logs_and_the_running_one() {
+        use std::io::Write as _;
+        let line = |at: &str, text: &str| {
+            format!("<{at}> [Notice] <SHUDEvent_OnNotification> Added notification \"{text}: \" [54] to queue. New queue size: 2, MissionId: [0], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]\n")
+        };
+        let got = line("2026-12-25T09:09:20.376Z", "Received Blueprint: [IND-S2-B-SHLD] Citadel");
+        assert_eq!(received(&got), Some(("2026-12-25T09:09:20.376Z", "[IND-S2-B-SHLD] Citadel")));
+        for no in [line("2026-12-25T09:09:20.376Z", "Contract Accepted:  Received"), got.replace("<SHUDEvent_OnNotification> Added", "<UpdateNotificationItem>")] {
+            assert_eq!(received(&no), None);
+        }
+
+        let root = std::env::temp_dir().join(format!("starmfd-blueprints-{}", std::process::id()));
+        for d in ["LIVE/logbackups", "PTU/logbackups", "HOTFIX"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("LIVE/logbackups/Game 1.log"), &got).unwrap();
+        std::fs::write(root.join("HOTFIX/Game.log"), line("2026-12-26T00:00:00.000Z", "Received Blueprint: Waveshift")).unwrap();
+        std::fs::write(root.join("PTU/logbackups/Game 1.log"), line("2026-12-26T00:00:00.000Z", "Received Blueprint: FR-86")).unwrap();
+        let live = root.join("LIVE");
+        let names = |since: &str| old_finds(&live, since).into_iter().map(|f| f.name).collect::<Vec<_>>();
+        assert_eq!(names(""), ["[IND-S2-B-SHLD] Citadel", "Waveshift"]);
+        assert_eq!(names("2026-12-25T09:09:20.376Z"), ["Waveshift"]);
+        assert_eq!(names("9999"), [""; 0], "files older than that are not even opened");
+
+        for (channel, counts) in [("LIVE", true), ("PTU", false)] {
+            let path = root.join(channel).join("Game.log");
+            std::fs::write(&path, line("2026-12-27T01:00:00.000Z", "Received Blueprint: Agni")).unwrap();
+            let mut tail = Tail::default();
+            tail.open(Some(path.clone()));
+            tail.read();
+            std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(line("2026-12-27T02:00:00.000Z", "Received Blueprint: Bolt").as_bytes()).unwrap();
+            tail.read();
+            let got: Vec<_> = tail.finds.iter().map(|f| (f.name.as_str(), f.live)).collect();
+            assert_eq!(got, if counts { vec![("Agni", false), ("Bolt", true)] } else { vec![] });
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_files_time_reads_like_the_logs() {
+        let at = |s: u64| stamp(SystemTime::UNIX_EPOCH + Duration::from_secs(s));
+        assert_eq!((at(0), at(951_782_400), at(1_798_373_615)), ("1970-01-01T00:00:00".into(), "2000-02-29T00:00:00".into(), "2026-12-27T12:13:35".into()));
+    }
+
+    #[test]
+    fn the_launcher_tells_where_the_game_is() {
+        let log = r#"{ "t":"25", "[main][info] ": "[Launcher::launch] Launching Star Citizen PTU from (C:\\Games\\StarCitizen\\PTU)"  },
+{ "t":"27", "[main][info] ": "[Launcher::launch] Launching Star Citizen LIVE from (D:\\Star Citizen (x86)\\StarCitizen\\LIVE)"  },
+{ "t":"27", "[main][info] ": "something else"  },"#;
+        assert_eq!(last_start(log), Some(PathBuf::from(r"D:\Star Citizen (x86)\StarCitizen\LIVE")));
+        assert_eq!(last_start("nothing"), None);
+    }
+
+    /// `cargo test real_log -- --ignored --nocapture`: every step the newest log of this PC tells.
+    #[test]
+    #[ignore]
+    fn real_log() {
+        let path = game_dir().unwrap().join("Game.log");
+        println!("{}", path.display());
+        let (mut w, mut last) = (Worn::default(), None);
+        for l in String::from_utf8_lossy(&std::fs::read(path).unwrap()).lines() {
+            w.line(l);
+            if w.helmet() != last {
+                last = w.helmet();
+                println!("{} {last:?}", &l[..26]);
+            }
+        }
+        let start = std::time::Instant::now();
+        let mut finds = old_finds(&game_dir().unwrap(), "");
+        finds.sort_by(|a, b| a.at.cmp(&b.at));
+        println!("{} blueprints in the old logs, {:?}", finds.len(), start.elapsed());
+        for f in finds {
+            println!("{} {} {}", f.at, f.name, if crate::blueprints::catalogue().find(&f.name).is_some() { "" } else { "(not in the catalogue)" });
+        }
+    }
+}

@@ -1,5 +1,6 @@
 //! What the desktop app and the web client (iPad) send each other over the WebSocket.
 
+use crate::blueprints::Collection;
 use crate::proto::v1::{TelemetryStreamResponse, TriggerableAction};
 
 /// Both sides are built from the same source, so a different version means an old page in the browser.
@@ -73,6 +74,12 @@ pub struct Update {
     /// Sent first and after every change on any device; without them the last ones stay.
     #[prost(message, optional, tag = "14")]
     pub prefs: Option<Prefs>,
+    /// The player's blueprints; like the settings, only first and after a change.
+    #[prost(message, optional, tag = "15")]
+    pub blueprints: Option<Collection>,
+    /// `Catalogue::shared`, first and when another one took its place.
+    #[prost(string, optional, tag = "16")]
+    pub catalogue: Option<String>,
 }
 
 impl Update {
@@ -84,6 +91,7 @@ impl Update {
             self.actions = prev.actions;
         }
         self.prefs = self.prefs.take().or(prev.prefs);
+        self.blueprints = self.blueprints.take().or(prev.blueprints);
         if let (Some(s), Some(p)) = (self.stats.as_mut().filter(|s| !s.has_log), prev.stats) {
             s.log = p.log;
         }
@@ -107,6 +115,14 @@ pub struct Command {
     /// All of them, after a change on this client.
     #[prost(message, optional, tag = "6")]
     pub prefs: Option<Prefs>,
+    /// A blueprint the player marks as owned (`marked`) or takes off.
+    #[prost(string, optional, tag = "7")]
+    pub blueprint: Option<String>,
+    #[prost(bool, tag = "8")]
+    pub marked: bool,
+    /// ... or puts this many of on the crafting plan.
+    #[prost(uint32, optional, tag = "9")]
+    pub planned: Option<u32>,
 }
 
 impl Command {

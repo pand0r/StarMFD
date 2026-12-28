@@ -2,6 +2,7 @@
 //! the game. Pressed actions flip the matching simulated state.
 
 use crate::proto::v1::*;
+use crate::stats::Helmet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scenario {
@@ -80,6 +81,9 @@ pub struct Sim {
     qt: QuantumTravelState,
     gimbals: bool,
     doors_open: bool,
+    helmet: bool,
+    /// Frame number of the last move of the helmet.
+    helmet_at: u64,
     /// Other toggle actions pressed an odd number of times: each flips its setting from the default.
     toggled: std::collections::HashSet<String>,
 }
@@ -114,6 +118,8 @@ impl Sim {
             qt: QuantumTravelState::Idle,
             gimbals: false,
             doors_open: false,
+            helmet: true,
+            helmet_at: 0,
             toggled: Default::default(),
         }
     }
@@ -139,6 +145,10 @@ impl Sim {
             "v_ifcs_toggle_esp" => self.esp = !self.esp,
             "v_ifcs_toggle_gforce_safety" => self.gsafe = !self.gsafe,
             "v_weapon_gimbals_state_toggle" => self.gimbals = !self.gimbals,
+            "toggleEquipHelmet" => {
+                self.helmet = !self.helmet;
+                self.helmet_at = self.seq;
+            }
             "v_toggle_all_doors" => self.doors_open = !self.doors_open,
             "v_toggle_qdrive_engagement" => {
                 self.qt = if self.qt == QuantumTravelState::Traveling {
@@ -152,6 +162,15 @@ impl Sim {
                     self.toggled.insert(action.into());
                 }
             }
+        }
+    }
+
+    /// Like the real one: 2.5 s in the hand on the way between head and hip.
+    pub fn helmet(&self) -> Helmet {
+        match self.helmet {
+            _ if self.helmet_at > 0 && self.seq - self.helmet_at < 50 => Helmet::Hand,
+            true => Helmet::On,
+            false => Helmet::Hip,
         }
     }
 
@@ -269,7 +288,8 @@ impl Sim {
                 tracked_contract: Some(ActorContract {
                     revision: 1,
                     details: Some(ContractDetails {
-                        contract_id: String::new(),
+                        // a cargo contract of the catalogue, so the page shows blueprints
+                        contract_id: "44e71db6-73d6-4ca6-83b3-b83496306b63".into(),
                         title: "Cargo delivery to Everus Harbor".into(),
                         giver_name: "Covalex Shipping".into(),
                         current_objective: Some(ContractObjective { text: "Pick up cargo".into() }),

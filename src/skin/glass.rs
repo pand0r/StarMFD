@@ -120,7 +120,7 @@ impl Skin for Glass {
                     ("Intoxication", 1), ("Location", 3),
                 ]),
                 keys(1, 74.0, 96.0, &[("Contract", 1)]),
-                keys(5, 60.0, 88.0, &[("mobiGlas", 1), ("Starmap", 1), ("Flashlight", 1), ("Helmet on/off", 1), ("Wipe visor", 1)]),
+                keys(5, 60.0, 88.0, &[("mobiGlas", 1), ("Starmap", 1), ("Flashlight", 1), ("Helmet", 1), ("Wipe visor", 1)]),
             ],
             PageId::Social => {
                 let favs: Vec<_> = page.tiles[..page.favs].iter().map(|t| (t.label, 1)).collect();
@@ -142,7 +142,7 @@ impl Skin for Glass {
                 hero(&["Log"], 260.0),
             ],
             PageId::Mission => vec![hero(&["Contract", "Objective", "Client", "Time left", "Objectives"], 300.0)],
-            PageId::Debug | PageId::Status => vec![],
+            PageId::Debug | PageId::Status | PageId::Blueprints => vec![],
         };
         let rest = match page.id {
             PageId::Social => (if low { 4 } else { 6 }, 68.0, 130.0),
@@ -230,7 +230,7 @@ impl Skin for Glass {
                 let ink = Ink { label: th.ink, value: th.text, icon: th.primary, glow: th.accent };
                 if t.action.is_none() {
                     // a reading: nothing to press, so no key around it
-                    let ink = Ink { icon: Color32::TRANSPARENT, ..ink };
+                    let ink = Ink { icon: if t.ring.is_some() { th.accent } else { Color32::TRANSPARENT }, ..ink };
                     parts::key(p, t, t.rect.shrink2(vec2(4.0, 2.0)), &ink, 12.5 * k, 18.0 * k, th);
                     return;
                 }
@@ -241,8 +241,8 @@ impl Skin for Glass {
                     icon: busy.unwrap_or(if t.powered || t.danger { th.alert.lerp_to_gamma(Color32::WHITE, 0.4) } else { th.primary.lerp_to_gamma(th.accent, t.on) }),
                     ..ink
                 };
-                let has_bar = t.switchy && t.look == Look::Value || t.busy.is_some();
-                let r = Rect::from_min_max(t.rect.min + vec2(12.0, 6.0), t.rect.max - vec2(12.0, if has_bar { 14.0 } else { 6.0 }));
+                let has_bar = t.switchy && t.look == Look::Value || t.busy.is_some() || t.card && t.on > 0.0;
+                let r = Rect::from_min_max(t.rect.min + vec2(12.0, 6.0), t.rect.max - vec2(12.0, if has_bar || t.level.is_some() { 14.0 } else { 6.0 }));
                 parts::key(p, t, r, &ink, 12.5 * k, 18.0 * k, th);
                 if t.fav {
                     star(p, t.rect.right_top() + vec2(-13.0, 13.0), 6.0, th.accent);
@@ -250,6 +250,7 @@ impl Skin for Glass {
                 if has_bar {
                     light_bar(p, t, th);
                 }
+                parts::level(p, t, th.accent);
             }
         }
     }
@@ -279,7 +280,7 @@ fn nodes(w: f32) -> [(&'static str, [f32; 4]); 4] {
 }
 
 fn frame(p: &Painter, t: &TileView, th: &Theme) {
-    let mut fill = th.panel.lerp_to_gamma(th.primary, 0.04 * t.on);
+    let mut fill = th.panel.lerp_to_gamma(th.primary, if t.card { 0.22 } else { 0.04 } * t.on);
     if t.powered || t.danger {
         fill = th.bg.lerp_to_gamma(th.alert, 0.22);
     }

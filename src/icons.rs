@@ -51,6 +51,21 @@ pub fn ship(industrial: bool) -> ImageSource<'static> {
     if industrial { include_image!("../assets/ships/industrial.svg") } else { icon!("ship") }
 }
 
+pub fn helmet() -> ImageSource<'static> {
+    icon!("toggleEquipHelmet")
+}
+
+/// Groups of the blueprints; the game's set has no icons for them, so they borrow the nearest.
+pub fn blueprint(group: &str) -> ImageSource<'static> {
+    match group {
+        "guns" => icon!("v_set_guns_mode"),
+        "gimbal" => icon!("v_weapon_gimbals_state_toggle"),
+        "power" => icon!("v_power_toggle"),
+        "mining" => icon!("v_set_mining_mode"),
+        _ => icon!("consumable"),
+    }
+}
+
 /// Quantum drive, marks the speedometer during quantum travel.
 pub fn quantum() -> ImageSource<'static> {
     icon!("v_toggle_qdrive_engagement")
