@@ -8,7 +8,14 @@
 # Each shot starts its own demo instance with a new profile, so your settings stay untouched, stops
 # it again and removes the profile. So several of these scripts can run side by side, each with
 # other shots. Nothing is clicked: PrintWindow reads the window even when it is covered.
-param([Parameter(ValueFromRemainingArguments)][string[]]$Only = @())
+#
+#   pwsh scripts/screenshots.ps1 -Site   (the pictures of the website, with real ships, into docs/site)
+#
+# Real ships are the property of Cloud Imperium. RSI's "Fankit and Fandom FAQ" allows pictures of them on a
+# free fan site under conditions, so each of these gets a strip with the logo "Made by the Community" (from the
+# Fan Kit, docs/site/made-by-the-community.png) and the notices it asks for. The README has the made-up ship. The models come from the export on
+# this PC: allow it in StarMFD first (Settings > Game & channel).
+param([switch]$Site, [Parameter(ValueFromRemainingArguments)][string[]]$Only = @())
 
 $shots = @(
     #  file         width height scenario  manufacturer            debug  one panel  seconds to settle
@@ -32,9 +39,25 @@ $shots = @(
     @("theme-night.png",   1280, 720, 2,  "Esperia",              $false, $false,    5, "manual-night")
 )
 
+# picture of the website: the ship's class in the game, its name
+$ships = @{
+    "pilot"         = @("aegs_gladius", "Aegis Gladius")
+    "mining"        = @("argo_mole", "ARGO MOLE")
+    "server"        = @("drak_cutlass_black", "Drake Cutlass Black")
+    "touch"         = @("aegs_sabre", "Aegis Sabre")
+    "theme-hud"     = @("anvl_arrow", "Anvil Arrow")
+    "theme-glass"   = @("aegs_gladius", "Aegis Gladius")
+    "theme-console" = @("drak_clipper", "Drake Clipper")
+    "theme-livery"  = @("crus_starfighter_ion", "Crusader Ares Ion")
+    "theme-manual"  = @("orig_300i", "Origin 300i")
+    "theme-night"   = @("espr_talon", "Esperia Talon")
+}
+
 $root = Split-Path $PSScriptRoot -Parent
 $exe = Join-Path $root "target\debug\starmfd.exe"
-$out = Join-Path $root "docs\screenshots"
+$out = Join-Path $root $(if ($Site) { "docs\site" } else { "docs\screenshots" })
+New-Item -ItemType Directory -Force $out | Out-Null
+$logo = Join-Path $root "docs\site\made-by-the-community.png"
 if (-not (Test-Path $exe)) { throw "No debug build: run 'cargo build' first." }
 
 Add-Type @"
@@ -49,10 +72,36 @@ public class Shot {
 "@
 Add-Type -AssemblyName System.Drawing
 
+# A strip below the picture, so the notices cover nothing and stay readable.
+function Add-Notice($bmp) {
+    $high = 72
+    $new = New-Object System.Drawing.Bitmap $bmp.Width, ($bmp.Height + $high)
+    $gfx = [System.Drawing.Graphics]::FromImage($new)
+    $gfx.TextRenderingHint = "AntiAliasGridFit"; $gfx.InterpolationMode = "HighQualityBicubic"
+    $gfx.Clear([System.Drawing.Color]::FromArgb(11, 15, 20))
+    $gfx.DrawImageUnscaled($bmp, 0, 0)
+    $mark = [System.Drawing.Image]::FromFile($logo)
+    $gfx.DrawImage($mark, 12, $bmp.Height + 4, 64, 64)
+    $mark.Dispose()
+    $size = if ($bmp.Width -lt 1000) { 15 } else { 18 }
+    $font = New-Object System.Drawing.Font "Segoe UI", $size, ([System.Drawing.FontStyle]::Regular), ([System.Drawing.GraphicsUnit]::Pixel)
+    $grey = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(215, 224, 232))
+    $lines = "Ships © Cloud Imperium Rights LLC and Cloud Imperium Rights Ltd.", "Star Citizen is their trademark. StarMFD is an unofficial fan project."
+    foreach ($i in 0, 1) { $gfx.DrawString($lines[$i], $font, $grey, 86, [single]($bmp.Height + 10 + 26 * $i)) }
+    $gfx.Dispose(); $bmp.Dispose()
+    return $new
+}
+
 foreach ($shot in $shots) {
     $file, $wide, $high, $scenario, $maker, $debug, $one, $settle, $theme, $pages, $typed = $shot
     $name = [IO.Path]::GetFileNameWithoutExtension($file)
     if ($Only.Count -gt 0 -and $Only -notcontains $name) { continue }
+    if ($Site) {
+        if (-not $ships.ContainsKey($name)) { continue }
+        $class, $env:SHOT_NAME = $ships[$name]
+        if (-not (Test-Path "$env:APPDATA\StarMFD\data\ships\LIVE\$class.bin")) { throw "No model of $class on this PC: let StarMFD make the ships first." }
+        $env:SHOT_SHIP = $class
+    }
 
     $env:SHOT_SCENARIO = "$scenario"
     $env:SHOT_MAKER = $maker
@@ -90,17 +139,18 @@ foreach ($shot in $shots) {
     $dc = $gfx.GetHdc()
     [Shot]::PrintWindow($win, $dc, 3) | Out-Null   # client area only, rendered content
     $gfx.ReleaseHdc($dc); $gfx.Dispose()
+    if ($Site) { $bmp = Add-Notice $bmp }
     $bmp.Save((Join-Path $out $file))
     $bmp.Dispose()
     Stop-Process -Id $proc.Id -Force
     $proc.WaitForExit()
     Remove-Item (Join-Path $env:APPDATA "StarMFD-shots-$name") -Recurse -Force -ErrorAction SilentlyContinue
-    "saved docs/screenshots/$file"
+    "saved $(Split-Path $out -Leaf)/$file"
 }
-Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_FLYING, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE, Env:SHOT_PAGES, Env:SHOT_TYPED -ErrorAction SilentlyContinue
+Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_FLYING, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE, Env:SHOT_PAGES, Env:SHOT_TYPED, Env:SHOT_SHIP, Env:SHOT_NAME -ErrorAction SilentlyContinue
 
-# The share preview embeds pilot.png.
-if ($Only.Count -eq 0 -or $Only -contains "pilot") {
+# The share preview embeds the website's pilot.png.
+if ($Site -and ($Only.Count -eq 0 -or $Only -contains "pilot")) {
     $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($edge) {
         $docs = Join-Path $root "docs"

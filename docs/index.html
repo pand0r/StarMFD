@@ -118,7 +118,8 @@ nav.top a.l:hover { color: var(--text); }
 .screen img { display: block; width: 100%; height: auto; }
 .screen .sweep { position: absolute; left: 0; right: 0; height: 120px; top: -120px; pointer-events: none;
   background: linear-gradient(180deg, transparent, rgba(90,169,255,.18) 80%, rgba(160,210,255,.7) 100%); animation: sweep 7s linear infinite 2s; }
-@keyframes sweep { 0% { top: -120px; } 40%, 100% { top: 100%; } }
+/* it ends inside the picture: below it stands the notice of the fan site */
+@keyframes sweep { 0% { top: -120px; } 34% { opacity: 1; } 40%, 100% { top: calc(100% - 120px); opacity: 0; } }
 .screen .caption { color: var(--dim); font-size: 15px; margin-top: 12px; }
 
 /* ---------- how it works ---------- */
@@ -250,6 +251,10 @@ button.tile:active { --fill: color-mix(in srgb, var(--mp) 45%, var(--panel)); }
 @media (max-width: 560px) { .mfd { grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(124px, auto); } .power { grid-column: span 2; min-height: 160px; }
   .wide-only { display: none; } .keys { grid-template-columns: repeat(4, 1fr); inset: 34px 9px 9px; } .keys::before { right: 4%; }
   .lamps { grid-column: span 4; grid-template-columns: repeat(3, 1fr); height: 22px; } .pb { padding: 9px 5px 7px; } .pb span { font-size: 14px; } }
+.fan { display: flex; align-items: center; justify-content: center; gap: 22px; max-width: 56rem; margin: 44px auto 0; text-align: left; font-size: 17px; }
+.fan img { flex: none; width: 96px; height: 96px; }
+.fan p { margin: 0; }
+@media (max-width: 560px) { .fan { flex-direction: column; text-align: center; } }
 .hint { color: var(--dim); font-size: 15px; margin-top: 10px; }
 
 /* ---------- themes ----------
@@ -421,9 +426,14 @@ footer p { margin: 6px 0; }
   </ul>
 
   <div class="screen">
-    <div class="hud"><img src="screenshots/pilot.png" width="1600" height="760" alt="Three cockpit screens side by side: shields, flight data, power and weapons of an Aegis ship"></div>
+    <div class="hud"><img src="site/pilot.png" width="1600" height="832" alt="Three cockpit screens side by side: shields around an Aegis Gladius in 3D, flight data, power and weapons"></div>
     <div class="sweep" aria-hidden="true"></div>
-    <div class="caption">Three screens side by side while flying an Aegis ship. Everything you see here is tappable.</div>
+    <div class="caption">Three screens side by side while flying an Aegis Gladius. Everything you see here is tappable.</div>
+  </div>
+  <!-- RSI's "Fankit and Fandom FAQ" asks for this sentence, easily seen, and for the link to the official site -->
+  <div class="fan">
+    <img src="site/made-by-the-community.png" width="400" height="400" alt="Made by the Community">
+    <p>This is an unofficial Star Citizen fan site, not affiliated with the Cloud Imperium group of companies. All content on this site not authored by its host or users are property of their respective owners. The ships shown are © Cloud Imperium Rights LLC and Cloud Imperium Rights Ltd. Official site: <a href="https://robertsspaceindustries.com">robertsspaceindustries.com</a></p>
   </div>
 </header>
 
@@ -649,7 +659,7 @@ server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">CO
 
 <footer class="wrap">
   <p>This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.<br>
-  Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of Cloud Imperium Games.</p>
+  Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of Cloud Imperium Games. Official site: <a href="https://robertsspaceindustries.com">robertsspaceindustries.com</a></p>
   <p><a href="https://github.com/pand0r/StarMFD">Source code on GitHub</a> · <a href="https://github.com/pand0r/StarMFD/blob/main/LICENSE">MIT License</a> · <a href="https://github.com/pand0r/StarMFD/issues">Help &amp; feedback</a> · Fonts: Orbitron, Saira, B612, Barlow, National Park (<a href="fonts/OFL.txt">OFL</a>)</p>
 </footer>
 
@@ -682,14 +692,14 @@ document.querySelector(".copy").onclick = ev => {
 
 // Gallery
 const shots = [
-  ["On foot", "onfoot.png", 1280, 720, "Walking around: health, oxygen, a calm heart-rate line, where you are, and quick emotes to wave or cheer. Hold one to make it a favourite."],
-  ["Pilot", "pilot.png", 1600, 760, "In the pilot seat: shields, speed, altitude, compass, fuel and warning lamps, plus buttons for landing gear, power, lights and doors."],
-  ["Mining", "mining.png", 1280, 720, "Switch to mining mode and the mining screen moves to the front by itself. The colours follow the ship maker, here Argo."],
-  ["Gunner", "gunner.png", 1280, 720, "In a turret seat you only get what a gunner needs: weapons, gimbal and fire modes."],
-  ["Blueprints", "blueprints.png", 1280, 720, "Your crafting blueprints by kind, what you received last, and next to it what the contract you track may give. The names here are made up."],
-  ["Scanner", "scan.png", 1280, 720, "In scan mode: type the number your ship's scanner shows. After two digits only a few materials are left that it can stand for. The numbers here are made up."],
-  ["Server watch", "server.png", 1600, 800, "The optional server info page (right) shows FPS, server FPS, ping, packet loss and frame times. When the server looks like it is about to crash, it says so – also in the status bar."],
-  ["Touch screen", "touch.png", 600, 900, "On a narrow portrait screen or a tablet StarMFD shows one large screen with big buttons."],
+  ["On foot", "screenshots/onfoot.png", 1280, 720, "Walking around: health, oxygen, a calm heart-rate line, where you are, and quick emotes to wave or cheer. Hold one to make it a favourite."],
+  ["Pilot", "site/pilot.png", 1600, 832, "In the pilot seat: your own ship in 3D, shields, speed, altitude, compass, fuel and warning lamps, plus buttons for landing gear, power, lights and doors."],
+  ["Mining", "site/mining.png", 1280, 792, "Switch to mining mode and the mining screen moves to the front by itself. The colours follow the ship maker, here Argo."],
+  ["Gunner", "screenshots/gunner.png", 1280, 720, "In a turret seat you only get what a gunner needs: weapons, gimbal and fire modes."],
+  ["Blueprints", "screenshots/blueprints.png", 1280, 720, "Your crafting blueprints by kind, what you received last, and next to it what the contract you track may give. The names here are made up."],
+  ["Scanner", "screenshots/scan.png", 1280, 720, "In scan mode: type the number your ship's scanner shows. After two digits only a few materials are left that it can stand for. The numbers here are made up."],
+  ["Server watch", "site/server.png", 1600, 872, "The optional server info page (right) shows FPS, server FPS, ping, packet loss and frame times. When the server looks like it is about to crash, it says so – also in the status bar."],
+  ["Touch screen", "site/touch.png", 600, 972, "On a narrow portrait screen or a tablet StarMFD shows one large screen with big buttons."],
 ];
 const tabs = document.querySelector(".tabs"), stage = document.querySelector(".stage");
 shots.forEach(([name, file, w, h, text], i) => {
@@ -699,7 +709,7 @@ shots.forEach(([name, file, w, h, text], i) => {
   tabs.append(t);
   const f = document.createElement("figure");
   f.id = "shot" + i; f.role = "tabpanel"; f.setAttribute("aria-labelledby", t.id);
-  f.innerHTML = `<img src="screenshots/${file}" width="${w}" height="${h}" alt="${name}: ${text}" loading="lazy"><figcaption><h3>${name}</h3><p>${text}</p></figcaption>`;
+  f.innerHTML = `<img src="${file}" width="${w}" height="${h}" alt="${name}: ${text}" loading="lazy"><figcaption><h3>${name}</h3><p>${text}</p></figcaption>`;
   stage.append(f);
   t.onclick = () => show(i, true);
 });
@@ -767,12 +777,12 @@ modes[1].click();
 
 // Themes: picture theme-<id>.png, name as in the app, the ship it is shown in, text.
 const looks = [
-  ["hud", "HUD", "an Anvil", "The look StarMFD starts with: glowing frames, round gauges and large, plain buttons."],
-  ["glass", "Glass cockpit", "an Aegis", "Your ship between speed and altitude tapes, calm and tidy like the screens of a modern airliner."],
-  ["console", "Switch panel", "a Drake", "Looks like real hardware: dials, toggle switches, a gear lever and a dot-matrix display. Every ship maker has its own paint."],
-  ["livery", "Livery", "a Crusader", "Huge numbers on the colours of your ship. You can read them from across the room."],
-  ["manual", "Manual (day)", "an Origin", "Technical drawings, numbered parts and checklists, as if torn from the ship's handbook. The pages turn like in a book."],
-  ["night", "Manual (night)", "an Esperia", "The same handbook on dark paper, for playing with the lights off."],
+  ["hud", "HUD", "an Anvil Arrow", "The look StarMFD starts with: glowing frames, round gauges and large, plain buttons."],
+  ["glass", "Glass cockpit", "an Aegis Gladius", "Your ship between speed and altitude tapes, calm and tidy like the screens of a modern airliner."],
+  ["console", "Switch panel", "a Drake Clipper", "Looks like real hardware: dials, toggle switches, a gear lever and a dot-matrix display. Every ship maker has its own paint."],
+  ["livery", "Livery", "a Crusader Ares Ion", "Huge numbers on the colours of your ship. You can read them from across the room."],
+  ["manual", "Manual (day)", "an Origin 300i", "Technical drawings, numbered parts and checklists, as if torn from the ship's handbook. The pages turn like in a book."],
+  ["night", "Manual (night)", "an Esperia Talon", "The same handbook on dark paper, for playing with the lights off."],
 ];
 const themes = document.getElementById("themes"), shown = themes.querySelector(".shown"), picker = themes.querySelector(".picker");
 function wear(id) {
@@ -780,10 +790,10 @@ function wear(id) {
   themes.dataset.look = id;
   shown.querySelectorAll("img").forEach(m => m.classList.toggle("show", m.dataset.id === id));
   picker.querySelectorAll(".look").forEach(b => b.setAttribute("aria-pressed", b.dataset.look === id));
-  themes.querySelector(".worn").innerHTML = `<span>${text}</span><span>Shown in ${ship} ship</span>`;
+  themes.querySelector(".worn").innerHTML = `<span>${text}</span><span>Shown in ${ship}</span>`;
 }
 looks.forEach(([id, name, ship]) => {
-  shown.insertAdjacentHTML("beforeend", `<img data-id="${id}" src="screenshots/theme-${id}.png" width="1280" height="720" alt="Theme ${name}: pilot and ship screen in ${ship} ship" loading="lazy">`);
+  shown.insertAdjacentHTML("beforeend", `<img data-id="${id}" src="site/theme-${id}.png" width="1280" height="792" alt="Theme ${name}: pilot and ship screen in ${ship}" loading="lazy">`);
   const b = document.createElement("button");
   b.className = "look"; b.type = "button"; b.textContent = name; b.dataset.look = id;
   b.onclick = () => wear(id);

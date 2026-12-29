@@ -741,9 +741,15 @@ impl Host {
         }
     }
 
+    /// Made up, but for the pictures of the website.
+    fn demo_craft() -> Craft {
+        let real = || crate::gamemodel::find(&eframe::storage_dir("StarMFD")?, LIVE, &crate::demo::shot("SHIP")?);
+        real().map_or_else(Craft::sample, |ship| Craft { ship, ..Default::default() })
+    }
+
     /// No ship, or no model of it.
     fn no_craft(&mut self) {
-        self.craft.send_replace(if self.demo { Craft::sample() } else { Craft::default() });
+        self.craft.send_replace(if self.demo { Self::demo_craft() } else { Craft::default() });
         self.craft_of = None;
     }
 

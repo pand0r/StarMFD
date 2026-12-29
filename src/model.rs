@@ -521,7 +521,9 @@ pub fn step(down: Option<bool>, now: f64) -> bool {
 pub fn now(class: &str) -> Option<Now> {
     HELD.with_borrow(|h| {
         let (ship, g) = (h.ship.as_ref().filter(|_| h.class == class)?, h.gear?);
-        Some(Now { ship: Arc::clone(ship), out: g.out, tilt: g.tilt })
+        // Gatac builds upright: from behind their ships show nothing one would know them by (the user's wish)
+        let upright = class.get(..5).is_some_and(|c| c.eq_ignore_ascii_case("GAMA_"));
+        Some(Now { ship: Arc::clone(ship), out: g.out, tilt: if upright { 0.0 } else { g.tilt } })
     })
 }
 
@@ -684,6 +686,15 @@ mod tests {
         assert!(step(Some(false), 1.1));
         set(&Craft { class: "A".into(), ..Default::default() });
         assert!(!step(None, 2.0) && now("A").is_none());
+    }
+
+    #[test]
+    fn a_gatac_ship_is_always_seen_from_above() {
+        for (class, tilt) in [("GAMA_Syulen", 0.0), ("AEGS_Gladius", 1.0)] {
+            set(&Craft { class: class.into(), ..Craft::sample() });
+            step(Some(true), 1.0);
+            assert!(now(class).is_some_and(|n| n.out == 1.0 && n.tilt == tilt), "{class}");
+        }
     }
 
     #[test]

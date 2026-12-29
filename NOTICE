@@ -13,7 +13,7 @@ LICENSES/LicenseRef-StarCitizen-Developer-Terms.txt covers those crates.
 assets/icons/ contains Star Citizen UI icons by Cloud Imperium Games from
 cig-oss/sc-stardeck-plugin (tools/sc-icons), renamed and recoloured, under the
 licence in assets/icons/LICENSE.md (also LICENSES/LicenseRef-CIG-Assets.txt).
-No CIG logos or trademarks are included.
+The app contains no CIG logos or trademarks; for the website see below.
 
 assets/fonts/ contains Orbitron, Saira Condensed, Saira Extra Condensed, B612,
 Barlow Semi Condensed, Doto and National Park under the SIL Open Font License
@@ -23,6 +23,12 @@ in the exe and the web client.
 Names, materials and contracts of the game are not part of StarMFD: it reads
 them from the player's own installation, on the player's PC. assets/sample.tsv
 holds made-up examples.
+
+docs/site/ holds pictures for the website that show ships of Star Citizen, and
+the logo "Made by the Community" from RSI's Fan Kit. The ships and the logo are
+the property of Cloud Imperium Rights LLC and Cloud Imperium Rights Ltd.; the MIT
+License does not cover them. The same goes for docs/social.png. All other
+pictures show a made-up ship.
 
 Star Citizen, Roberts Space Industries and Cloud Imperium are trademarks of
 Cloud Imperium Games. StarMFD is unofficial and independent. It is neither

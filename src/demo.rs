@@ -94,7 +94,8 @@ pub struct Sim {
 /// Screenshot switch `SHOT_<key>` from the environment, set by `scripts/screenshots.ps1`: start
 /// scenario (`SCENARIO`, index into `Scenario::ALL`), manufacturer (`MAKER`), theme (`THEME`, a skin's id), debug page shown
 /// and in front on the third panel (`DEBUG`), one panel (`ONE`), gear up so a ship flies instead of standing (`FLYING`),
-/// pages in front, one for each panel (`PAGES`, "Blueprints+Contract"), a number typed into the signature scanner (`TYPED`).
+/// pages in front, one for each panel (`PAGES`, "Blueprints+Contract"), a number typed into the signature scanner (`TYPED`),
+/// for the website a real ship (`SHIP`, its class, from the models StarMFD made on this PC) and its `NAME`.
 /// Debug builds only.
 pub fn shot(key: &str) -> Option<String> {
     if cfg!(debug_assertions) { std::env::var(format!("SHOT_{key}")).ok() } else { None }
@@ -341,14 +342,14 @@ impl Sim {
         let vehicle = seated.then(|| VehicleFrame {
             state: Some(VehicleState {
                 // the mining and salvage mode buttons go by the ship's name (`pages::fits`)
-                name: match s {
+                name: shot("NAME").unwrap_or_else(|| match s {
                     Scenario::Ground => "Demo vehicle",
                     Scenario::Hover => "Demo bike",
                     Scenario::Mining | Scenario::Scan => "Demo Prospector",
                     Scenario::Salvage => "Demo Vulture",
                     _ => "Demo ship",
                 }
-                .into(),
+                .into()),
                 class_name: String::new(),
                 manufacturer: self.manufacturer.clone(),
                 r#type: match s {
