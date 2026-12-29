@@ -638,7 +638,7 @@ impl Contract {
         match n {
             // "Low", "Medium", "High"
             Some(n @ 1..=3) => Some(RISKS[n]),
-            Some(n) => RISKS.get(n - 4).copied(),
+            Some(n) => RISKS.get(n.checked_sub(4)?).copied(),
             // the guild's bounties on ships have all four levels at 2 for the lowest risk, at 7 for the highest
             None if self.target() == "ship" && self.level.iter().all(|l| *l == self.level[0]) => RISKS.get(self.level.first()?.parse::<usize>().ok()?.checked_sub(2)?).copied(),
             None => None,
@@ -1421,7 +1421,7 @@ pub mod tests {
         };
         assert_eq!([risk("hurston_danger_004", &[]), risk("crusader_danger_009", &[]), risk("hurston_danger_003", &[])], [Some("VLRT"), Some("ERT"), Some("HRT")]);
         assert_eq!([risk("", &["5"; 4]), risk("", &["5", "4", "5", "5"]), risk("", &[]), risk("assassin_danger_0009", &["1"; 4])], [Some("HRT"), None, None, None]);
-        assert_eq!([risk("crusader_danger_001", &[]), risk("hurston_danger_010", &[])], [None, None]);
+        assert_eq!([risk("crusader_danger_001", &[]), risk("hurston_danger_010", &[]), risk("hurston_danger_000", &[])], [None; 3]);
     }
 
     #[test]

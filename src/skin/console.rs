@@ -800,11 +800,7 @@ fn window(p: &Painter, t: &TileView, th: &Theme) {
 
 fn lamps(p: &Painter, r: Rect, d: &Data) {
     let Some(lamps) = d.lamps() else { return };
-    let cols = if r.width() < 470.0 { 5 } else { 10 };
-    let rows = 10 / cols;
-    let size = vec2((r.width() - 5.0 * (cols - 1) as f32) / cols as f32, (r.height() - 5.0 * (rows - 1) as f32) / rows as f32);
-    for (k, (name, lamp)) in lamps.into_iter().enumerate() {
-        let c = Rect::from_min_size(r.min + vec2((k % cols) as f32 * (size.x + 5.0), (k / cols) as f32 * (size.y + 5.0)), size);
+    for (name, lamp, c) in parts::lamp_cells(lamps, r, 5.0, 470.0) {
         p.rect_filled(c.expand(1.0).translate(vec2(0.0, 1.0)), 5.0, Color32::BLACK.gamma_multiply(0.45));
         let (stops, col, face): (_, _, fn(f32) -> _) = match lamp {
             Lamp::Major => ([rgb(0xE8452F), rgb(0xBE2413)], Color32::WHITE, display),
@@ -813,7 +809,7 @@ fn lamps(p: &Painter, r: Rect, d: &Data) {
             Lamp::Dark => ([rgb(0x15191B), rgb(0x101415)], rgb(0x849297), font),
         };
         gradient(p, c, 4.0, &[(0.0, stops[0]), (1.0, stops[1])]);
-        text_in(p, c.center(), Align2::CENTER_CENTER, name, 13.5, size.x - 6.0, face, col);
+        text_in(p, c.center(), Align2::CENTER_CENTER, name, 13.5, c.width() - 6.0, face, col);
     }
 }
 

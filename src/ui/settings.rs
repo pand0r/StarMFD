@@ -70,7 +70,6 @@ fn action(ui: &mut Ui, th: &Theme, text: &str, w: f32, strong: bool, danger: boo
     resp
 }
 
-/// What one part of a page says about itself, above its controls.
 /// Why StarMFD wants to read the game's data, and two buttons. The answer once there is one.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<bool> {
@@ -93,6 +92,7 @@ pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<bool> {
     if yes { Some(true) } else { no.then_some(false) }
 }
 
+/// What one part of a page says about itself, above its controls.
 fn head(ui: &mut Ui, th: &Theme, text: &str) {
     ui.add_space(6.0);
     caption(ui, th, text);
@@ -123,8 +123,7 @@ impl App {
                 add(self, ui);
                 ui.add_space(16.0);
             });
-            let below = out.content_size.y - out.inner_rect.height() - out.state.clamped_offset().y;
-            scroll_hint(ui.painter(), r, th, out.state.clamped_offset().y > 1.0, below > 1.0);
+            scroll_hint(ui.painter(), r, th, &out);
         });
     }
 }
@@ -323,7 +322,7 @@ impl App {
         let marks = self.host.real_marks();
         let have = marks.iter().filter(|m| **m).count();
         // everybody has some from the start: they are not on the list
-        let listed = self.host.change_real(|b| b.owned.len());
+        let listed = self.host.real(|b| b.owned.len());
         Self::halves(ui, |c| {
             let ui = &mut c[0];
             let mut on = !self.no_tracker;

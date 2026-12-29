@@ -337,11 +337,7 @@ fn poster(p: &Painter, t: &TileView, ink: &Ink, th: &Theme) {
 
 fn lamps(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let Some(lamps) = d.lamps() else { return };
-    let cols = if r.width() < 480.0 { 5 } else { 10 };
-    let rows = 10 / cols;
-    let size = vec2((r.width() - 4.0 * (cols - 1) as f32) / cols as f32, (r.height() - 4.0 * (rows - 1) as f32) / rows as f32);
-    for (k, (name, lamp)) in lamps.into_iter().enumerate() {
-        let c = Rect::from_min_size(r.min + vec2((k % cols) as f32 * (size.x + 4.0), (k / cols) as f32 * (size.y + 4.0)), size);
+    for (name, lamp, c) in parts::lamp_cells(lamps, r, 4.0, 480.0) {
         let (fill, col) = match lamp {
             Lamp::Major => (RED, Color32::WHITE),
             Lamp::Minor => (th.warn, over_warn(th)),
@@ -349,7 +345,7 @@ fn lamps(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             Lamp::Dark => (th.bg, legible(th.panel.lerp_to_gamma(th.ink, 0.6), th.text, &[th.bg], 4.6)),
         };
         p.rect_filled(c, 0.0, fill);
-        text_in(p, c.center(), Align2::CENTER_CENTER, name, 19.0, size.x - 8.0, display, col);
+        text_in(p, c.center(), Align2::CENTER_CENTER, name, 19.0, c.width() - 8.0, display, col);
     }
 }
 

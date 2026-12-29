@@ -5,6 +5,7 @@ use std::sync::Arc;
 use eframe::egui::{Align2, Color32, FontFamily, FontId, Galley, ImageSource, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, pos2, text, vec2};
 
 use crate::i18n::tr;
+use crate::readings::level_tone;
 use crate::theme::{Corner, GaugeStyle, Theme};
 
 pub fn font(size: f32) -> FontId {
@@ -56,13 +57,7 @@ pub fn glow_arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, width: f32, col:
 }
 
 pub fn level_col(th: &Theme, v: f32) -> Color32 {
-    if v < 0.25 {
-        th.alert
-    } else if v < 0.5 {
-        th.warn
-    } else {
-        th.primary
-    }
+    th.tone(level_tone(v))
 }
 
 pub fn track(th: &Theme) -> Color32 {

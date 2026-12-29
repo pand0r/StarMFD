@@ -10,10 +10,20 @@ use super::layout::{group, Block};
 use super::Alarm;
 use crate::i18n::tr;
 use crate::icons;
-use crate::readings::Data;
+use crate::readings::{Data, Lamp};
 use crate::paint::{display, ease, fitted, font, icon, left_of, steady, text_in, MIN_TEXT};
 use crate::theme::{Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
+
+/// The ten warning lamps and their places in `r`: in one row from the width `wide` on, else in two.
+pub fn lamp_cells(lamps: [(&'static str, Lamp); 10], r: Rect, gap: f32, wide: f32) -> impl Iterator<Item = (&'static str, Lamp, Rect)> {
+    let cols = if r.width() < wide { 5 } else { 10 };
+    let size = (r.size() + Vec2::splat(gap)) / vec2(cols as f32, (10 / cols) as f32) - Vec2::splat(gap);
+    lamps.into_iter().enumerate().map(move |(k, (name, lamp))| {
+        let at = vec2((k % cols) as f32, (k / cols) as f32) * (size + Vec2::splat(gap));
+        (name, lamp, Rect::from_min_size(r.min + at, size))
+    })
+}
 
 /// Outline of the generic ship, nose up, in the 64 × 64 grid of `assets/icons/ship.svg`
 /// (Star Citizen UI icon by CIG, see assets/icons/LICENSE.md).

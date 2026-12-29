@@ -421,8 +421,7 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(0.0, th.gap.max(5.0));
             let salt = (self.scan.tool == Some(Tool::Finder), &self.scan.typed, self.scan.method, format!("{:?}", self.scan.open));
             let out = egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false).show(ui, add);
-            let below = out.content_size.y - out.inner_rect.height() - out.state.clamped_offset().y;
-            scroll_hint(ui.painter(), room, th, out.state.clamped_offset().y > 1.0, below > 1.0);
+            scroll_hint(ui.painter(), room, th, &out);
         });
     }
 

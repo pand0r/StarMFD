@@ -314,12 +314,7 @@ fn light_bar(p: &Painter, t: &TileView, th: &Theme) {
 
 fn lamps(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let Some(lamps) = d.lamps() else { return };
-    let cols = if r.width() < 480.0 { 5 } else { 10 };
-    let rows = 10 / cols;
-    let size = vec2((r.width() - 4.0 * (cols - 1) as f32) / cols as f32, (r.height() - 4.0 * (rows - 1) as f32) / rows as f32);
-    for (k, (name, lamp)) in lamps.into_iter().enumerate() {
-        let at = r.min + vec2((k % cols) as f32 * (size.x + 4.0), (k / cols) as f32 * (size.y + 4.0));
-        let c = Rect::from_min_size(at, size);
+    for (name, lamp, c) in parts::lamp_cells(lamps, r, 4.0, 480.0) {
         let (fill, col, face): (_, _, fn(f32) -> _) = match lamp {
             Lamp::Major => (th.alert, Theme::over(th.alert), display),
             Lamp::Minor => (th.warn, Theme::over(th.warn), display),
@@ -327,7 +322,7 @@ fn lamps(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             Lamp::Dark => (th.bg.lerp_to_gamma(th.panel, 0.5), th.ink.lerp_to_gamma(th.bg, 0.12), font),
         };
         p.rect_filled(c, 5.0, fill);
-        text_in(p, c.center(), Align2::CENTER_CENTER, name, 13.0, size.x - 8.0, face, col);
+        text_in(p, c.center(), Align2::CENTER_CENTER, name, 13.0, c.width() - 8.0, face, col);
     }
 }
 

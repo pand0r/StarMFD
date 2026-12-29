@@ -225,15 +225,14 @@ impl Fader {
         Self { from: th, to: th, started: 0.0 }
     }
 
-    /// `now` is egui's time in seconds. Returns the theme to draw and whether a fade still runs.
-    pub fn update(&mut self, target: Theme, now: f64) -> (Theme, bool) {
+    /// `now` is egui's time in seconds. Returns the theme to draw.
+    pub fn update(&mut self, target: Theme, now: f64) -> Theme {
         if target != self.to {
             self.from = self.current(now);
             self.to = target;
             self.started = now;
         }
-        let t = ((now - self.started) / FADE).clamp(0.0, 1.0) as f32;
-        (self.mix(t), t < 1.0)
+        self.current(now)
     }
 
     fn current(&self, now: f64) -> Theme {
@@ -294,10 +293,7 @@ mod tests {
     fn fader_ends_on_target() {
         let mut f = Fader::new(NEUTRAL);
         let aegis = for_vehicle("Aegis", "");
-        let (_, running) = f.update(aegis, 10.0);
-        assert!(running);
-        let (t, running) = f.update(aegis, 10.5);
-        assert!(!running);
-        assert_eq!(t, aegis);
+        assert_eq!(f.update(aegis, 10.0).bg, NEUTRAL.bg, "it begins where it was");
+        assert_eq!(f.update(aegis, 10.5), aegis);
     }
 }

@@ -472,7 +472,15 @@ impl Host {
         self.shelf.insert(std::mem::replace(&mut self.group, group), old);
     }
 
-    /// Changes the player's own blueprints, also while the demo shows its sample.
+    /// Reads the player's own blueprints, also while the demo shows its sample.
+    fn real<T>(&self, read: impl FnOnce(&Collection) -> T) -> T {
+        match &self.kept {
+            Some(kept) => read(kept),
+            None => read(&self.blueprints.borrow()),
+        }
+    }
+
+    /// Changes them. Every iPad gets the whole list after it, so only to change something.
     fn change_real<T>(&mut self, change: impl FnOnce(&mut Collection) -> T) -> T {
         if let Some(kept) = &mut self.kept {
             return change(kept);
@@ -556,7 +564,7 @@ impl Host {
 
     /// The player's own blueprints, also in demo mode.
     fn real_marks(&self) -> Vec<bool> {
-        self.kept.as_ref().map_or_else(|| self.blueprints.borrow().marks(), Collection::marks)
+        self.real(Collection::marks)
     }
 
     fn text_job(&self, job: Job) {
@@ -834,7 +842,7 @@ impl eframe::App for App {
             storage.set_string("texts_off", h.text_options.off());
             storage.set_string("channel", h.pick.borrow().clone());
             storage.set_string("refused", h.refused.clone());
-            let real = h.kept.as_ref().map_or_else(|| h.blueprints.borrow().to_text(), Collection::to_text);
+            let real = h.real(Collection::to_text);
             let shelf = h.shelf.iter().map(|(g, s)| (g, s.blueprints.to_text(), &s.passphrase));
             let all: Vec<_> = shelf.chain([(&h.group, real, &h.passphrase)]).collect();
             for (group, blueprints, passphrase) in &all {
@@ -933,7 +941,7 @@ impl App {
             self.seq = (seq, now);
         }
         let stale = frame.is_some() && now - self.seq.1 > STALE_AFTER;
-        let (th, _) = self.fader.update(self.skin.dress(Self::theme_for(frame.as_ref())), now);
+        let th = self.fader.update(self.skin.dress(Self::theme_for(frame.as_ref())), now);
         for r in self.session.take_results() {
             // shortcut: parses the "action: STATUS" result line; switch to a typed result if that format changes.
             if let Some((name, status)) = r.split_once(": ") {
@@ -1447,8 +1455,7 @@ impl App {
                 if dim {
                     self.skin.veil(ui.painter(), body, th);
                 }
-                let below = out.content_size.y - out.inner_rect.height() - out.state.clamped_offset().y;
-                scroll_hint(ui.painter(), body, th, out.state.clamped_offset().y > 1.0, below > 1.0);
+                scroll_hint(ui.painter(), body, th, &out);
             }
         });
         if let Some(k) = lookup {
@@ -1478,7 +1485,7 @@ impl App {
         match self.session.status() {
             ConnectionStatus::Unauthenticated => {
                 ui.label(h(tr("Passphrase rejected")));
-                ui.label(t(PASSPHRASE_HINT));
+                ui.label(t(tr(PASSPHRASE_HINT)));
             }
             ConnectionStatus::Connected => {
                 let state = frame.and_then(|f| f.game.as_ref()).map(|g| g.state());
@@ -1672,8 +1679,10 @@ fn painted(ui: &Ui) -> usize {
 const FADE: f32 = 32.0;
 
 /// Hint that a page scrolls: the cut-off edge fades into the background under a chevron.
-fn scroll_hint(p: &egui::Painter, r: Rect, th: &Theme, up: bool, down: bool) {
-    for (on, edge, dir) in [(up, r.top(), 1.0), (down, r.bottom(), -1.0)] {
+fn scroll_hint<T>(p: &egui::Painter, r: Rect, th: &Theme, out: &egui::scroll_area::ScrollAreaOutput<T>) {
+    let above = out.state.clamped_offset().y;
+    let below = out.content_size.y - out.inner_rect.height() - above;
+    for (on, edge, dir) in [(above > 1.0, r.top(), 1.0), (below > 1.0, r.bottom(), -1.0)] {
         if !on {
             continue;
         }
@@ -1768,6 +1777,12 @@ mod tests {
         i18n::set_german(false);
     }
 
+    /// Its text is the SDK's: a new version may word it differently.
+    #[test]
+    fn the_passphrase_hint_is_translated() {
+        assert!(i18n::knows(PASSPHRASE_HINT));
+    }
+
     #[test]
     fn a_read_that_fails_leaves_the_question_open() {
         let ask = || Ask::new("6 LIVE 200".into(), "C:/Games/LIVE".into(), true, true);
@@ -1813,7 +1828,7 @@ mod tests {
         let mut rig = looks::Rig::new(vec2(400.0, 600.0));
         let opts = || Options { app_name: "test".into(), demo: true, fullscreen: false, headless: false };
         let load = |p: &Profile| Host::new(&|k| p.get_string(k), &opts(), Prefs::default(), &egui::Context::default()).0;
-        let names = |h: &mut Host| h.change_real(|b| b.owned.iter().map(|o| o.name.clone()).collect::<Vec<_>>());
+        let names = |h: &mut Host| h.real(|b| b.owned.iter().map(|o| o.name.clone()).collect::<Vec<_>>());
 
         let mut old = Profile::default();
         old.set_string("blueprints", "2026-12-25T00:00:00\nOne\t2026-12-20".into());

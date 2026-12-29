@@ -108,7 +108,6 @@ impl Session {
                     (sim.frame(), sim.helmet())
                 };
                 helmet_tx.send_replace(Some(worn));
-                senders.life.send_if_modified(|l| l.absorb(&frame));
                 senders.contract.send_if_modified(|c| c.absorb(&frame));
                 senders.frames.send_replace(Some(frame));
             }

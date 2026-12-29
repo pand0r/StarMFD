@@ -343,7 +343,7 @@ fn the_list_is_wiped_only_after_two_questions() {
     rig.app.show_settings = true;
     rig.app.settings.area = Area::Blueprints;
     rig.settle();
-    let listed = |rig: &mut Rig| rig.app.host.change_real(|b| b.owned.len());
+    let listed = |rig: &mut Rig| rig.app.host.real(|b| b.owned.len());
     assert_eq!(listed(&mut rig), 0, "a test server starts with an empty list");
     rig.tap("Take over the list of LIVE");
     assert_eq!(listed(&mut rig), 1);
@@ -359,6 +359,21 @@ fn the_list_is_wiped_only_after_two_questions() {
 }
 
 /// Without the tracker there is no page of blueprints; the contracts still name theirs.
+/// Whatever marks the list as changed sends all of it to every iPad.
+#[test]
+fn looking_at_the_settings_sends_no_blueprints() {
+    for area in Area::ALL {
+        let mut rig = Rig::new(vec2(1000.0, 700.0));
+        // as without the demo: the player's own list is the shared one
+        rig.app.host.kept = None;
+        rig.app.show_settings = true;
+        rig.app.settings.area = area;
+        let sent = rig.app.host.blueprints.subscribe();
+        rig.step(vec![]);
+        assert!(!sent.has_changed().unwrap(), "{area:?}");
+    }
+}
+
 #[test]
 fn without_the_tracker_the_page_is_gone() {
     let mut rig = Rig::dressed(vec2(632.0, 740.0), SKINS[0], Scenario::OnFoot, "Aegis");

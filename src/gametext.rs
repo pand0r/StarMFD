@@ -449,10 +449,8 @@ impl Place {
         let text = fs::read_to_string(self.keep.join("written.txt")).unwrap_or_default();
         let mut l = text.lines();
         let mut next = || l.next().unwrap_or_default();
-        // a note about another folder says nothing about this one
-        if next() != self.game.to_string_lossy() {
-            return Note::default();
-        }
+        // the game's folder at that time. It may have moved since, so only the fingerprints count
+        next();
         Note { ours: next().split(' ').filter_map(|h| h.parse().ok()).collect(), archive: next().into(), made_with: next().parse().unwrap_or(0) }
     }
 
@@ -461,10 +459,32 @@ impl Place {
         fs::write(self.keep.join("written.txt"), format!("{}\n{ours}\n{}\n{}\n", self.game.to_string_lossy(), n.archive, n.made_with))
     }
 
+    /// Whether we wrote this file. The player may have made one channel's folder into another's (LIVE renamed
+    /// to PTU, or copied): then the note of the other one knows it, and is taken over with the player's file.
+    fn is_ours(&self, file: &[u8]) -> bool {
+        let hash = hash(file);
+        let knows = |p: &Self| p.note().ours.contains(&hash);
+        let others = || self.keep.parent().and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().flatten();
+        knows(self) || others().map(|e| Self { keep: e.path(), ..self.clone() }).find(knows).is_some_and(|other| self.take_over(&other).is_ok())
+    }
+
+    fn take_over(&self, other: &Self) -> std::io::Result<()> {
+        fs::create_dir_all(&self.keep)?;
+        if other.before().exists() {
+            fs::copy(other.before(), self.before())?;
+        } else if self.before().exists() {
+            fs::remove_file(self.before())?;
+        }
+        // last: from here on the file counts as ours
+        self.set_note(&other.note())
+    }
+
     pub fn status(&self) -> Status {
-        let note = self.note();
         match fs::read(self.target()) {
-            Ok(now) if note.ours.contains(&hash(&now)) => Status::Written { made_with: note.made_with, patched: note.archive != self.stamp() },
+            Ok(now) if self.is_ours(&now) => {
+                let note = self.note();
+                Status::Written { made_with: note.made_with, patched: note.archive != self.stamp() }
+            }
             _ => Status::Untouched,
         }
     }
@@ -485,9 +505,10 @@ impl Place {
             Err(e) => return Err(io(e)),
         };
         fs::create_dir_all(&self.keep).map_err(keep)?;
+        let ours = now.as_ref().is_some_and(|b| self.is_ours(b));
         let mut note = self.note();
         let before = self.before();
-        if !now.as_ref().is_some_and(|b| note.ours.contains(&hash(b))) {
+        if !ours {
             // the file is somebody else's, or there is none: that is what "restore" brings back
             match &now {
                 Some(b) => fs::write(&before, b).map_err(keep)?,
@@ -861,6 +882,34 @@ mod tests {
             p.restore().unwrap();
             assert_eq!(fs::read(p.target()).unwrap(), theirs(name));
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Players move the game to another drive, and rename or copy LIVE to PTU to save a download.
+    #[test]
+    fn a_moved_or_renamed_game_keeps_the_players_file() {
+        let (c, o) = (sample(), Options::default());
+        let p = place("moved");
+        let root = p.game.parent().unwrap().to_path_buf();
+        let at = |game: &str| Place::new(root.join(game), &p.keep);
+        let theirs = b"\xef\xbb\xbfui_hello=[X] Hello\r\n";
+        fs::create_dir_all(at("LIVE").target().parent().unwrap()).unwrap();
+        fs::write(at("LIVE").target(), theirs).unwrap();
+        at("LIVE").write(c, o, &marks(&[])).unwrap();
+
+        fs::create_dir_all(root.join("new")).unwrap();
+        fs::rename(root.join("LIVE"), root.join("new/LIVE")).unwrap();
+        assert!(matches!(at("new/LIVE").status(), Status::Written { patched: false, .. }));
+        at("new/LIVE").write(c, o, &marks(&["Larkspur Bulwark"])).unwrap();
+
+        // PTU has a file from another time in our folder: the one that came along takes its place
+        fs::create_dir_all(&at("PTU").keep).unwrap();
+        fs::write(at("PTU").before(), "old").unwrap();
+        fs::rename(root.join("new/LIVE"), root.join("new/PTU")).unwrap();
+        at("new/PTU").write(c, o, &marks(&[])).unwrap();
+        at("new/PTU").restore().unwrap();
+        assert_eq!(fs::read(at("new/PTU").target()).unwrap(), theirs);
+        assert_eq!(fs::read(at("LIVE").before()).unwrap(), theirs, "a copy: LIVE may still be there");
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -358,11 +358,12 @@ impl Deck {
         pages::fits(t, f) && (t.has_value(f) || !t.needs_value && t.current(f).1.is_some_and(|a| session.action(a).is_some()))
     }
 
-    /// How many of the tiles are favourites (they lead the page).
+    /// Whether the release in this frame ended a flick, so it is no press.
     pub fn flicked(&self, now: f64) -> bool {
         self.flick_at == now
     }
 
+    /// How many of the tiles are favourites (they lead the page).
     pub fn starred(&self, tiles: &[Tile]) -> usize {
         let favs = self.favs.borrow();
         tiles.iter().filter(|t| t.action.is_some_and(|a| favs.iter().any(|f| f == a))).count()

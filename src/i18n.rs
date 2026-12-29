@@ -94,7 +94,6 @@ fn german(en: &str) -> Option<&'static str> {
         "Lights" => "Licht",
         "Vehicle" => "Fahrzeug",
         "Power" => "Energie",
-        "Thrusters" => "Triebwerke",
         "Weapons" => "Waffen",
         "Doors" => "Türen",
         "Sent" => "Gesendet",
@@ -219,12 +218,16 @@ fn german(en: &str) -> Option<&'static str> {
         "Under attack" => "Unter Beschuss",
         "DOWNED" => "BEWUSSTLOS",
         "No data" => "Keine Daten",
+        "Nothing happened yet" => "Noch nichts passiert",
         "Passphrase rejected" => "Passphrase abgelehnt",
         "Game is loading …" => "Spiel lädt …",
         "In game – waiting for your character" => "Im Spiel – warte auf Spielerfigur",
         "In main menu" => "Im Hauptmenü",
         "No connection to the game" => "Keine Verbindung zum Spiel",
         "Setup in the game folder, file user.cfg:" => "Einrichtung im Spielordner, Datei user.cfg:",
+        "Wrong or missing passphrase. Copy it from Options > Comms, FOIP, VR & Head Tracking in the game." => {
+            "Passphrase falsch oder nicht eingetragen. Im Spiel unter Options > Comms, FOIP, VR & Head Tracking kopieren."
+        }
         "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it under ⚙." => {
             "Passphrase unter Options > Comms, FOIP, VR & Head Tracking kopieren und über ⚙ eintragen."
         }
@@ -255,7 +258,6 @@ fn german(en: &str) -> Option<&'static str> {
         // settings and demo
         "Settings" => "Einstellungen",
         "Display" => "Anzeige",
-        "Game" => "Spiel",
         "Close" => "Schließen",
         "Address" => "Adresse",
         "Connect" => "Verbinden",

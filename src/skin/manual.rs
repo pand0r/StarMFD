@@ -481,12 +481,8 @@ fn sign(p: &Painter, t: &TileView, ink: &Ink, th: &Theme) {
 
 fn lamps(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let Some(lamps) = d.lamps() else { return };
-    let cols = if r.width() < 480.0 { 5 } else { 10 };
-    let rows = 10 / cols;
-    let size = vec2((r.width() - (cols - 1) as f32) / cols as f32, (r.height() - (rows - 1) as f32) / rows as f32);
     p.rect_filled(r, 0.0, hair(th));
-    for (k, (name, lamp)) in lamps.into_iter().enumerate() {
-        let c = Rect::from_min_size(r.min + vec2((k % cols) as f32 * (size.x + 1.0), (k / cols) as f32 * (size.y + 1.0)), size);
+    for (name, lamp, c) in parts::lamp_cells(lamps, r, 1.0, 480.0) {
         let (fill, col, face): (_, _, fn(f32) -> _) = match lamp {
             Lamp::Major => (RED, Color32::WHITE, display),
             Lamp::Minor => (YELLOW, DARK, display),
@@ -494,7 +490,7 @@ fn lamps(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             Lamp::Dark => (th.bg, th.ink, font),
         };
         p.rect_filled(c, 0.0, fill);
-        text_in(p, c.center(), Align2::CENTER_CENTER, name, 15.0, size.x - 6.0, face, col);
+        text_in(p, c.center(), Align2::CENTER_CENTER, name, 15.0, c.width() - 6.0, face, col);
         if lamp == Lamp::Dark {
             // struck out: this ship has none, or it says nothing
             line(p, &[c.left_bottom() + vec2(5.0, -5.0), c.left_bottom() + vec2(11.0, -11.0)], 1.0, th.ink);
