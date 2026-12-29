@@ -27,7 +27,7 @@ use crate::i18n::{self, tr};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::demo::{Scenario, Sim};
 use crate::pages::{self, PageId};
-use crate::paint::{display, fitted, glow_arc, outline, plate, text_in};
+use crate::paint::{display, fitted, outline, plate, text_in};
 use crate::readings::Data;
 use crate::sound;
 use crate::skin::{self, Alarm, Page, Skin, Tab};
@@ -48,6 +48,7 @@ use crate::tiles::{ack_label, answered, long_presses, Deck};
 mod browse;
 mod scan;
 mod settings;
+mod standby;
 use browse::{Browse, Change};
 use scan::Scan;
 #[cfg(not(target_arch = "wasm32"))]
@@ -61,6 +62,9 @@ const REBOOT_TIME: f32 = 0.9;
 const REBOOT_STAGGER: f32 = 0.12;
 /// Seconds without a new frame before the data counts as stale.
 const STALE_AFTER: f64 = 5.0;
+/// Between two looks for an update.
+#[cfg(not(target_arch = "wasm32"))]
+const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// Seconds a change of the law stays over the panels.
 const TOAST_TIME: f64 = 4.0;
 /// Seconds the missile band outlasts its lamp, so a lamp that flickers does not make it jump.
@@ -197,6 +201,12 @@ pub struct App {
     show_settings: bool,
     #[cfg(not(target_arch = "wasm32"))]
     settings: Settings,
+    /// Whether the start page shows how to set StarMFD up; unset: while there is no passphrase.
+    #[cfg(not(target_arch = "wasm32"))]
+    setup: Option<bool>,
+    /// Why the last try to reach the game failed. The retries come and go, this stays.
+    #[cfg(not(target_arch = "wasm32"))]
+    last_error: String,
     panels: Vec<PanelState>,
     fader: Fader,
     applied: Option<Theme>,
@@ -265,6 +275,12 @@ struct Host {
     headless: bool,
     check_updates: bool,
     updater: Updater,
+    /// When it was last looked for an update.
+    checked: std::time::Instant,
+    /// An update found at the start is still to be offered. One found later shows in the status bar only.
+    offer: bool,
+    /// The question on screen.
+    open: Option<Question>,
     web_on: bool,
     /// Secret path segment of the iPad URL; anyone with it can trigger actions.
     web_token: String,
@@ -291,6 +307,14 @@ struct Host {
     /// The contract texts in the game itself, and what goes into them.
     texts: Texts,
     text_options: gametext::Options,
+}
+
+/// What StarMFD asks over the MFDs, one at a time.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Question {
+    Update,
+    Read,
 }
 
 /// What came of a look at the game's data.
@@ -401,6 +425,9 @@ impl Host {
             headless,
             check_updates,
             updater,
+            checked: std::time::Instant::now(),
+            offer: check_updates,
+            open: None,
             // server mode is pointless without the server
             web_on: headless || get("web").as_deref() == Some("1"),
             web_token: get("web_token").unwrap_or_else(new_token),
@@ -513,6 +540,24 @@ impl Host {
             let _ = tx.send(made);
             ctx.request_repaint();
         });
+    }
+
+    /// Looks for an update once more. What it finds is no longer offered by itself.
+    fn check_again(&mut self) {
+        self.checked = std::time::Instant::now();
+        self.offer = false;
+        self.updater.check();
+    }
+
+    /// The question to show. The one on screen stays until it is answered: no button may change its
+    /// meaning under the finger.
+    fn question(&mut self) -> Option<Question> {
+        let due = |q| match q {
+            Question::Update => self.offer && self.updater.state() != update::State::Idle,
+            Question::Read => !self.demo && self.ask.as_ref().is_some_and(|a| a.stamp != self.refused),
+        };
+        self.open = self.open.into_iter().chain([Question::Update, Question::Read]).find(|q| due(*q));
+        self.open
     }
 
     /// The player's word on reading the game's data.
@@ -653,6 +698,10 @@ impl App {
             show_settings: false,
             #[cfg(not(target_arch = "wasm32"))]
             settings: Settings::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            setup: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            last_error: String::new(),
             panels: Vec::new(),
             fader: Fader::new(skin.dress(theme::NEUTRAL)),
             applied: None,
@@ -875,6 +924,9 @@ impl eframe::App for App {
                 self.reconnect();
             }
             self.host.take_catalogue();
+            if self.host.check_updates && self.host.checked.elapsed() >= CHECK_EVERY {
+                self.host.check_again();
+            }
             let linked = !self.host.demo && matches!(self.session.status(), ConnectionStatus::Connected);
             if linked && !std::mem::replace(&mut self.host.linked, linked) {
                 // StarMFD may have been running since before a patch
@@ -1003,7 +1055,7 @@ impl App {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(th.bg).inner_margin(16))
                 .show(ui, |ui| self.server_view(ui, &th, frame.as_ref()));
-            self.ask_to_read(&ctx, &th, frame.as_ref(), now);
+            self.ask(&ctx, &th, frame.as_ref(), now);
             return;
         }
 
@@ -1077,29 +1129,48 @@ impl App {
             });
 
         #[cfg(not(target_arch = "wasm32"))]
-        self.ask_to_read(&ctx, &th, frame.as_ref(), now);
+        self.ask(&ctx, &th, frame.as_ref(), now);
         self.warn(&ctx, &th, frame.as_ref().filter(|_| !stale), now);
     }
 
-    /// Asks before StarMFD reads the game's own data, the first time and after every patch (requested by
-    /// the user). Alarms go first.
+    /// Asks before StarMFD reads the game's own data, the first time and after every patch, and offers an
+    /// update found at the start (both requested by the user). Alarms go first.
     #[cfg(not(target_arch = "wasm32"))]
-    fn ask_to_read(&mut self, ctx: &egui::Context, th: &Theme, frame: Option<&Frame>, now: f64) {
-        let Some(ask) = self.host.ask.clone().filter(|a| !self.host.demo && a.stamp != self.host.refused) else { return };
+    fn ask(&mut self, ctx: &egui::Context, th: &Theme, frame: Option<&Frame>, now: f64) {
         if self.threat.incoming(now) || frame.is_some_and(pages::exposed) {
             return;
         }
+        let Some(question) = self.host.question() else { return };
         let window = ctx.content_rect();
         let w = (window.width() - 32.0).min(480.0);
         let mut said = None;
         egui::Area::new(egui::Id::unique("ask")).order(egui::Order::Middle).pivot(egui::Align2::CENTER_CENTER).fixed_pos(window.center()).show(ctx, |ui| {
             egui::Frame::NONE.fill(th.panel).stroke(Stroke::new(2.0, th.primary)).inner_margin(20.0).show(ui, |ui| {
                 ui.set_width(w - 40.0);
-                said = settings::ask(ui, th, &ask);
+                said = match question {
+                    Question::Update => settings::offer(ui, th, &self.host.updater.state(), window.height()),
+                    Question::Read => self.host.ask.as_ref().and_then(|a| settings::ask(ui, th, a)),
+                };
             });
         });
-        if let Some(yes) = said {
-            self.host.allow(yes);
+        match (question, said) {
+            (_, None) => {}
+            (Question::Read, Some(yes)) => self.host.allow(yes),
+            (Question::Update, Some(true)) => self.update_step(ctx, now),
+            (Question::Update, Some(false)) => self.host.offer = false,
+        }
+    }
+
+    /// The next step of an update: install it, or restart into it.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update_step(&mut self, ctx: &egui::Context, now: f64) {
+        match self.host.updater.state() {
+            update::State::Available(..) | update::State::Failed(_) => self.host.updater.install(),
+            update::State::Ready => match update::restart() {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => self.message = Some((e.to_string(), now)),
+            },
+            _ => {}
         }
     }
 
@@ -1281,8 +1352,7 @@ impl App {
         if !self.host.headless && bar_button(ui, self.skin, th, fs, display(self.skin.type_size() - 1.0), false).clicked() {
             self.fullscreen = !self.fullscreen;
         }
-        let updater = &self.host.updater;
-        let label = match updater.state() {
+        let label = match self.host.updater.state() {
             update::State::Available(v, _) => Some((format!("{} v{v}", th.word("Update")), String::new())),
             update::State::Installing => Some((th.word(tr("Update …")), String::new())),
             update::State::Ready => Some((th.word(tr("Restart")), String::new())),
@@ -1297,14 +1367,7 @@ impl App {
                     self.notice = Some((err, resp.rect.left(), now));
                     return;
                 }
-                match updater.state() {
-                    update::State::Available(..) | update::State::Failed(_) => updater.install(),
-                    update::State::Ready => match update::restart() {
-                        Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                        Err(e) => self.message = Some((e.to_string(), now)),
-                    },
-                    _ => {}
-                }
+                self.update_step(ui.ctx(), now);
             }
         }
     }
@@ -1394,7 +1457,9 @@ impl App {
         // tab row
         let tab_h = 40.0;
         let full = ui.max_rect();
-        let body = Rect::from_min_max(pos2(full.left(), full.top() + tab_h + th.gap), full.max);
+        // the start page alone needs no tab
+        let above = if pages.len() > 1 { tab_h + th.gap } else { 0.0 };
+        let body = Rect::from_min_max(pos2(full.left(), full.top() + above), full.max);
         // a quick sideways flick over the page turns to its neighbour
         if let Some(step) = flick(ui, body, now) {
             let at = pages.iter().position(|p| *p == page).unwrap_or(0) as isize;
@@ -1406,7 +1471,7 @@ impl App {
         let tab_w = (full.width() - th.gap * (pages.len() - 1) as f32) / pages.len() as f32;
         let ctx = ui.ctx().clone();
         let mut row = Vec::with_capacity(pages.len());
-        for (k, p) in pages.iter().enumerate() {
+        for (k, p) in pages.iter().enumerate().filter(|_| pages.len() > 1) {
             let r = Rect::from_min_size(pos2(tabs.left() + k as f32 * (tab_w + th.gap), tabs.top()), vec2(tab_w, tab_h));
             let tab_id = ui.scope_id().with(("tab", k));
             let resp = ui.interact(r, tab_id, Sense::click());
@@ -1423,7 +1488,9 @@ impl App {
         }
         let active = pages.iter().position(|p| *p == page).unwrap_or(0) as f32;
         let x = ctx.animate_value_with_time(ui.scope_id().with("tab_line"), active, 0.25);
-        self.skin.tabs(ui.painter(), &row, x, th);
+        if !row.is_empty() {
+            self.skin.tabs(ui.painter(), &row, x, th);
+        }
         let below_tabs = painted(ui);
 
         // the pause menu is open: the game takes no actions, so the page steps back like a stale one
@@ -1435,7 +1502,7 @@ impl App {
         let mut nav = lookup.map(|k| std::mem::take(&mut self.panels[i].browse[k])).unwrap_or_default();
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
             if page == PageId::Status {
-                start_demo = self.status_page(ui, th, frame);
+                start_demo = self.standby_page(ui, th, self.session.status(), frame, now);
             } else if page == PageId::Scanning {
                 self.scanner(ui, th, frame, dim, now, body);
                 if dim {
@@ -1473,80 +1540,6 @@ impl App {
             self.set_demo(true);
         }
         (page, body, below_tabs)
-    }
-
-    /// Connection state and setup help. True when the player pressed "start demo".
-    fn status_page(&self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>) -> bool {
-        const CFG: &str = "server.game.telemetry.enabled = 1\nserver.game.telemetry.trigger.actions.enabled = 1";
-        let connected = matches!(self.session.status(), ConnectionStatus::Connected);
-        ui.add_space(12.0);
-        let h = |s: &str| egui::RichText::new(s).size(22.0).color(th.ink).strong();
-        let t = |s: &str| egui::RichText::new(s).size(16.0).color(th.text);
-        match self.session.status() {
-            ConnectionStatus::Unauthenticated => {
-                ui.label(h(tr("Passphrase rejected")));
-                ui.label(t(tr(PASSPHRASE_HINT)));
-            }
-            ConnectionStatus::Connected => {
-                let state = frame.and_then(|f| f.game.as_ref()).map(|g| g.state());
-                ui.label(h(tr(match state {
-                    Some(GameState::Loading) => "Game is loading …",
-                    Some(GameState::InGame) => "In game – waiting for your character",
-                    _ => "In main menu",
-                })));
-            }
-            // retries flip between both states every few seconds: one steady layout with a spinner,
-            // the last error kept through the retry so the height never jumps
-            status => {
-                let id = egui::Id::unique("last_conn_error");
-                if let ConnectionStatus::Disconnected { last_error } = status {
-                    ui.data_mut(|d| d.insert_temp(id, last_error.unwrap_or_default()));
-                }
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                    let a = (ui.input(|i| i.time) * 300.0 % 360.0) as f32;
-                    glow_arc(ui.painter(), r.center(), 9.0, a, a + 270.0, 2.5, th.primary);
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-                    ui.label(h(tr("No connection to the game")));
-                });
-                let e = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-                ui.label(t(if e.is_empty() { " " } else { &e }));
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(e) = &self.host.pass_error {
-            ui.label(egui::RichText::new(format!("Passphrase: {e}")).color(th.alert));
-        }
-        ui.add_space(16.0);
-        // the setup is done once the game answers
-        if !connected {
-            ui.label(t(tr("Setup in the game folder, file user.cfg:")));
-            ui.label(egui::RichText::new(CFG).monospace().size(15.0).color(th.accent));
-            // no clipboard in the web client: without HTTPS the browser refuses, and user.cfg is on the PC anyway
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let (id, now) = (egui::Id::unique("cfg_copied"), ui.input(|i| i.time));
-                let copied = ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|at| now - at < 2.0);
-                if bar_button(ui, self.skin, th, &th.word(tr(if copied { "Copied" } else { "Copy" })), display(12.0), false).clicked() {
-                    ui.ctx().copy_text(CFG.into());
-                    ui.data_mut(|d| d.insert_temp(id, now));
-                }
-            }
-            ui.add_space(8.0);
-            // the web client has no passphrase field: it never travels over the network
-            ui.label(t(tr(if cfg!(target_arch = "wasm32") {
-                "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it in StarMFD on the PC under ⚙."
-            } else {
-                "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it under ⚙."
-            })));
-            ui.add_space(16.0);
-        }
-        // the demo is started on the PC
-        if cfg!(target_arch = "wasm32") {
-            return false;
-        }
-        ui.label(t(tr("Try it without the game:")));
-        bar_button(ui, self.skin, th, &th.word(tr("Start demo")), display(12.0), true).clicked()
     }
 
     /// The page's tiles: `Deck` takes the input and says what each one shows, the skin arranges and paints.
@@ -1615,7 +1608,7 @@ impl App {
                     self.host.headless = false;
                 }
                 if !self.session.is_demo() && !matches!(self.session.status(), ConnectionStatus::Connected) {
-                    start_demo = self.status_page(ui, th, frame);
+                    start_demo = self.server_standby(ui, th, frame);
                 }
             });
         });
@@ -1703,8 +1696,13 @@ fn scroll_hint<T>(p: &egui::Painter, r: Rect, th: &Theme, out: &egui::scroll_are
 
 /// Status-bar button in the skin's style; `strong` makes it stand out.
 fn bar_button(ui: &mut Ui, skin: &dyn Skin, th: &Theme, text: &str, font: FontId, strong: bool) -> egui::Response {
+    skin_button(ui, skin, th, text, font, strong, 34.0)
+}
+
+/// Same, `h` high.
+fn skin_button(ui: &mut Ui, skin: &dyn Skin, th: &Theme, text: &str, font: FontId, strong: bool, h: f32) -> egui::Response {
     let g = ui.painter().layout_no_wrap(text.to_string(), font, if strong { skin.strong_ink(th) } else { th.text });
-    let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 24.0).max(44.0), 34.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 24.0).max(44.0), h), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     let press = ui.ctx().animate_bool_with_time(resp.id, resp.is_pointer_button_down_on(), 0.12);
     skin.button(ui.painter(), r, strong, resp.hovered(), press, th);

@@ -8,7 +8,7 @@ use super::classic;
 use super::layout::{arrange, group, hero, keys, Block, Grid, Hero};
 use super::leaf;
 use super::parts::{self, based, button_text, hold_fill, ship, stripes, words, words_mid, Ink};
-use super::{Alarm, Face, Fonts, Page, Plan, Skin, Tab};
+use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
@@ -193,10 +193,7 @@ impl Skin for Manual {
             PageId::Pilot => vec![
                 hero(&["Shields", "Flight", "Heading", "Fuel", "G"], if low { 470.0 } else { (w * 0.58).clamp(330.0, 480.0) }),
                 lamps(),
-                keys(4, 58.0, 84.0, &[
-                    ("Landing gear", 1), ("Master", if low { 1 } else { 2 }), ("Lights", 1), ("VTOL", 1), ("Quantum", 2), ("Ping", 1),
-                    ("Transformation", 1), ("ATC", 1), ("Docking", 1), ("Hail", 1), ("Flight Ready", 1),
-                ]),
+                parts::pilot(low, 58.0, 84.0),
             ],
             PageId::Drive => vec![
                 hero(&["Drive", "Hull", "Heading", "Fuel"], if low { 470.0 } else { (w * 0.72).clamp(340.0, 520.0) }),
@@ -293,6 +290,73 @@ impl Skin for Manual {
             PageId::Mission => order(p, r, d, th),
             _ => views(p, r, d, th),
         }
+    }
+
+    /// The ship as a drawing, laid up; a scan line runs over it.
+    fn search(&self, p: &Painter, r: Rect, s: &Standby, th: &Theme) {
+        p.rect_filled(r, 0.0, th.panel);
+        let k = (r.width() / 58.0).min(r.height() / 64.0);
+        let c = r.center() - vec2(0.0, 2.0 * k);
+        let hull = ship(c, k, false);
+        if s.found {
+            icon(p, icons::ship(false), Vec2::splat(512.0), parts::ship_rect(c, k), tinted(th));
+        }
+        let (half, up, down) = (20.7 * k, 23.0 * k, 23.0 * k);
+        centre(p, c - vec2(0.0, up + 3.0 * k), c + vec2(0.0, down + 2.0 * k), th);
+        centre(p, c - vec2(half + 4.0 * k, 0.0), c + vec2(half + 4.0 * k, 0.0), th);
+        p.add(Shape::closed_line(hull, Stroke::new(2.2, th.text)));
+        p.add(Shape::closed_line(vec![c - vec2(0.0, 15.0 * k), c + vec2(1.8 * k, -7.0 * k), c + vec2(-1.8 * k, -7.0 * k)], Stroke::new(1.3, th.text)));
+        p.circle_stroke(c + vec2(0.0, 3.0 * k), 2.6 * k, Stroke::new(1.5, th.text));
+        let y = c.y + down + 4.0 * k;
+        for x in [-half, half] {
+            line(p, &[pos2(c.x + x, c.y + 11.0 * k), pos2(c.x + x, y + 6.0)], 1.0, th.text);
+        }
+        measure(p, pos2(c.x - half, y), pos2(c.x + half, y), tr(if s.found { "Ship, ready" } else { "Ship, laid up" }), "", (2.6 * k).clamp(12.0, 18.0), th);
+        if s.searching {
+            // down and up again, slower towards the ends
+            let y = c.y - up + (up + down) * (0.5 - 0.5 * (s.now * 0.63).cos() as f32);
+            let x = half + 2.0 * k;
+            p.rect_filled(Rect::from_min_max(pos2(c.x - x, y - 3.0 * k), pos2(c.x + x, y)), 0.0, th.primary.gamma_multiply(0.35));
+            line(p, &[pos2(c.x - x, y), pos2(c.x + x, y)], 2.0, th.ink);
+        }
+    }
+
+    /// A sheet: the drawing, and beside or below it the words over a title block.
+    fn standby(&self, p: &Painter, r: Rect, s: &Standby, th: &Theme) -> Rect {
+        sheet(p, r, th);
+        let wide = r.width() >= 760.0;
+        let (w, m) = if wide { ((r.width() * 0.34).clamp(330.0, 440.0), 26.0) } else { (r.width(), 16.0) };
+        let size = if wide { 44.0 } else { 30.0 };
+        let title = words(p, s.title, size, vec2(w - 2.0 * m, size * 3.6), display, th.text);
+        let hint = words(p, s.hint, 19.0, vec2(w - 2.0 * m, 120.0), font, th.ink);
+        let foot = if s.buttons.y > 0.0 { s.buttons.y + 18.0 } else { 0.0 };
+        let h = m + title.size().y + 14.0 + hint.size().y + 18.0 + foot;
+        let rows: Vec<(&str, &str)> = [("State", s.state), ("Channel", s.channel), ("Sheet", tr("1, before the start"))].into_iter().filter(|r| !r.1.is_empty()).collect();
+        let row = 36.0;
+        // the title block goes first where it gets tight
+        let block = rows.len() as f32 * row;
+        let block = if r.height() - h - block < if wide { 0.0 } else { 160.0 } { 0.0 } else { block };
+        let text = if wide { Rect::from_min_max(pos2(r.right() - w, r.top()), r.max) } else { Rect::from_min_max(pos2(r.left(), r.bottom() - h - block), r.max) };
+        let draw = if wide { Rect::from_min_max(r.min, pos2(text.left(), r.bottom())) } else { Rect::from_min_max(r.min, pos2(r.right(), text.top())) };
+        let draw = draw.shrink(if wide { 26.0 } else { 10.0 });
+        if draw.width().min(draw.height()) > 90.0 {
+            self.search(p, draw, s, th);
+        }
+        line(p, &[text.min, if wide { text.left_bottom() } else { text.right_top() }], 1.5, th.text);
+        let at = text.min + Vec2::splat(m);
+        let next = at.y + title.size().y + 14.0;
+        let below = next + hint.size().y + 18.0;
+        p.galley(at, title, th.text);
+        p.galley(pos2(at.x, next), hint, th.ink);
+        if block > 0.0 {
+            for (k, (name, value)) in rows.iter().enumerate() {
+                let y = text.bottom() - block + k as f32 * row;
+                line(p, &[pos2(text.left(), y), pos2(text.right(), y)], 1.0, th.text);
+                text_in(p, pos2(at.x, y + row / 2.0), Align2::LEFT_CENTER, tr(name), 17.0, text.width() * 0.3, font, th.ink);
+                text_in(p, pos2(text.right() - m, y + row / 2.0), Align2::RIGHT_CENTER, value, 17.0, text.width() * 0.5, font, th.text);
+            }
+        }
+        Rect::from_min_size(pos2(at.x, below), s.buttons)
     }
 
     fn missile(&self, p: &Painter, _window: Rect, band: Rect, a: &Alarm, th: &Theme) {

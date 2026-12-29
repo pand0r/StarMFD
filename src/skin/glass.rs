@@ -5,7 +5,7 @@ use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, St
 use super::classic;
 use super::layout::{arrange, group, hero, keys, Block, Grid, Hero};
 use super::parts::{self, faces, gradient, hold_fill, ship, ship_rect, words, Ink};
-use super::{Alarm, Face, Fonts, Page, Plan, Skin, Tab};
+use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
@@ -85,10 +85,7 @@ impl Skin for Glass {
             PageId::Pilot => vec![
                 hero(&["Shields", "Flight", "Heading", "Fuel", "G"], (w * 0.58).clamp(260.0, 400.0)),
                 lamps(),
-                keys(4, 62.0, 92.0, &[
-                    ("Landing gear", 1), ("Master", if low { 1 } else { 2 }), ("Lights", 1), ("VTOL", 1), ("Quantum", 2), ("Ping", 1),
-                    ("Transformation", 1), ("ATC", 1), ("Docking", 1), ("Hail", 1), ("Flight Ready", 1),
-                ]),
+                parts::pilot(low, 62.0, 92.0),
             ],
             PageId::Drive => vec![
                 hero(&["Drive", "Hull", "Heading", "Fuel"], (w * 0.6).clamp(260.0, 420.0)),
@@ -176,6 +173,26 @@ impl Skin for Glass {
             PageId::Mission => contract(p, r, d, th),
             _ => flight_display(p, r, d, th),
         }
+    }
+
+    /// A compass card around the ship.
+    fn search(&self, p: &Painter, r: Rect, s: &Standby, th: &Theme) {
+        let (c, rad) = (r.center(), r.width().min(r.height()) / 2.0 - 2.0);
+        p.circle_filled(c, rad, plate(th));
+        for deg in (0..360).step_by(if rad < 90.0 { 10 } else { 5 }) {
+            let dir = Vec2::angled((deg as f32 - 90.0).to_radians());
+            let len = if deg % 30 == 0 { 0.085 } else { 0.045 };
+            p.line_segment([c + dir * rad * 0.97, c + dir * rad * (0.97 - len)], Stroke::new(1.5, SCALE));
+            if deg % 90 == 0 {
+                p.text(c + dir * rad * 0.79, Align2::CENTER_CENTER, heading_name(deg), display((rad * 0.092).max(11.0)), Color32::WHITE);
+            } else if deg % 30 == 0 && rad > 105.0 {
+                p.text(c + dir * rad * 0.79, Align2::CENTER_CENTER, format!("{:02}", deg / 10), font((rad * 0.075).max(10.0)), SCALE);
+            }
+        }
+        p.circle_stroke(c, rad * 0.55, Stroke::new(rad * 0.04, th.primary.gamma_multiply(if s.found { 0.9 } else { 0.25 })));
+        parts::search_beam(p, c, rad * 0.97, s, th.primary);
+        let at = ship_rect(c, rad * 0.0115).round_ui();
+        icon(p, icons::ship(false), at.size(), at, if s.found { th.primary } else { Color32::WHITE });
     }
 
     fn missile(&self, p: &Painter, window: Rect, band: Rect, a: &Alarm, th: &Theme) {
@@ -331,8 +348,9 @@ fn quantum(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
     let r = t.rect.shrink2(vec2(12.0, 8.0));
     let k = (t.rect.height() / 76.0).clamp(0.85, 1.3);
     let name = match &q.destination {
-        Some(to) => format!("{} › {to}", tr("Quantum")),
-        None => tr("Quantum").to_owned(),
+        // a narrow key has no room for the destination
+        Some(to) if r.width() > 170.0 => format!("{} › {to}", tr("Quantum")),
+        _ => tr("Quantum").to_owned(),
     };
     let right: Vec<String> = [q.distance_m.map(crate::pages::distance), q.eta_s.map(crate::pages::span)].into_iter().flatten().collect();
     let right_w = if right.is_empty() { 0.0 } else { 74.0 * k };

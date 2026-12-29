@@ -507,6 +507,8 @@ fn listed(f: &Frame, ships: &[&str]) -> bool {
 const OPERATOR: Tile = t("Mode", Kind::Mode(|f| operator_mode_label(f).map(|m| (m, false))), Some("v_operator_mode_cycle_forward"));
 const LIGHTS: Tile = toggle("Lights", |f| veh(f).map(|v| v.lights_enabled), "v_lights");
 const POWER: Tile = toggle("Power", |f| power(f).map(|p| p.powerplants), "v_power_toggle");
+const STARMAP: Tile = button("Starmap", "v_starmap");
+const MOBIGLAS: Tile = button("mobiGlas", "mobiglas");
 const DOORS: Tile =
     toggle("Doors", |f| Some(veh(f)?.doors.as_ref()?.open_state() == DoorOpenState::Opened), "v_toggle_all_doors")
         .says("Closed", "Open");
@@ -523,6 +525,8 @@ fn pilot() -> Vec<Tile> {
             .says("Up", "Down"),
         t("Master", Kind::Mode(master_mode), Some("v_master_mode_cycle")),
         button("Ping", "v_invoke_ping"),
+        STARMAP,
+        MOBIGLAS,
         LIGHTS,
         t("VTOL", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.vtol)), Some("v_vtol_toggle")),
         // only ships that can transform report a transformation state
@@ -531,11 +535,12 @@ fn pilot() -> Vec<Tile> {
             ..t("Transformation", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.transformation)), Some("v_transform_cycle"))
                 .says("Retracted", "Deployed")
         },
-        text("G", |f| instr(f)?.g_meter.as_ref().map(|g| format!("{:.1} G\nmax {:.1}", g.current, g.max))),
-        t("Flight Ready", Kind::Ignition(running), Some("v_flightready")),
         button("ATC", "v_atc_request"),
         button("Docking", "v_toggle_docking_request"),
         button("Hail", "v_target_hail"),
+        // two wide, so the HUD's last row has no gap
+        wide("G", |f| instr(f)?.g_meter.as_ref().map(|g| format!("{:.1} G\nmax {:.1}", g.current, g.max))),
+        Tile { w: 2, ..t("Flight Ready", Kind::Ignition(running), Some("v_flightready")) },
     ]
 }
 
@@ -657,8 +662,8 @@ fn self_page() -> Vec<Tile> {
         }),
         text("CrimeStat", |f| actor(f)?.state.as_ref().map(|s| s.crime_stat.to_string())),
         widget("Contract", Widget::Mission, 2, 1),
-        button("mobiGlas", "mobiglas"),
-        button("Starmap", "v_starmap"),
+        MOBIGLAS,
+        STARMAP,
         button("Flashlight", "toggle_flashlight"),
         t(
             "Helmet",

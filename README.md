@@ -39,7 +39,7 @@
 | **🖥️ Fits any screen** | 1 to 3 MFDs side by side, tiles grow with the window, big touch targets, window or fullscreen. Switch pages with the tabs or a sideways swipe. Run several windows with their own profile on several monitors. |
 | **🛰️ Server watch** | Optional server info page with FPS, frame times, VRAM, ping, packet loss and server FPS. A heuristic warns you when the server looks like it is about to crash. |
 | **📱 iPad as MFD** | Use an iPad (or any tablet browser) as a touch MFD: StarMFD serves the very same display over your local network. Scan the QR code, add it to the home screen, and taps go straight to the game. |
-| **⬆️ Updates itself** | Checks GitHub for a new release at start. One click downloads it, replaces the app and restarts. |
+| **⬆️ Updates itself** | Checks GitHub for a new release at start and every hour. One click downloads it, replaces the app and restarts. |
 | **🔒 Stays local** | Telemetry is read from `127.0.0.1`. It only leaves your PC if you switch on the iPad server, and then only to devices in your local network that know the secret link. |
 
 ## ◢ Gallery
@@ -124,7 +124,7 @@ The iPad shows exactly what the PC shows, with its own page choice. Settings are
 
 ## ◢ Updates
 
-StarMFD asks GitHub for the latest release once at start. When a newer version exists, an **UPDATE vX.Y.Z** button appears in the status bar. Click it, wait a moment, then press **RESTART**. The check can be switched off under ⚙ › *Updates & info*. Downloads are verified against the checksum GitHub publishes for the release file.
+StarMFD asks GitHub for the latest release at start and then every hour. When a newer version exists, an **UPDATE vX.Y.Z** button appears in the status bar; one found at start is also offered in a window with what is new. Click it, wait a moment, then press **RESTART**. The check can be switched off under ⚙ › *Updates & info*. Downloads are verified against the checksum GitHub publishes for the release file.
 
 ## ◢ Privacy
 

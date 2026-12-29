@@ -6,7 +6,7 @@ use eframe::egui::{Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, St
 use super::classic;
 use super::layout::{arrange, hero, keys, Block, Grid, Hero};
 use super::parts::{self, based, button_text, hold_fill, ship_rect, stacked, stripes, words, Ink};
-use super::{Alarm, Face, Fonts, Page, Plan, Skin, Tab};
+use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
@@ -93,10 +93,7 @@ impl Skin for Livery {
             PageId::Pilot => vec![
                 hero(&["Shields", "Flight", "Heading", "Fuel", "G"], (w * 0.62).clamp(290.0, 440.0)),
                 lamps(),
-                keys(4, 62.0, 88.0, &[
-                    ("Landing gear", 1), ("Master", if low { 1 } else { 2 }), ("Lights", 1), ("VTOL", 1), ("Quantum", 2), ("Ping", 1),
-                    ("Transformation", 1), ("ATC", 1), ("Docking", 1), ("Hail", 1), ("Flight Ready", 1),
-                ]),
+                parts::pilot(low, 62.0, 88.0),
             ],
             PageId::Drive => vec![
                 hero(&["Drive", "Hull", "Heading", "Fuel"], (w * 0.66).clamp(290.0, 460.0)),
@@ -191,6 +188,66 @@ impl Skin for Livery {
             PageId::Mining => {}
             _ => flight(p, r, d, th),
         }
+    }
+
+    fn search(&self, p: &Painter, r: Rect, _s: &Standby, th: &Theme) {
+        p.rect_filled(r, 0.0, th.primary);
+        bands(p, r, shade(th));
+        icon_turned(p, icons::ship(false), ship_rect(r.center(), r.width().min(r.height()) / 64.0), over(th), 0.0, r.center());
+    }
+
+    /// A painted hull with the words as large as they go; what to do stands below.
+    fn standby(&self, p: &Painter, r: Rect, s: &Standby, th: &Theme) -> Rect {
+        let wide = r.width() >= 760.0;
+        let m = if wide { 26.0 } else { 16.0 };
+        // below: the hint, and the buttons beside or under it
+        let beside = wide && s.buttons.x > 0.0;
+        let text_w = r.width() - 2.0 * m - if beside { s.buttons.x + 2.0 * m + 4.0 } else { 0.0 };
+        let hint = words(p, s.hint, if wide { 23.0 } else { 19.0 }, vec2(text_w, 90.0), font, th.text);
+        let under = if beside || s.buttons.y == 0.0 { 0.0 } else { s.buttons.y + 14.0 };
+        let foot = (hint.size().y + under + 2.0 * m).max(if beside { s.buttons.y + 2.0 * m } else { 0.0 });
+        let top = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() - foot - 4.0));
+        let low = Rect::from_min_max(pos2(r.left(), top.bottom() + 4.0), r.max);
+        p.rect_filled(top, 0.0, th.primary);
+        bands(p, top, shade(th));
+        let col = over(th);
+
+        // a slanted bar per step, a few of them lit and on the move
+        let gauge = Rect::from_min_max(pos2(top.left() + m, top.bottom() - m - 26.0), pos2(top.left() + if wide { top.width() * 0.44 } else { top.width() - m }, top.bottom() - m));
+        let n = (gauge.width() / 23.0).max(6.0) as usize;
+        let step = gauge.width() / n as f32;
+        let first = (s.now * 9.0) as usize % n;
+        for k in 0..n {
+            let x = gauge.left() + k as f32 * step;
+            let lean = step * 0.45;
+            let on = s.found || s.searching && (k + n - first) % n < 5;
+            let pts = vec![pos2(x + lean, gauge.top()), pos2(x + lean + step * 0.6, gauge.top()), pos2(x + step * 0.6, gauge.bottom()), pos2(x, gauge.bottom())];
+            p.add(Shape::convex_polygon(pts, if on { col } else { col.gamma_multiply(0.2) }, Stroke::NONE));
+        }
+
+        let room = Rect::from_min_max(top.min + Vec2::splat(m), pos2(top.right() - m, gauge.top() - 16.0));
+        let area = if wide { vec2(room.width() * 0.52, room.height()) } else { vec2(room.width(), room.height() * 0.5) };
+        let (rows, size) = stacked(p, s.title, 170.0, area, 0.88);
+        for (k, row) in rows.iter().enumerate() {
+            based(p, room.left(), room.top() + size * (0.74 + 0.88 * k as f32), -1, row, size, area.x, display, col);
+        }
+        let text_h = size * 0.88 * rows.len() as f32;
+        let place = if wide { Rect::from_min_max(pos2(room.left() + area.x + m, top.top() + m), top.max - Vec2::splat(m)) } else { Rect::from_min_max(room.min + vec2(0.0, text_h + 10.0), room.max) };
+        let side = place.width().min(place.height()) * if wide { 1.15 } else { 1.0 };
+        if side > 60.0 {
+            icon_turned(p, icons::ship(false), Rect::from_center_size(place.center(), Vec2::splat(side)), col, 0.0, place.center());
+        }
+
+        p.rect_filled(low, 0.0, th.panel);
+        let y = if beside { low.center().y - hint.size().y / 2.0 } else { low.top() + m };
+        let below = y + hint.size().y + 14.0;
+        p.galley(pos2(low.left() + m, y), hint, th.text);
+        if beside {
+            let x = low.right() - m - s.buttons.x;
+            p.rect_filled(Rect::from_min_size(pos2(x - m - 4.0, low.top()), vec2(4.0, low.height())), 0.0, th.bg);
+            return Rect::from_min_size(pos2(x, low.center().y - s.buttons.y / 2.0), s.buttons);
+        }
+        Rect::from_min_size(pos2(low.left() + m, below), s.buttons)
     }
 
     fn missile(&self, p: &Painter, _window: Rect, band: Rect, a: &Alarm, th: &Theme) {

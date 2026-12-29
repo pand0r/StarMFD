@@ -90,6 +90,24 @@ pub struct Alarm<'a> {
     pub now: f64,
 }
 
+/// The start page while there is no character in the game to show anything about (`ui/standby.rs`).
+pub struct Standby<'a> {
+    pub title: &'a str,
+    pub hint: &'a str,
+    /// Release channel, empty while it is unknown, and the state of the connection.
+    pub channel: &'a str,
+    pub state: &'a str,
+    /// Game, channel and passphrase, for a skin with lamps: fine, not yet, or not known.
+    pub lamps: [(&'a str, Option<bool>); 3],
+    /// Still looking for the game: the picture moves.
+    pub searching: bool,
+    /// The game answers.
+    pub found: bool,
+    /// Room the buttons take; none on the iPad.
+    pub buttons: Vec2,
+    pub now: f64,
+}
+
 pub trait Skin: Sync {
     /// Stored in the profile, so it never changes.
     fn id(&self) -> &'static str;
@@ -134,6 +152,15 @@ pub trait Skin: Sync {
     /// Press zones of the buttons inside the power panel, for a skin that draws one.
     fn power_zones(&self, _t: &Tile, _r: Rect, _unit: f32) -> Option<[Rect; 4]> {
         None
+    }
+
+    /// The picture of the start page: the player's ship, looked around while the game is not there.
+    fn search(&self, p: &Painter, r: Rect, s: &Standby, th: &Theme) {
+        parts::scope(p, r.center(), r.width().min(r.height()) / 2.0 - 2.0, s, th.primary, th.bg);
+    }
+    /// The whole start page. Returns where the buttons go, `Standby::buttons` in size.
+    fn standby(&self, p: &Painter, r: Rect, s: &Standby, th: &Theme) -> Rect {
+        parts::standby(p, r, s, th, |r| self.search(p, r, s, th))
     }
 
     /// Missile or helmet warning: fills `band`; what it paints elsewhere in the window stays at the very edge.

@@ -25,6 +25,8 @@ pub struct Rig {
     tank: Option<ActorCrewRole>,
     /// The iPad's settings instead of the app; whether the PC answers.
     pad: Option<bool>,
+    /// The start page in this state of the connection instead of the app.
+    wait: Option<ConnectionStatus>,
     stats: stats::Stats,
     textures: HashMap<TextureId, ([usize; 2], Vec<Color32>)>,
 }
@@ -34,7 +36,7 @@ impl Rig {
         let ctx = egui::Context::default();
         let opts = Options { app_name: "test".into(), demo: true, fullscreen: false, headless: false };
         let app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), opts);
-        Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, pad: None, stats: Default::default(), textures: HashMap::new() }
+        Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, pad: None, wait: None, stats: Default::default(), textures: HashMap::new() }
     }
 
     fn dressed(size: Vec2, skin: &'static dyn Skin, scenario: Scenario, maker: &str) -> Self {
@@ -101,6 +103,18 @@ impl Rig {
                 let th = self.app.skin.dress(theme::NEUTRAL);
                 self.app.apply_visuals(ui.ctx(), &th);
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap)).show(ui, |ui| self.app.pad_settings(ui, &th, reach, "PTU"));
+                return;
+            }
+            if let Some(status) = self.wait.clone() {
+                let th = self.app.skin.dress(theme::NEUTRAL);
+                self.app.apply_visuals(ui.ctx(), &th);
+                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap)).show(ui, |ui| {
+                    let r = ui.max_rect();
+                    self.app.skin.pattern(ui.painter(), r, &th);
+                    self.app.skin.panel(ui.painter(), r, true, &th);
+                    let inner = r.shrink(self.app.skin.margin());
+                    ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| self.app.standby_page(ui, &th, status, None, self.t));
+                });
                 return;
             }
             self.app.show(ui, Some(frame), self.stats.clone());
@@ -332,6 +346,65 @@ fn it_asks_before_it_reads_the_game() {
     });
 }
 
+const NOTES: &str = "- An incoming missile shows as a large MISSILE band across the bottom of the window, in every theme; the instruments stay free\n- A hit flashes around the edge of the whole window\n\n### Deutsch\n- Eine anfliegende Rakete erscheint in jedem Theme als großes Band RAKETE am unteren Fensterrand, die Instrumente bleiben frei\n- Ein Treffer blitzt am Rand des ganzen Fensters auf";
+
+fn found() -> update::State {
+    update::State::Available("9.9.9".into(), NOTES.into())
+}
+
+/// An update found at the start is offered and reads at every step; "Later" puts it away.
+#[test]
+fn an_update_is_offered_at_the_start() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        for (j, size) in [vec2(1280.0, 720.0), vec2(372.0, 660.0)].into_iter().enumerate() {
+            let german = (n + j) % 2 == 0;
+            let mut rig = Rig::dressed(size, skin, Scenario::OnFoot, theme::THEMES[(n * 3 + j) % theme::THEMES.len()].1.name);
+            i18n::set_german(german);
+            // the last one: the status bar says some of it too
+            let shown = |shapes: &[ClippedShape], title: &str| shapes.iter().rposition(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == title));
+            let steps = [
+                (found(), format!("{} v9.9.9", tr("New version:"))),
+                (update::State::Installing, tr("Update …").into()),
+                (update::State::Ready, tr("The update is installed").into()),
+                (update::State::Failed("a reason".into()), tr("Update failed").into()),
+            ];
+            assert!(rig.app.host.offer && rig.app.host.question().is_none());
+            for (state, title) in &steps {
+                rig.app.host.updater.set(state.clone());
+                let shapes = rig.settle();
+                let from = shown(&shapes, title).unwrap_or_else(|| panic!("{}: no {title}", skin.id()));
+                check(&rig, shapes[from - 1..].to_vec(), &format!("{} {title} {size:?}", skin.id()), &mut bad);
+            }
+            rig.tap(tr("Later"));
+            assert!(shown(&rig.settle(), "a reason").is_none() && !rig.app.host.offer, "{}: still there", skin.id());
+        }
+        bad
+    });
+}
+
+/// One found later shows in the status bar only, and never two questions at once: the first one stays.
+#[test]
+fn a_later_find_asks_nothing_and_one_question_waits_for_the_other() {
+    let mut rig = Rig::new(vec2(1000.0, 700.0));
+    let h = &mut rig.app.host;
+    h.demo = false;
+    h.updater.set(found());
+    assert_eq!(h.question(), Some(Question::Update));
+    h.ask = Some(asked(false));
+    assert_eq!(h.question(), Some(Question::Update));
+    h.offer = false;
+    assert_eq!(h.question(), Some(Question::Read));
+    h.offer = true;
+    assert_eq!(h.question(), Some(Question::Read), "it was there first");
+    h.allow(false);
+    assert_eq!(h.question(), Some(Question::Update));
+    h.updater.set(update::State::Idle);
+    h.check_again();
+    h.updater.set(found());
+    assert_eq!(h.question(), None, "not found at the start");
+}
+
 /// Two questions stand before the list is gone, the buttons change places, and the list of another
 /// channel stays.
 #[test]
@@ -382,6 +455,60 @@ fn without_the_tracker_the_page_is_gone() {
     assert!(tab(&mut rig));
     rig.app.no_tracker = true;
     assert!(!tab(&mut rig));
+}
+
+fn away() -> ConnectionStatus {
+    ConnectionStatus::Disconnected { last_error: Some("tcp connect error: connection refused".into()) }
+}
+
+/// The start page reads in every skin at every size and in every state, and its buttons work.
+#[test]
+fn the_start_page_reads_and_works() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        let sizes = [vec2(1280.0, 676.0), vec2(768.0, 980.0), vec2(372.0, 620.0), vec2(1600.0, 420.0), vec2(1920.0, 1036.0), vec2(600.0, 420.0)];
+        for (j, size) in sizes.into_iter().enumerate() {
+            for (k, status) in [away(), ConnectionStatus::Unauthenticated, ConnectionStatus::Connected].into_iter().enumerate() {
+                let german = (n + j + k) % 2 == 0;
+                let mut rig = Rig::dressed(size, skin, Scenario::OnFoot, "Aegis");
+                i18n::set_german(german);
+                rig.wait = Some(status);
+                rig.app.host.passphrase = "secret".into();
+                let at = format!("{} start {k} {size:?}{}", skin.id(), if german { " de" } else { "" });
+                let shapes = rig.settle();
+                check(&rig, shapes, &at, &mut bad);
+                if k == 0 {
+                    rig.tap(tr("Setup"));
+                    let shapes = rig.settle();
+                    check(&rig, shapes, &format!("{at} setup"), &mut bad);
+                    rig.app.setup = Some(false);
+                    assert!(!shows(&mut rig, "user.cfg"), "{at}");
+                }
+            }
+        }
+        bad
+    });
+}
+
+fn shows(rig: &mut Rig, what: &str) -> bool {
+    texts(&rig.settle()).iter().any(|(_, t)| t.galley.text().contains(what))
+}
+
+/// The setup comes by itself only while there is no passphrase, and never once the game answers.
+#[test]
+fn the_setup_shows_until_there_is_a_passphrase() {
+    let mut rig = Rig::dressed(vec2(1280.0, 676.0), SKINS[1], Scenario::OnFoot, "Aegis");
+    i18n::set_german(false);
+    rig.wait = Some(away());
+    rig.app.host.passphrase.clear();
+    assert!(shows(&mut rig, "user.cfg") && shows(&mut rig, "connection refused"));
+    rig.tap("Enter");
+    assert!(rig.app.show_settings && rig.app.settings.area == Area::Game);
+    rig.app.host.passphrase = "secret".into();
+    assert!(!shows(&mut rig, "user.cfg") && shows(&mut rig, "Waiting for"));
+    rig.app.host.passphrase.clear();
+    rig.wait = Some(ConnectionStatus::Connected);
+    assert!(!shows(&mut rig, "user.cfg") && shows(&mut rig, "In main menu") && !shows(&mut rig, "Setup"));
 }
 
 /// The calculator reads in every skin, whatever was typed, and its keys and pins work.
@@ -448,7 +575,7 @@ fn the_scanner_reads_and_works() {
 /// Pages of a look as pictures, to judge it without opening a window:
 /// `SNAP="glass,2,Aegis,632x740,Pilot,en;…" SNAP_OUT=sheet.png cargo test snap -- --ignored`
 /// (skin, index into `Scenario::ALL`, maker, size, pages of the panels joined by `+`; then as needed
-/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `ask` for the question before the game is read, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), or `@text` to tap a text).
+/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `ask` for the question before the game is read, `update` for an update found at the start, `wait`, `setup`, `menu` or `refused` for the start page, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), or `@text` to tap a text).
 #[test]
 #[ignore]
 fn snap() {
@@ -484,6 +611,16 @@ fn snap() {
             rig.app.host.demo = false;
             rig.app.host.ask = Some(asked(false));
         }
+        if v.get(6) == Some(&"update") {
+            rig.app.host.updater.set(found());
+        }
+        rig.wait = match v.get(6) {
+            Some(&"wait" | &"setup") => Some(away()),
+            Some(&"menu") => Some(ConnectionStatus::Connected),
+            Some(&"refused") => Some(ConnectionStatus::Unauthenticated),
+            _ => None,
+        };
+        rig.app.setup = Some(v.get(6) == Some(&"setup"));
         rig.app.host.texts.show(written(true));
         rig.app.deck.favs = ["emote_salute", "emote_cheer", "emote_sit"].map(String::from).to_vec().into();
         rig.step(vec![]);

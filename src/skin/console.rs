@@ -6,11 +6,11 @@ use eframe::egui::{lerp, Align2, Color32, Context, Id, Painter, Pos2, Rect, Shap
 use super::classic;
 use super::layout::{arrange, group, hero, keys, Block, Grid, Hero};
 use super::parts::{self, based, button_text, faces, gradient, hold_fill, stacked, stripes, tapered, words, words_mid, Ink};
-use super::{Alarm, Face, Fonts, Page, Plan, Skin, Tab};
+use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
-use crate::paint::{arc, display, ease, font, heading_name, icon, matrix, outline, remembered, star, text_in};
+use crate::paint::{self, arc, display, ease, fitted, font, heading_name, icon, matrix, outline, remembered, star, text_in};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{Look, TileView};
@@ -113,12 +113,13 @@ impl Skin for Console {
                 // a short panel has no line to spare for the quantum display: it joins the keys
                 let short = !low && page.room.y < 720.0;
                 let small = if short {
-                    keys(4, 60.0, 76.0, &[
-                        ("Quantum", 2), ("ATC", 1), ("Docking", 1), ("Ping", 1), ("Hail", 1), ("Transformation", 1), ("Flight Ready", 2),
+                    keys(5, 60.0, 76.0, &[
+                        ("Quantum", 2), ("Starmap", 1), ("mobiGlas", 1), ("ATC", 1), ("Docking", 1), ("Ping", 1), ("Hail", 1), ("Transformation", 1),
+                        ("Flight Ready", 2),
                     ])
                 } else {
-                    keys(3, 62.0, 88.0, &[
-                        ("Ping", 1), ("Hail", 1), ("ATC", 1), ("Docking", 1), ("Transformation", 1), ("Flight Ready", 2),
+                    keys(if low { 2 } else { 4 }, 62.0, 88.0, &[
+                        ("Ping", 1), ("Hail", 1), ("ATC", 1), ("Docking", 1), ("Starmap", 1), ("mobiGlas", 1), ("Transformation", 1), ("Flight Ready", 2),
                     ])
                 };
                 let dials = if short { (w * 0.5).min(page.room.y * 0.46).max(210.0) } else { (w * 0.54).clamp(210.0, 440.0) };
@@ -228,6 +229,63 @@ impl Skin for Console {
         let (a, b) = if strong { (th.accent.lerp_to_gamma(Color32::WHITE, 0.4), th.accent) } else { (hi, lo.lerp_to_gamma(hi, if hovered { 0.5 } else { 0.0 })) };
         // pushed in, the light falls the other way
         gradient(p, r, 7.0, &[(0.0, a.lerp_to_gamma(b, press)), (1.0, b.lerp_to_gamma(a, press))]);
+    }
+
+    fn search(&self, p: &Painter, r: Rect, s: &Standby, th: &Theme) {
+        let rad = r.width().min(r.height()) / 2.0 - 2.0;
+        let ring = dial(p, r.center(), rad);
+        parts::scope(p, r.center(), ring, s, th.accent, DARK);
+        glare(p, r.center(), rad);
+    }
+
+    /// A round scope, and beside or below it a display, three lamps and the buttons.
+    fn standby(&self, p: &Painter, r: Rect, s: &Standby, th: &Theme) -> Rect {
+        let r = r.shrink2(vec2(10.0, 12.0));
+        let wide = r.width() >= 760.0;
+        let w = if wide { (r.width() * 0.47).min(560.0) } else { r.width().min(560.0) };
+        let hint = words(p, s.hint, 17.0, vec2(w, 70.0), font, th.text);
+        let (lcd, row) = (if wide { 150.0 } else { 112.0 }, 32.0);
+        let foot = if s.buttons.y > 0.0 { 22.0 + s.buttons.y } else { 0.0 };
+        let h = lcd + 24.0 + row + 20.0 + hint.size().y + foot;
+        let at = if wide {
+            let d = (r.height() - 20.0).min(r.right() - w - 60.0 - r.left()).min(460.0);
+            let left = r.center().x - (d + 60.0 + w) / 2.0;
+            self.search(p, Rect::from_center_size(pos2(left + d / 2.0, r.center().y), Vec2::splat(d)), s, th);
+            pos2(left + d + 60.0, r.center().y - h / 2.0)
+        } else {
+            let d = (r.height() - h - 24.0).min(r.width() * 0.9).min(400.0);
+            let d = if d < 90.0 { 0.0 } else { d + 24.0 };
+            let top = (r.center().y - (h + d) / 2.0).max(r.top());
+            if d > 0.0 {
+                self.search(p, Rect::from_center_size(pos2(r.center().x, top + d / 2.0 - 12.0), Vec2::splat(d - 24.0)), s, th);
+            }
+            pos2(r.center().x - w / 2.0, top + d)
+        };
+        let window = glass(p, Rect::from_min_size(at, vec2(w, lcd)).shrink(4.0), 10.0).shrink2(vec2(18.0, 12.0));
+        let title = words(p, s.title, if wide { 40.0 } else { 30.0 }, vec2(window.width(), window.height() - 28.0), matrix, th.accent);
+        // twice, like `dots`
+        for dx in [0.0, 0.6] {
+            p.galley(window.min + vec2(dx, 0.0), title.clone(), th.accent);
+        }
+        let line = [s.channel, s.state].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
+        dots(p, window.left_bottom(), Align2::LEFT_BOTTOM, &line, 19.0, window.width(), th.accent);
+        let y = at.y + lcd + 24.0;
+        let each = (w + 8.0) / s.lamps.len() as f32;
+        for (k, (name, lit)) in s.lamps.iter().enumerate() {
+            let c = Rect::from_min_size(pos2(at.x + k as f32 * each, y), vec2(each - 8.0, row));
+            p.rect_filled(c.expand(1.5), 6.0, RIM);
+            let (fill, ink) = match lit {
+                Some(true) => (th.accent, Theme::over(th.accent)),
+                Some(false) => (AMBER, rgb(0x1B1503)),
+                None => (rgb(0x1F2527), FAINT),
+            };
+            gradient(p, c, 5.0, &[(0.0, fill.lerp_to_gamma(Color32::WHITE, 0.15)), (1.0, fill)]);
+            text_in(p, c.center(), Align2::CENTER_CENTER, name, 14.0, c.width() - 10.0, display, ink);
+        }
+        let y = y + row + 20.0;
+        let below = y + hint.size().y + 22.0;
+        p.galley(pos2(at.x, y), hint, th.text);
+        Rect::from_min_size(pos2(at.x, below), s.buttons)
     }
 
     /// An engraved frame with its title in the upper line.
@@ -826,7 +884,7 @@ fn quantum(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
     text_in(p, pos2(top.center().x, top.bottom() - 10.0), Align2::CENTER_CENTER, tr("Quantum"), 13.0, top.width() - 8.0, font, LETTER);
 
     let w = glass(p, Rect::from_min_max(r.min + vec2(4.0, 4.0), pos2(r.right() - side - 14.0, r.bottom() - 4.0)), 8.0);
-    let inner = w.shrink2(vec2(12.0, 5.0));
+    let inner = w.shrink2(vec2(if w.width() < 130.0 { 8.0 } else { 12.0 }, 5.0));
     let col = match q.tone {
         Tone::Warn => YELLOW,
         Tone::Muted => th.accent.lerp_to_gamma(DARK, 0.35),
@@ -837,12 +895,15 @@ fn quantum(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
     let far = q.distance_m.filter(|_| inner.width() > 190.0);
     let (y1, y2) = (inner.top() + inner.height() * 0.22, inner.top() + inner.height() * 0.64);
     dots(p, pos2(inner.left(), y1), Align2::LEFT_CENTER, q.destination.as_deref().unwrap_or("— —"), size, inner.width() - far.map_or(0.0, |_| right_w + 8.0), th.accent);
-    dots(p, pos2(inner.left(), y2), Align2::LEFT_CENTER, tr(q.word), size, inner.width() - right_w - 8.0, col);
+    // the time takes only what it needs: a narrow window has little for the word
+    let eta = q.eta_s.map(pages::span);
+    let eta_w = eta.as_deref().map_or(0.0, |t| p.layout_no_wrap(paint::steady(t), matrix(fitted(p, t, size, right_w, matrix)), col).size().x + 6.0);
+    dots(p, pos2(inner.left(), y2), Align2::LEFT_CENTER, tr(q.word), size, inner.width() - eta_w, col);
     if let Some(m) = far {
         dots(p, pos2(inner.right(), y1), Align2::RIGHT_CENTER, &pages::distance(m), size, right_w, th.accent);
     }
-    if let Some(s) = q.eta_s {
-        dots(p, pos2(inner.right(), y2), Align2::RIGHT_CENTER, &pages::span(s), size, right_w, th.accent);
+    if let Some(t) = eta {
+        dots(p, pos2(inner.right(), y2), Align2::RIGHT_CENTER, &t, size, right_w, th.accent);
     }
     // spool-up and calibration as a row of dots
     let mid = inner.center().x;

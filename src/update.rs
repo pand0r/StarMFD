@@ -1,4 +1,5 @@
-//! Self-update from the GitHub releases of pand0r/StarMFD. Checks once at start, installs on click.
+//! Self-update from the GitHub releases of pand0r/StarMFD. Checks at start and every hour (`Host::check_again`),
+//! installs on click.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -64,21 +65,31 @@ impl Updater {
         self.0.lock().unwrap().clone()
     }
 
-    fn set(&self, s: State) {
+    pub(crate) fn set(&self, s: State) {
         *self.0.lock().unwrap() = s;
     }
 
-    /// Background check; a failed check (offline, rate limit) stays silent.
+    /// Never in the place of an earlier find: until the restart the old version runs, so a check would
+    /// offer an update that is being installed or waits for the restart once more.
+    fn found(&self, version: String, notes: String) {
+        let mut s = self.0.lock().unwrap();
+        if *s == State::Idle {
+            *s = State::Available(version, notes);
+        }
+    }
+
+    /// Background check, while none was found; a failed check (offline, rate limit) stays silent.
+    /// An even newer release needs no check: `install` takes the latest.
     pub fn check(&self) {
         // Debug builds never replace themselves: `cargo run` would overwrite target/debug.
-        if cfg!(debug_assertions) {
+        if cfg!(debug_assertions) || self.state() != State::Idle {
             return;
         }
         let me = self.clone();
         std::thread::spawn(move || {
             let Ok(rels) = updater(None).and_then(|u| u.get_latest_release()) else { return };
             if let (Ok(true), Some(r)) = (rels.is_update_available(), rels.latest()) {
-                me.set(State::Available(r.version().to_string(), r.body().unwrap_or_default().to_string()));
+                me.found(r.version().to_string(), r.body().unwrap_or_default().to_string());
             }
         });
     }
@@ -138,6 +149,19 @@ pub fn sweep() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_check_never_undoes_an_update_under_way() {
+        use super::State::*;
+        let u = super::Updater::new();
+        u.found("1.0.0".into(), "a".into());
+        assert_eq!(u.state(), Available("1.0.0".into(), "a".into()));
+        for s in [Installing, Ready, Failed("offline".into())] {
+            u.set(s.clone());
+            u.found("1.0.0".into(), "a".into());
+            assert_eq!(u.state(), s);
+        }
+    }
+
     #[test]
     fn only_update_leftovers_are_swept() {
         assert!(super::leftover(".starmfd.flwhgecmrmkhfkrwdeiqwzalcsxnvkrc.__selfdelete__.exe"));

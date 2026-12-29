@@ -223,18 +223,27 @@ fn german(en: &str) -> Option<&'static str> {
         "Game is loading …" => "Spiel lädt …",
         "In game – waiting for your character" => "Im Spiel – warte auf Spielerfigur",
         "In main menu" => "Im Hauptmenü",
-        "No connection to the game" => "Keine Verbindung zum Spiel",
-        "Setup in the game folder, file user.cfg:" => "Einrichtung im Spielordner, Datei user.cfg:",
+        "Waiting for Star\u{a0}Citizen" => "Warte auf Star\u{a0}Citizen",
+        "StarMFD connects by itself once the game is running." => "StarMFD verbindet sich von selbst, sobald das Spiel läuft.",
+        "The MFDs come up once you are in the game." => "Die MFDs erscheinen, sobald du im Spiel bist.",
+        "Waiting for StarMFD" => "Warte auf StarMFD",
+        "Setup" => "Einrichtung",
+        "Game" => "Spiel",
+        "Channel" => "Kanal",
+        "Sheet" => "Blatt",
+        "1, before the start" => "1, vor dem Start",
+        "Ship, laid up" => "Schiff, abgestellt",
+        "Ship, ready" => "Schiff, bereit",
+        "Set it up once" => "Einmal einrichten",
+        "Add these two lines to the file user.cfg in the game folder" => "Diese zwei Zeilen in die Datei user.cfg im Spielordner",
+        "Copy the passphrase in the game" => "Im Spiel die Passphrase kopieren",
+        "Enter the passphrase in StarMFD" => "Passphrase in StarMFD eintragen",
+        "Enter" => "Eintragen",
+        "Or have a look without the game first:" => "Oder erst einmal ohne das Spiel ansehen:",
+        "Last error:" => "Letzter Fehler:",
         "Wrong or missing passphrase. Copy it from Options > Comms, FOIP, VR & Head Tracking in the game." => {
             "Passphrase falsch oder nicht eingetragen. Im Spiel unter Options > Comms, FOIP, VR & Head Tracking kopieren."
         }
-        "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it under ⚙." => {
-            "Passphrase unter Options > Comms, FOIP, VR & Head Tracking kopieren und über ⚙ eintragen."
-        }
-        "Copy the passphrase from Options > Comms, FOIP, VR & Head Tracking and enter it in StarMFD on the PC under ⚙." => {
-            "Passphrase unter Options > Comms, FOIP, VR & Head Tracking kopieren und in StarMFD auf dem PC über ⚙ eintragen."
-        }
-        "Try it without the game:" => "Ohne Spiel ausprobieren:",
         "Start demo" => "Demo starten",
         "Copy" => "Kopieren",
         "Copied" => "Kopiert",
@@ -322,7 +331,15 @@ fn german(en: &str) -> Option<&'static str> {
         "Server crash" => "Server-Crash",
         "Restart" => "Neu starten",
         "Update failed" => "Update fehlgeschlagen",
-        "check for updates at startup" => "beim Start nach Updates suchen",
+        "check for updates at startup and every hour" => "beim Start und stündlich nach Updates suchen",
+        "New version:" => "Neue Version:",
+        "“Later” leaves the button in the status bar." => "Bei „Später“ bleibt der Knopf in der Statuszeile.",
+        "Update now" => "Jetzt aktualisieren",
+        "Later" => "Später",
+        "StarMFD goes on working meanwhile." => "StarMFD läuft währenddessen weiter.",
+        "The update is installed" => "Das Update ist installiert",
+        "It takes effect after a restart of StarMFD." => "Es wirkt nach einem Neustart von StarMFD.",
+        "Try again" => "Erneut versuchen",
         // the settings page
         "Game & channel" => "Spiel & Kanal",
         "Updates & info" => "Updates & Info",

@@ -92,6 +92,56 @@ pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<bool> {
     if yes { Some(true) } else { no.then_some(false) }
 }
 
+/// An update found at the start, and how far it is. True for the next step, false to put the question away.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn offer(ui: &mut Ui, th: &Theme, state: &update::State, room: f32) -> Option<bool> {
+    ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+    let title = |ui: &mut Ui, text: &str| ui.label(egui::RichText::new(text).size(20.0).strong().color(th.text));
+    let (go, away) = match state {
+        update::State::Idle => return None,
+        update::State::Available(version, notes) => {
+            title(ui, &format!("{} v{version}", tr("New version:")));
+            // the buttons stay on screen however long the notes are
+            egui::ScrollArea::vertical().max_height((room - 220.0).max(80.0)).show(ui, |ui| {
+                for line in update::bullets(notes, i18n::is_german()) {
+                    ui.label(egui::RichText::new(format!("›  {line}")).color(th.text));
+                }
+            });
+            caption(ui, th, tr("“Later” leaves the button in the status bar."));
+            (Some("Update now"), "Later")
+        }
+        update::State::Installing => {
+            title(ui, tr("Update …"));
+            ui.label(egui::RichText::new(tr("StarMFD goes on working meanwhile.")).color(th.text));
+            (None, "Close")
+        }
+        update::State::Ready => {
+            title(ui, tr("The update is installed"));
+            ui.label(egui::RichText::new(tr("It takes effect after a restart of StarMFD.")).color(th.text));
+            (Some("Restart"), "Later")
+        }
+        update::State::Failed(e) => {
+            title(ui, tr("Update failed"));
+            ui.label(egui::RichText::new(e).color(theme::legible(th.alert, th.text, &[th.panel], 4.5)));
+            (Some("Try again"), "Later")
+        }
+    };
+    let w = (ui.available_width() - 10.0) / 2.0;
+    ui.horizontal(|ui| {
+        let yes = match go {
+            Some(text) => action(ui, th, tr(text), w, true, false).clicked(),
+            // the other button keeps its place
+            None => {
+                ui.add_space(w + 10.0);
+                false
+            }
+        };
+        let no = action(ui, th, tr(away), w, false, false).clicked();
+        if yes { Some(true) } else { no.then_some(false) }
+    })
+    .inner
+}
+
 /// What one part of a page says about itself, above its controls.
 fn head(ui: &mut Ui, th: &Theme, text: &str) {
     ui.add_space(6.0);
@@ -484,8 +534,8 @@ impl App {
         let h = &mut self.host;
         Self::halves(ui, |c| {
             let ui = &mut c[0];
-            if toggle(ui, th, &mut h.check_updates, tr("check for updates at startup"), None) && h.check_updates {
-                h.updater.check();
+            if toggle(ui, th, &mut h.check_updates, tr("check for updates at startup and every hour"), None) && h.check_updates {
+                h.check_again();
             }
             // the waiting update's notes, otherwise those of the running version
             let (version, news) = match h.updater.state() {

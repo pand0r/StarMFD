@@ -6,8 +6,8 @@ use std::sync::Arc;
 use eframe::egui::epaint::{PathShape, PathStroke};
 use eframe::egui::{text::LayoutJob, Align, Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 
-use super::layout::{group, Block};
-use super::Alarm;
+use super::layout::{group, keys, Block};
+use super::{Alarm, Standby};
 use crate::i18n::tr;
 use crate::icons;
 use crate::readings::{Data, Lamp};
@@ -71,6 +71,9 @@ pub fn faces(n: usize) -> &'static [(f32, f32)] {
     }
 }
 
+/// Where a line may end; not at a no-break space.
+const BREAKS: [char; 2] = [' ', '\n'];
+
 /// `text` as large as fits into `area`, up to `size`, wrapped at words but never inside one.
 /// Readings (anything with a digit) stay on one line: "36.8 / °C" reads badly.
 pub fn words(p: &Painter, text: &str, size: f32, area: Vec2, font_of: fn(f32) -> FontId, col: Color32) -> Arc<Galley> {
@@ -89,7 +92,7 @@ fn wrapped(p: &Painter, text: &str, size: f32, area: Vec2, font_of: fn(f32) -> F
         return p.layout_no_wrap(text.to_owned(), font_of((s * (area.x / w).min(1.0)).max(6.0)), col);
     }
     loop {
-        let longest = text.split_whitespace().map(|w| p.layout_no_wrap(steady(w), font_of(s), col).size().x).fold(0.0, f32::max);
+        let longest = text.split(BREAKS).map(|w| p.layout_no_wrap(steady(w), font_of(s), col).size().x).fold(0.0, f32::max);
         let mut job = LayoutJob::simple(text.to_owned(), font_of(s), col, area.x);
         job.halign = if mid { Align::Center } else { Align::Min };
         let mut g = p.layout_job(job.clone());
@@ -126,7 +129,7 @@ pub fn stacked(p: &Painter, text: &str, size: f32, area: Vec2, lead: f32) -> (Ve
     let mut s = size;
     loop {
         let mut rows: Vec<String> = Vec::new();
-        for word in text.split_whitespace() {
+        for word in text.split(BREAKS).filter(|w| !w.is_empty()) {
             match rows.last_mut() {
                 Some(row) if wide(&format!("{row} {word}"), s) <= area.x => *row = format!("{row} {word}"),
                 _ => rows.push(word.to_owned()),
@@ -576,6 +579,88 @@ pub fn system_in(p: &Painter, name: &'static str, size: f32, width: f32, font_of
 }
 
 pub const LAMP_ROW: &[(&str, usize)] = &[("Warnings", 1)];
+
+/// A beam that turns around `c`, brightest at its front edge at `deg`.
+fn beam(p: &Painter, c: Pos2, rad: f32, deg: f32, col: Color32) {
+    const N: u32 = 24;
+    let mut mesh = Mesh::default();
+    for k in 0..=N {
+        let part = k as f32 / N as f32;
+        let col = col.gamma_multiply(0.45 * part);
+        mesh.colored_vertex(c, col);
+        mesh.colored_vertex(c + Vec2::angled((deg - 60.0 * (1.0 - part)).to_radians()) * rad, col);
+        if k > 0 {
+            mesh.add_triangle(2 * k - 2, 2 * k - 1, 2 * k + 1);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+}
+
+/// The beam of `Skin::search`, once around in 4 s. Without it once the game is found.
+pub fn search_beam(p: &Painter, c: Pos2, rad: f32, s: &Standby, col: Color32) {
+    if s.searching {
+        beam(p, c, rad, (s.now * 90.0 % 360.0) as f32, col);
+    }
+}
+
+/// The player's ship on a scope that looks for the game; filled once it is found.
+pub fn scope(p: &Painter, c: Pos2, rad: f32, s: &Standby, col: Color32, ground: Color32) {
+    let thin = |a: f32| Stroke::new(1.0, col.gamma_multiply(a));
+    p.circle_stroke(c, rad, Stroke::new(1.5, col.gamma_multiply(0.8)));
+    p.circle_stroke(c, rad * 0.72, thin(0.45));
+    p.circle_stroke(c, rad * 0.44, thin(0.45));
+    for dir in [Vec2::X, Vec2::Y] {
+        p.line_segment([c - dir * rad * 0.94, c + dir * rad * 0.94], thin(0.25));
+    }
+    for deg in (0..360).step_by(10) {
+        let dir = Vec2::angled((deg as f32).to_radians());
+        let len = if deg % 30 == 0 { 0.075 } else { 0.04 };
+        p.line_segment([c + dir * rad, c + dir * rad * (1.0 - len)], Stroke::new(1.3, col.gamma_multiply(0.8)));
+    }
+    search_beam(p, c, rad, s, col);
+    let k = rad * 0.0115;
+    icon(p, icons::ship(false), Vec2::splat(256.0), ship_rect(c, k), if s.found { col } else { ground });
+    p.add(Shape::closed_line(ship(c, k, false), Stroke::new(2.0, col)));
+}
+
+/// The start page as one column in the middle: picture, title, hint. Returns the place of the buttons.
+pub fn standby(p: &Painter, r: Rect, s: &Standby, th: &Theme, picture: impl Fn(Rect)) -> Rect {
+    let r = r.shrink2(vec2(16.0, 12.0));
+    let w = r.width();
+    let size = (w / 18.0).clamp(22.0, 38.0);
+    let title = words_mid(p, s.title, size, vec2(w, size * 2.6), display, th.text);
+    let hint = words_mid(p, s.hint, (w / 30.0).clamp(15.0, 19.0), vec2(w.min(620.0), 90.0), font, th.ink);
+    let foot = if s.buttons.y > 0.0 { 22.0 + s.buttons.y } else { 0.0 };
+    let h = title.size().y + 12.0 + hint.size().y + foot;
+    let d = (r.height() - h - 22.0).min(w * 0.9).min(400.0);
+    // too small a picture says nothing
+    let d = if d < 90.0 { 0.0 } else { d };
+    let mut y = r.center().y - (h + if d > 0.0 { d + 22.0 } else { 0.0 }) / 2.0;
+    if d > 0.0 {
+        picture(Rect::from_min_size(pos2(r.center().x - d / 2.0, y), Vec2::splat(d)));
+        y += d + 22.0;
+    }
+    let x = r.center().x;
+    let next = y + title.size().y + 12.0;
+    p.galley(pos2(x, y), title, th.text);
+    let below = next + hint.size().y + 22.0;
+    p.galley(pos2(x, next), hint, th.ink);
+    Rect::from_min_size(pos2(x - s.buttons.x / 2.0, below), s.buttons)
+}
+
+/// The keys of the pilot's page: rows of four, on a narrow page of three, all full.
+pub fn pilot(low: bool, h: f32, max_h: f32) -> Block {
+    if low {
+        return keys(3, h, max_h, &[
+            ("Landing gear", 1), ("Master", 2), ("Lights", 1), ("VTOL", 1), ("Ping", 1), ("Quantum", 2), ("Starmap", 1), ("mobiGlas", 1),
+            ("Transformation", 1), ("ATC", 1), ("Docking", 1), ("Hail", 1), ("Flight Ready", 2),
+        ]);
+    }
+    keys(4, h, max_h, &[
+        ("Landing gear", 1), ("Master", 1), ("Lights", 1), ("VTOL", 1), ("Quantum", 1), ("Ping", 1), ("Starmap", 1), ("mobiGlas", 1),
+        ("Transformation", 1), ("ATC", 1), ("Docking", 1), ("Hail", 1), ("Flight Ready", 1),
+    ])
+}
 
 /// Which switches belong together on the flight control page.
 pub fn ifcs(cols: usize, h: f32, max_h: f32) -> Vec<Block> {
