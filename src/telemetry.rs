@@ -73,7 +73,9 @@ impl Session {
                 addr: addr.to_owned(),
                 passphrase,
                 after_rejection: false,
-                fast_until: None,
+                // never wait the SDK's 30 s between tries: the game may start at any moment, and the start
+                // page promises to connect by itself
+                fast_until: Some(tokio::time::Instant::now() + Duration::from_secs(10 * 365 * 24 * 3600)),
             },
             senders,
         );
@@ -302,6 +304,15 @@ mod tests {
         }
         drop(session);
         mock.shutdown().await;
+    }
+
+    /// The SDK's own pauses grow to 30 s (1, 2, 4, 8 …): the fifth try would come after 12 s at the earliest.
+    /// Without frames the mock ends every session at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_game_started_late_is_found_soon() {
+        let mock = MockServer::builder().start().await;
+        let _session = Session::live(&Handle::current(), &mock.addr().to_string(), None, None, String::new(), Default::default());
+        mock.wait_for_list_actions_calls(5, Duration::from_secs(10)).await;
     }
 
     #[test]

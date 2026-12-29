@@ -106,6 +106,11 @@ impl Rig {
                 return;
             }
             if let Some(status) = self.wait.clone() {
+                // in the menu the game may already tell its debug values
+                let menu = (status == ConnectionStatus::Connected).then(|| Frame {
+                    game: Some(crate::proto::v1::GameFrame { debug: pages::debug_info(&frame).cloned(), ..Default::default() }),
+                    ..Default::default()
+                });
                 let th = self.app.skin.dress(theme::NEUTRAL);
                 self.app.apply_visuals(ui.ctx(), &th);
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap)).show(ui, |ui| {
@@ -113,7 +118,7 @@ impl Rig {
                     self.app.skin.pattern(ui.painter(), r, &th);
                     self.app.skin.panel(ui.painter(), r, true, &th);
                     let inner = r.shrink(self.app.skin.margin());
-                    ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| self.app.standby_page(ui, &th, status, None, self.t));
+                    ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| self.app.status_page(ui, &th, status, menu.as_ref(), menu.is_none(), self.t));
                 });
                 return;
             }
@@ -467,6 +472,15 @@ fn away() -> ConnectionStatus {
 /// The start page reads in every skin at every size and in every state, and its buttons work.
 #[test]
 fn the_start_page_reads_and_works() {
+    start_page(false);
+}
+
+#[test]
+fn the_start_page_reads_and_works_with_the_server_info() {
+    start_page(true);
+}
+
+fn start_page(info: bool) {
     in_every_skin(|n, skin| {
         let mut bad = Vec::new();
         let sizes = [vec2(1280.0, 676.0), vec2(768.0, 980.0), vec2(372.0, 620.0), vec2(1600.0, 420.0), vec2(1920.0, 1036.0), vec2(600.0, 420.0)];
@@ -476,8 +490,9 @@ fn the_start_page_reads_and_works() {
                 let mut rig = Rig::dressed(size, skin, Scenario::OnFoot, "Aegis");
                 i18n::set_german(german);
                 rig.wait = Some(status);
+                rig.app.show_debug = info;
                 rig.app.host.passphrase = "secret".into();
-                let at = format!("{} start {k} {size:?}{}", skin.id(), if german { " de" } else { "" });
+                let at = format!("{} start {k} {size:?}{}{}", skin.id(), if info { " info" } else { "" }, if german { " de" } else { "" });
                 let shapes = rig.settle();
                 check(&rig, shapes, &at, &mut bad);
                 if k == 0 {
@@ -485,7 +500,8 @@ fn the_start_page_reads_and_works() {
                     let shapes = rig.settle();
                     check(&rig, shapes, &format!("{at} setup"), &mut bad);
                     rig.app.setup = Some(false);
-                    assert!(!shows(&mut rig, "user.cfg"), "{at}");
+                    // not "user.cfg": the server info names it too
+                    assert!(!shows(&mut rig, tr("Copy the passphrase in the game")), "{at}");
                 }
             }
         }
@@ -495,6 +511,20 @@ fn the_start_page_reads_and_works() {
 
 fn shows(rig: &mut Rig, what: &str) -> bool {
     texts(&rig.settle()).iter().any(|(_, t)| t.galley.text().contains(what))
+}
+
+/// The server info is part of the start page, not an MFD of its own; in the game it is one.
+#[test]
+fn the_start_page_has_the_server_info_built_in() {
+    let mut rig = Rig::new(vec2(1600.0, 760.0));
+    rig.app.show_debug = true;
+    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), rig.size)), ..Default::default() };
+    let mut out = rig.ctx.clone().run_ui(input, |ui| rig.app.show(ui, None, Default::default()));
+    out.textures_delta.clear();
+    assert_eq!(rig.app.panels.len(), 1);
+    assert!(texts(&out.shapes).iter().any(|(_, t)| t.galley.text() == "No server info from the game"));
+    rig.step(vec![]);
+    assert_eq!(rig.app.panels.len(), 3);
 }
 
 /// The setup comes by itself only while there is no passphrase, and never once the game answers.
@@ -640,7 +670,9 @@ fn snap() {
             p.push(PageId::Debug);
             p
         };
-        for (i, name) in pages.iter().enumerate() {
+        // the start page has no tabs
+        let tabs = if rig.wait.is_none() { &pages[..] } else { &[] };
+        for (i, name) in tabs.iter().enumerate() {
             rig.turn(i, *all.iter().find(|p| p.label() == *name).unwrap_or_else(|| panic!("{name} not in {all:?}")));
         }
         // "action+action", or stall; tank and turret are the seats of an armed ground vehicle

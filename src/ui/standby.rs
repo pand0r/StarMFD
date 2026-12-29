@@ -8,6 +8,8 @@ use crate::skin::Standby;
 
 /// Height of its buttons.
 const BUTTON_H: f32 = 46.0;
+/// What the start page keeps for itself beside the server info.
+const START_H: f32 = 290.0;
 #[cfg(not(target_arch = "wasm32"))]
 const CFG: &str = "server.game.telemetry.enabled = 1\nserver.game.telemetry.trigger.actions.enabled = 1";
 
@@ -36,8 +38,28 @@ fn words(status: &ConnectionStatus, frame: Option<&Frame>) -> (&'static str, &'s
 }
 
 impl App {
-    /// The start page. True when the player pressed "start demo".
-    pub(super) fn standby_page(&mut self, ui: &mut Ui, th: &Theme, status: ConnectionStatus, frame: Option<&Frame>, now: f64) -> bool {
+    /// The start page, with the server info below it while that is switched on: no second MFD before there is
+    /// a character (requested by the user). True when the player pressed "start demo".
+    pub(super) fn status_page(&mut self, ui: &mut Ui, th: &Theme, status: ConnectionStatus, frame: Option<&Frame>, dim: bool, now: f64) -> bool {
+        if !self.show_debug {
+            return self.standby_page(ui, th, status, frame, now);
+        }
+        let r = ui.max_rect();
+        // as high as it was in the frame before; where it takes too much from the start page it scrolls
+        let id = ui.scope_id().with("info_h");
+        let share = r.height() * 0.36;
+        let h = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(share).min(r.height() * 0.45).min(r.height() - START_H).max(0.0);
+        let info = Rect::from_min_max(pos2(r.left(), r.bottom() - h), r.max);
+        ui.scope_builder(UiBuilder::new().max_rect(info), |ui| {
+            let out = egui::ScrollArea::vertical().id_salt("info").auto_shrink(false).show(ui, |ui| self.page(ui, PageId::Debug, th, frame, dim, now, share));
+            ui.data_mut(|d| d.insert_temp(id, out.content_size.y));
+            scroll_hint(ui.painter(), info, th, &out);
+        });
+        let rest = Rect::from_min_max(r.min, pos2(r.right(), info.top() - th.gap));
+        ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| self.standby_page(ui, th, status, frame, now)).inner
+    }
+
+    fn standby_page(&mut self, ui: &mut Ui, th: &Theme, status: ConnectionStatus, frame: Option<&Frame>, now: f64) -> bool {
         let r = ui.max_rect();
         let (title, hint, searching) = words(&status, frame);
         #[cfg(target_arch = "wasm32")]

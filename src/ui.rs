@@ -1259,7 +1259,8 @@ impl App {
             .show(ui, |ui| {
                 let mut pages = context::pages(frame.as_ref());
                 pages.retain(|p| *p != PageId::Blueprints || !self.no_tracker);
-                if self.show_debug {
+                // the start page has it built in (`status_page`)
+                if self.show_debug && pages != [PageId::Status] {
                     pages.push(PageId::Debug);
                 }
                 let area = ui.available_rect_before_wrap();
@@ -1711,7 +1712,7 @@ impl App {
         let mut nav = lookup.map(|k| std::mem::take(&mut self.panels[i].browse[k])).unwrap_or_default();
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
             if page == PageId::Status {
-                start_demo = self.standby_page(ui, th, self.session.status(), frame, now);
+                start_demo = self.status_page(ui, th, self.session.status(), frame, dim, now);
             } else if page == PageId::Scanning {
                 self.scanner(ui, th, frame, dim, now, body);
                 if dim {

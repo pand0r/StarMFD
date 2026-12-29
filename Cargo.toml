@@ -15,8 +15,8 @@ prost = "0.14"
 axum = { version = "0.8", features = ["ws"] }
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 ruzstd = "0.8"
-sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
-sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4", version = "0.2.0" }
+sc-telemetry-client = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.5", version = "0.2.1" }
+sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.5", version = "0.2.1" }
 self_update = { version = "1.4", default-features = false, features = ["ureq", "rustls", "github", "archive-zip", "compression-zip-deflate", "checksums"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "time", "sync", "macros", "net"] }
 
@@ -31,7 +31,7 @@ prost-build = "0.14"
 winresource = "0.1"
 
 [dev-dependencies]
-sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.4" }
+sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = "sc-5.0.5" }
 
 # unpacks hundreds of MB; slow without
 [profile.dev.package.ruzstd]
