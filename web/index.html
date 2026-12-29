@@ -44,23 +44,25 @@
       html { height: calc(100% + env(safe-area-inset-top)); }
     }
     canvas { display: block; width: 100%; height: 100%; outline: none; }
-    /* install hint, only in a browser tab on iOS/Android */
-    #install {
+    /* install hint, only in a browser tab on iOS/Android; #sound asks for the touch the alarm needs */
+    #install, #sound {
       position: fixed; inset: 0; z-index: 10;
       display: flex; align-items: center; justify-content: center;
       background: rgba(0, 0, 0, .6);
       touch-action: manipulation;
       font: 17px/1.45 -apple-system, system-ui, sans-serif;
     }
-    #install[hidden] { display: none; }
-    #install .box {
+    #sound { z-index: 9; text-align: center; }
+    #install[hidden], #sound[hidden] { display: none; }
+    #install .box, #sound .box {
       position: relative; box-sizing: border-box; max-width: min(420px, 90vw);
       padding: 20px 52px 20px 22px;
       background: #05090c; color: #d8e4ea;
       border: 1px solid #2c4a58; border-radius: 10px;
     }
-    #install h2 { margin: 0 0 8px; font-size: 19px; }
-    #install p { margin: 0; }
+    #sound .box { padding: 24px 32px; }
+    #install h2, #sound h2 { margin: 0 0 8px; font-size: 19px; }
+    #install p, #sound p { margin: 0; }
     #install .share { width: 1.2em; height: 1.2em; vertical-align: -0.25em; }
     #install button {
       position: absolute; top: 4px; right: 4px; width: 44px; height: 44px;
@@ -78,20 +80,57 @@
     });
   </script>
   <script>
-    // The app's alarm (src/sound.rs). A browser allows sound only after a touch, and iOS takes it away
-    // again in the background: so every touch wakes it.
-    var audio;
-    function wakeSound() {
+    // The app's alarm (src/sound.rs). iOS allows a page sound only after a touch, anew after every load
+    // (seen in a log of the user's iPad, 2026-12-29); other browsers may allow it at once. So it is asked for
+    // at the start, and where that fails a large note asks for the touch, which plays a moment of silence.
+    var audio, primed = false, wanted = false, playing = 0, silentSince = 0, dismissed = false;
+    function prime() {
+      // it pauses music on the device for that moment: only where the alarm is wanted
+      if (wanted && !primed) play(audio.createBuffer(1, 4410, 44100), function () { primed = true; });
+    }
+    function wakeSound(event) {
       try {
         audio = audio || new AudioContext();
-        if (audio.state !== 'running') audio.resume().catch(function () {});
+        if (audio.state !== 'running') audio.resume().then(prime).catch(function () {});
+        // within the touch, not after it
+        if (event || audio.state === 'running') prime();
       } catch (e) { /* no sound on this device */ }
     }
     ['pointerup', 'touchend', 'keydown'].forEach(function (type) { addEventListener(type, wakeSound, true); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) primed = dismissed = false, silentSince = 0;
+      else if (wanted) wakeSound();
+    });
+    // the large note, once per load or return: whoever taps it away still has the hint in the status bar
+    function askForTouch() {
+      var el = document.getElementById('sound');
+      if (!audio || audio.state === 'running') { el.hidden = true; silentSince = 0; return; }
+      silentSince = silentSince || Date.now();
+      if (dismissed || !el.hidden || Date.now() - silentSince < 800) return;
+      var lang = localStorage.getItem('lang'), de = lang ? lang === 'de' : /^de/.test(navigator.language);
+      document.getElementById('sound-title').textContent = de ? 'Tippen für Alarmton' : 'Tap for alarm sound';
+      document.getElementById('sound-text').textContent = de
+        ? 'Dieses Gerät spielt den Alarm erst, wenn du es einmal berührt hast.'
+        : 'This device plays the alarm only once you have touched it.';
+      el.onclick = function () { el.hidden = dismissed = true; };
+      el.hidden = false;
+    }
     // iOS treats a page's sound like a ringtone: a muted device stays silent. As "playback" it is heard
-    // all the same, but pauses music on the device: so only while the alarm sounds.
+    // all the same, but pauses music on the device: so only while something sounds.
     function overMute(on) {
       if (navigator.audioSession) navigator.audioSession.type = on ? 'playback' : 'auto';
+    }
+    function play(sound, done) {
+      playing++;
+      overMute(true);
+      var source = audio.createBufferSource();
+      source.buffer = sound;
+      source.connect(audio.destination);
+      source.onended = function () {
+        if (!--playing) overMute(false);
+        done();
+      };
+      source.start();
     }
     function playSound(wav) {
       if (!audio) return;
@@ -100,16 +139,22 @@
       audio.resume().then(function () { return audio.decodeAudioData(copy); }).then(function (sound) {
         // the device was asleep until now: much too late
         if (Date.now() - asked > 1000) return;
-        overMute(true);
-        var source = audio.createBufferSource();
-        source.buffer = sound;
-        source.connect(audio.destination);
-        source.onended = function () { overMute(false); };
-        source.start();
+        play(sound, function () { primed = true; });
       }).catch(function () {});
     }
-    function soundReady() { return !!audio && audio.state === 'running'; }
+    // the app asks with every frame, and only where the alarm is wanted
+    function soundReady() {
+      if (!wanted) { wanted = true; wakeSound(); }
+      askForTouch();
+      return primed && audio.state === 'running';
+    }
   </script>
+  <div id="sound" hidden>
+    <div class="box" role="alert">
+      <h2 id="sound-title"></h2>
+      <p id="sound-text"></p>
+    </div>
+  </div>
   <div id="install" hidden>
     <div class="box" role="dialog" aria-modal="true" aria-labelledby="install-title">
       <h2 id="install-title"></h2>

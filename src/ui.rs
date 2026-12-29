@@ -1208,6 +1208,11 @@ impl App {
                             self.notice = Some((format!("{}\n{ACTIONS_CFG}", tr(ACTIONS_HINT)), resp.rect.left(), now));
                         }
                     }
+                    // a browser is silent until the first touch, and the alarm must not find that out: any tap ends this
+                    if self.alarm & sound::HERE & sound::PAD != 0 && !sound::ready() {
+                        ui.separator();
+                        ui.label(egui::RichText::new(th.word(tr("Tap for alarm sound"))).strong().color(th.warn));
+                    }
                     #[cfg(not(target_arch = "wasm32"))]
                     if matches!(self.host.texts.now().status, Some(gametext::Status::Written { patched: true, .. })) {
                         ui.separator();

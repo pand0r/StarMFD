@@ -309,6 +309,7 @@ fn german(en: &str) -> Option<&'static str> {
         "Alarm sound" => "Alarmton",
         "This PC" => "Dieser PC",
         "Test the alarm" => "Alarm testen",
+        "Tap for alarm sound" => "Für Alarmton antippen",
         "This device can play it. If you hear nothing, turn up its volume." => "Dieses Gerät kann ihn abspielen. Hörst du nichts, stelle es lauter.",
         "This device does not allow sound yet: tap the page once." => "Dieses Gerät erlaubt noch keinen Ton: Tippe die Seite einmal an.",
         "No iPad or browser is connected at the moment." => "Zurzeit ist kein iPad oder Browser verbunden.",
