@@ -8,6 +8,7 @@ use crate::pages::{distance, Kind, Switch, Tile, Widget, POWER_BUTTONS};
 use crate::paint::{
     arc, bar, display, ease, fit, fitted, font, glow_arc, icon, left_of, level_col, lines, outline, plate, remembered, sparkline, star, steady, swell, text_in, track, MIN_TEXT,
 };
+use crate::model::Paint;
 use crate::readings::{heartbeat, Data, Hitches, Lamp, Stat};
 use crate::theme::{legible, Corner, Theme, Tone};
 use crate::tiles::{is_emote, Look, PowerKeys, TileView};
@@ -588,51 +589,34 @@ struct Sizes {
 
 fn shields(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
     let Some(v) = d.shields() else { return };
-    let c = body.center();
-    let rad = body.width().min(body.height()) / 2.0 - 2.0;
-    let width = (rad * 0.13).clamp(4.0, 16.0);
-    let ring = rad - width / 2.0;
-    // the rover's lines need more room, and it seldom has a ring around it
-    let mut glyph = rad * if d.ground() { 0.75 } else { 0.5 };
-    let faces = &v.faces;
-    if !faces.is_empty() {
-        // Face order from the schema: Front, Back, Left, Right.
-        let spans: &[(f32, f32)] = match faces.len() {
-            1 => &[(-90.0, 270.0)],
-            2 => &[(-175.0, -5.0), (5.0, 175.0)],
-            _ => &[(-132.0, -48.0), (48.0, 132.0), (138.0, 222.0), (-42.0, 42.0)],
-        };
-        for (val, (a0, a1)) in faces.iter().zip(spans) {
-            arc(p, c, ring, *a0, *a1, Stroke::new(width, track(th)));
-            if *val > 0.0 {
-                let col = level_col(th, *val).gamma_multiply(0.35 + 0.65 * val);
-                glow_arc(p, c, ring, *a0, *a1, width, col);
-            }
-            if faces.len() > 1 {
-                let mid = ((a0 + a1) / 2.0).to_radians();
-                let at = c + Vec2::angled(mid) * (ring - width - s.small);
-                p.text(at, Align2::CENTER_CENTER, format!("{:.0}", val * 100.0), font(s.small), th.text);
-            }
-        }
-        if faces.len() > 1 {
-            glyph = rad * 0.32;
-        }
-    }
+    // the name of the tile stands in a corner, beside the ring
+    let body = body.with_min_y(body.top() - s.small);
+    let (c, size) = (body.center(), s.small * 1.25);
+    let rad = body.width().min(body.height()) / 2.0 - size * 0.5;
+    let width = (rad * 0.11).clamp(4.0, 16.0);
+    let tight = body.width() / 2.0 < rad + size * 2.6;
+    // a low side shows in its number: a wing may cover the little light that is left in the middle
+    let ink = |v: f32| if v < 0.5 { level_col(th, v) } else { th.text };
+    parts::Ring { c, rad, width, size, tight, glow: true, back: track(th) }.paint(p, &v.faces, |v| level_col(th, v).gamma_multiply(0.35 + 0.65 * v), ink);
 
-    // official ship icon, or our rover, coloured by hull health
+    // the ship, our rover or, without a model, the official icon, coloured by hull health
+    let inner = rad - width / 2.0;
     let tint = v.hull.map_or(th.primary.gamma_multiply(0.6), |h| level_col(th, h).gamma_multiply(0.45 + 0.55 * h));
-    let at = Rect::from_center_size(c, Vec2::splat(glyph * 2.1));
-    p.circle_filled(c, glyph * 0.9, tint.gamma_multiply(0.08));
+    p.circle_filled(c, inner * 0.75, tint.gamma_multiply(0.08));
     if d.ground() {
         let fill = th.panel.lerp_to_gamma(tint.to_opaque(), tint.a() as f32 / 255.0);
-        super::parts::vehicle(d)(p, c, glyph * 1.5, Vec2::UP, fill, th.panel, Stroke::new(1.0, th.panel));
+        parts::vehicle(d)(p, c, inner * 1.3, Vec2::UP, fill, th.panel, Stroke::new(1.0, th.panel));
     } else {
-        icon(p, crate::icons::ship(d.industrial()), at.size(), at, tint);
+        // the wings may reach over the ring (picked by the user), up to the numbers
+        let room = Rect::from_center_size(c, vec2(if tight { 1.7 * inner } else { 2.0 * (inner + width) }, 1.74 * inner));
+        let at = Rect::from_center_size(c, Vec2::splat(inner * 1.4));
+        let solid = th.panel.lerp_to_gamma(tint.to_opaque(), 0.4 + 0.6 * tint.a() as f32 / 255.0);
+        let paint = Paint { dark: th.bg.lerp_to_gamma(solid, 0.25), light: solid.lerp_to_gamma(Color32::WHITE, 0.3), line: th.bg };
+        parts::craft(p, room, d, paint, parts::TILTED, || icon(p, crate::icons::ship(d.industrial()), at.size(), at, tint));
     }
-    // overall level in the middle under the ship, where the ring never reaches
+    // overall level in the corner beside the ring: the ship fills the middle
     if let Some(l) = v.level {
-        let size = (rad * 0.2).clamp(9.0, s.big * 0.8);
-        p.text(c + vec2(0.0, glyph * 0.9 + size * 0.6), Align2::CENTER_CENTER, format!("{:.0}%", l * 100.0), display(size), th.text);
+        p.text(body.right_bottom(), Align2::RIGHT_BOTTOM, format!("{:.0}%", l * 100.0), display((rad * 0.2).clamp(s.small, s.big * 0.8)), th.text);
     }
     if let Some(h) = v.hull {
         let at = pos2(body.left(), body.bottom());

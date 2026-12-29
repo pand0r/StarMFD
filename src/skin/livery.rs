@@ -11,6 +11,7 @@ use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
 use crate::paint::{display, ease, font, heading_name, icon_turned, lines, outline, remembered, star, text_in};
+use crate::model::{Paint, View};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{Look, TileView};
@@ -606,7 +607,11 @@ fn ship(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         if d.ground() {
             parts::vehicle(d)(&p, c, parts::SHIP_LEN * s, Vec2::RIGHT, th.primary, th.panel, Stroke::new(1.5, th.panel));
         } else {
-            icon_turned(&p, icons::ship(d.industrial()), ship_rect(c, s), th.primary, std::f32::consts::FRAC_PI_2, c);
+            // from its side and above, on its way out of the picture
+            let view = View { turn: std::f32::consts::FRAC_PI_2, pitch: 0.55 };
+            let room = Rect::from_min_max(pos2(top.left() + w * 0.4, top.top() + h * 0.05), pos2(top.right() - w * 0.015, top.bottom() - h * 0.05));
+            let paint = Paint { dark: th.primary.lerp_to_gamma(Color32::BLACK, 0.62), light: th.primary.lerp_to_gamma(Color32::WHITE, 0.35), line: th.primary.lerp_to_gamma(Color32::BLACK, 0.8) };
+            parts::craft(&p, room, d, paint, view, || icon_turned(&p, icons::ship(d.industrial()), ship_rect(c, s), th.primary, std::f32::consts::FRAC_PI_2, c));
         }
     }
     if let Some((name, maker)) = d.vehicle() {

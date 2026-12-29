@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::blueprints::{catalogue, Catalogue};
-use crate::gamedata::{TEXTS, entry, lines, texts, unpack};
+use crate::gamedata::{TEXTS, entry, hands_off, lines, texts, unpack};
 use crate::i18n::tr;
 
 /// What goes into the texts. The profile keeps the letters of those that are off, so a new one starts on.
@@ -643,6 +643,7 @@ impl Texts {
             let result = match (job, &place) {
                 (Job::Look, _) => None,
                 (_, None) => Some(Err(tr("No game found").to_string())),
+                (_, Some(_)) if let Err(e) = hands_off() => Some(Err(e)),
                 (Job::Write(o), Some(p)) => Some(p.write(c, o, &marks).map(|()| "Written. The game shows it after its next start.")),
                 (Job::Restore, Some(p)) => Some(p.restore().map(|()| "Restored. The game shows it after its next start.")),
             };
@@ -950,7 +951,7 @@ mod tests {
     #[ignore]
     fn real_texts() {
         let out = PathBuf::from(std::env::var("TEXTS_OUT").unwrap());
-        let game = crate::gamelog::Game::find("").dir.unwrap();
+        let game = crate::gamedata::tests::real_game();
         let at = std::time::Instant::now();
         let stock = unpack(&game.join("Data.p4k"), TEXTS).unwrap();
         let c = Catalogue::read(crate::gamedata::make(&game, &out.join("catalogue.tsv")).unwrap());

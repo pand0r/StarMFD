@@ -41,6 +41,8 @@ struct State {
     update: Option<Update>,
     /// Outcomes of this client's actions not yet shown, oldest first.
     results: Vec<String>,
+    /// The ship's model as it came.
+    craft: Option<crate::model::Craft>,
 }
 
 pub struct Session {
@@ -91,6 +93,7 @@ impl Session {
                 last_msg: Instant::now(),
                 down_since: None,
                 update: None,
+                craft: None,
                 results: Vec::new(),
             }),
         };
@@ -129,6 +132,11 @@ impl Session {
                             // the same one comes again with every new connection
                             if let Some(text) = u.catalogue.take().filter(|t| t != catalogue().text) {
                                 set_catalogue(Catalogue::read(text));
+                            }
+                            // the same one comes again with every new connection
+                            if let Some(craft) = u.craft.take().filter(|c| st.craft.as_ref() != Some(c)) {
+                                crate::model::set(&craft);
+                                st.craft = Some(craft);
                             }
                             u.keep_actions(st.update.take());
                             st.update = Some(u);

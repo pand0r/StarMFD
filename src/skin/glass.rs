@@ -10,7 +10,8 @@ use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
 use crate::paint::{arc, display, fitted, font, heading_name, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
-use crate::readings::{heartbeat, level_tone, split_distance, Data, Flight, Lamp};
+use crate::model::Paint;
+use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{Look, TileView};
 
@@ -384,24 +385,7 @@ fn lit(v: f32, th: &Theme) -> Color32 {
     }
 }
 
-/// Shield faces as arcs around `c`; each one grows from its middle.
-fn shield_ring(p: &Painter, c: Pos2, rad: f32, width: f32, d: &Data, th: &Theme, back: Color32, numbers: Option<f32>) {
-    let Some(s) = d.shields() else { return };
-    for (v, (a0, a1)) in s.faces.iter().zip(faces(s.faces.len())) {
-        arc(p, c, rad, *a0, *a1, Stroke::new(width, back));
-        let (mid, half) = ((a0 + a1) / 2.0, (a1 - a0) / 2.0 * v.clamp(0.0, 1.0));
-        if half > 0.5 {
-            arc(p, c, rad, mid - half, mid + half, Stroke::new(width, lit(*v, th)));
-        }
-        if let Some(size) = numbers {
-            let at = c + Vec2::angled(mid.to_radians()) * (rad - width / 2.0 - size * 0.95);
-            let col = if level_tone(*v) == Tone::Normal { Color32::WHITE } else { th.tone(level_tone(*v)).lerp_to_gamma(Color32::WHITE, 0.25) };
-            p.text(at, Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), display(size), col);
-        }
-    }
-}
-
-/// The primary flight display: speed and altitude tapes beside a heading rose with the shields.
+/// The primary flight display: speed and altitude tapes beside the ship in the ring of its shields.
 fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let p = &p.with_clip_rect(r.intersect(p.clip_rect()));
     let Some(f) = d.flight() else { return };
@@ -431,7 +415,7 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     // top left: mode and G
     let col = if f.mode.as_ref().is_some_and(|m| m.1) { th.warn } else { Color32::WHITE };
     let mode = f.mode.as_ref().map(|m| tr(&m.0).to_owned()).unwrap_or_default();
-    p.text(pos2(r.left() + m, r.top() + px(8.0)), Align2::LEFT_TOP, mode, display(px(21.0)), col);
+    let mode_end = p.text(pos2(r.left() + m, r.top() + px(8.0)), Align2::LEFT_TOP, mode, display(px(21.0)), col).right() + px(12.0);
     if let Some((g, max)) = f.g {
         p.text(pos2(r.left() + m, r.top() + px(37.0)), Align2::LEFT_TOP, format!("{g:.1} G, max {max:.1}"), font(px(13.0)), SCALE);
     }
@@ -482,41 +466,52 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         inner_r = r.right() - m;
     }
 
-    // the rose fills what is left between the tapes
-    let c = pos2((inner_l + inner_r) / 2.0, cy + 4.0 * s);
-    let rad = ((inner_r - inner_l) / 2.0 - 10.0 * s).min((r.bottom() - 6.0 - c.y).min(c.y - r.top() - px(54.0)));
-    p.circle_filled(c, rad + 4.0, smoke(th, 0.42));
-    // words that matter more than any number; the rose keeps clear of them
-    let word = if f.stall { Some((tr("STALL"), th.alert)) } else { f.landed.then(|| (tr("Landed"), th.accent)) };
-    let word = word.map(|(word, col)| {
-        let g = p.layout_no_wrap(word.to_owned(), display(px(16.0)), Theme::over(col));
-        (Rect::from_center_size(pos2(c.x, r.bottom() - px(20.0)), g.size() + vec2(24.0, 8.0)), g, col)
-    });
+    // the heading on a strip, in space the place instead
+    let mid = (inner_l + inner_r) / 2.0;
+    let mut free = mid - px(46.0);
     if f.space {
-        p.circle_stroke(c, rad, Stroke::new(1.0, SCALE.gamma_multiply(0.4)));
         if let Some(place) = d.place() {
             let w = r.width() * 0.52;
+            free = r.right() - m - w - 8.0;
             text_in(p, pos2(r.right() - m, r.top() + px(8.0)), Align2::RIGHT_TOP, &place.names.join(" › "), px(19.0), w, display, Color32::WHITE);
             text_in(p, pos2(r.right() - m, r.top() + px(34.0)), Align2::RIGHT_TOP, &place.law, px(13.0), w, font, SCALE);
         }
     } else {
-        rose(p, c, rad, &f, th, px(1.0), s, word.as_ref().map(|w| w.0));
+        heading(p, Rect::from_x_y_ranges(inner_l + 20.0..=inner_r - 14.0, r.top() + px(8.0)..=r.top() + px(72.0)), f.heading, px(1.0), th);
     }
-    if let Some((plate, g, col)) = word {
+    if let Some(h) = hull.filter(|_| !f.ground) {
+        text_in(p, pos2(mode_end, r.top() + px(14.0)), Align2::LEFT_TOP, &format!("{} {}", tr("Hull"), percent(h)), px(13.0), free - mode_end, font, SCALE);
+    }
+
+    // the shields as a ring with the ship in it, as large as the space between the tapes
+    let (top, bottom, half) = (r.top() + px(80.0), r.bottom() - px(8.0), (inner_r - inner_l) / 2.0 - 4.0);
+    let c = pos2(mid, (top + bottom) / 2.0);
+    let rad = ((bottom - top) / 2.0).min(half);
+    let (width, size) = ((rad * 0.085).max(5.0), px(17.0).min(rad * 0.16).max(MIN_TEXT));
+    let beside = size * 2.6;
+    let tight = half < rad * 0.92 + beside;
+    let ring = if tight { rad - size * 0.6 } else { (rad - size * 0.6).min(half - beside) };
+    let inner = ring - width / 2.0;
+    p.circle_filled(c, ring, smoke(th, 0.42));
+    if let Some(sh) = d.shields() {
+        let ink = |v: f32| if level_tone(v) == Tone::Normal { Color32::WHITE } else { th.tone(level_tone(v)).lerp_to_gamma(Color32::WHITE, 0.25) };
+        parts::Ring { c, rad: ring, width, size, tight, glow: false, back: smoke(th, 0.55) }.paint(p, &sh.faces, |v| lit(v, th), ink);
+    }
+    if f.ground {
+        parts::vehicle(d)(p, c, inner * 1.3, Vec2::UP, th.text, plate(th), Stroke::new(1.0, plate(th)));
+    } else {
+        let at = Rect::from_center_size(c, Vec2::splat(inner * 1.4));
+        let paint = Paint { dark: plate(th).to_opaque().lerp_to_gamma(th.text, 0.15), light: Color32::WHITE, line: plate(th).to_opaque() };
+        // the wings may reach over the ring (picked by the user), up to the numbers
+        let room = Rect::from_center_size(c, vec2(if tight { 1.7 * inner } else { 2.0 * (inner + width) }, 1.72 * inner));
+        parts::craft(p, room, d, paint, parts::TILTED, || icon(p, icons::ship(d.industrial()), at.size(), at, th.text));
+    }
+    // words that matter more than any number
+    if let Some((word, col)) = if f.stall { Some((tr("STALL"), th.alert)) } else { f.landed.then(|| (tr("Landed"), th.accent)) } {
+        let g = p.layout_no_wrap(word.to_owned(), display(px(16.0)), Theme::over(col));
+        let plate = Rect::from_center_size(c + vec2(0.0, inner * 0.62), g.size() + vec2(24.0, 8.0));
         p.rect_filled(plate, 5.0, col);
         p.galley(plate.center() - g.size() / 2.0, g, col);
-    }
-    let ring = rad * 0.65;
-    let small = px(16.0).min(ring * 0.24);
-    shield_ring(p, c, ring, (rad * 0.1).max(5.0), d, th, smoke(th, 0.55), (ring > 44.0).then_some(small));
-    let side = (rad * 0.52).round();
-    if f.ground {
-        parts::vehicle(d)(p, c, side * 1.25, Vec2::UP, th.text, plate(th), Stroke::new(1.0, plate(th)));
-    } else {
-        icon(p, icons::ship(d.industrial()), Vec2::splat(side), Rect::from_center_size(c - vec2(0.0, side * 0.1), Vec2::splat(side)), th.text);
-    }
-    if let Some(h) = hull.filter(|_| !f.ground && ring > 44.0) {
-        p.text(c + vec2(0.0, side * 0.5), Align2::CENTER_CENTER, percent(h), display(small * 0.88), Color32::WHITE);
     }
 
     // tanks along the lower edge
@@ -543,31 +538,25 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     }
 }
 
-/// Heading rose: the scale turns, the heading stands at the top.
-#[allow(clippy::too_many_arguments)]
-fn rose(p: &Painter, c: Pos2, rad: f32, f: &Flight, th: &Theme, k: f32, s: f32, taken: Option<Rect>) {
-    for deg in (0..360).step_by(if rad < 90.0 { 10 } else { 5 }) {
-        let a = (deg as f32 - f.heading - 90.0).to_radians();
-        let (len, col) = if deg % 30 == 0 { (14.0, Color32::WHITE) } else if deg % 10 == 0 { (10.0, Color32::WHITE) } else { (6.0, SCALE.gamma_multiply(0.6)) };
-        let dir = Vec2::angled(a);
-        p.line_segment([c + dir * rad, c + dir * (rad - len * s.min(1.0))], Stroke::new(if deg % 10 == 0 { 2.0 } else { 1.0 }, col));
-        if deg % 30 == 0 && (deg % 90 == 0 || rad > 105.0) {
-            let at = c + dir * (rad - 26.0 * s.min(1.1));
-            if taken.is_some_and(|t| t.expand(10.0).contains(at)) {
-                continue;
-            }
-            if deg % 90 == 0 {
-                p.text(at, Align2::CENTER_CENTER, heading_name(deg), display(16.0 * k), Color32::WHITE);
-            } else {
-                p.text(at, Align2::CENTER_CENTER, format!("{:02}", deg / 10), font(12.5 * k), SCALE);
-            }
+/// The heading in a box, above a scale that moves with it.
+fn heading(p: &Painter, r: Rect, heading: f32, k: f32, th: &Theme) {
+    let scale = r.with_min_y(r.bottom() - 28.0 * k);
+    let q = p.with_clip_rect(scale.intersect(p.clip_rect()));
+    // 80 degrees of it show
+    let step = scale.width() / 80.0;
+    for n in -9..=9 {
+        let deg = ((heading / 5.0).round() as i32 + n) * 5;
+        let x = scale.center().x + (deg as f32 - heading) * step;
+        q.line_segment([pos2(x, scale.top()), pos2(x, scale.top() + if deg % 10 == 0 { 9.0 } else { 5.0 } * k)], Stroke::new(1.5, SCALE));
+        // no name that is cut off
+        if deg % 30 == 0 && (x - scale.center().x).abs() < scale.width() / 2.0 - 10.0 * k {
+            let name = if deg.rem_euclid(90) == 0 { heading_name(deg).to_owned() } else { format!("{:02}", deg.rem_euclid(360) / 10) };
+            q.text(pos2(x, scale.bottom()), Align2::CENTER_BOTTOM, name, display(14.0 * k), Color32::WHITE);
         }
     }
-    let tip = c - vec2(0.0, rad - 3.0);
-    p.add(Shape::convex_polygon(vec![tip, tip + vec2(-8.0, -12.0) * s.min(1.2), tip + vec2(8.0, -12.0) * s.min(1.2)], th.accent, Stroke::NONE));
-    let plate = Rect::from_center_size(pos2(c.x, c.y - rad - 30.0 * k), vec2(80.0, 32.0) * k);
+    let plate = Rect::from_center_size(pos2(r.center().x, r.top() + 16.0 * k), vec2(80.0, 32.0) * k);
     p.rect(plate, 5.0, self::plate(th), Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
-    p.text(plate.center(), Align2::CENTER_CENTER, format!("{:03.0}°", f.heading % 360.0), display(23.0 * k), Color32::WHITE);
+    p.text(plate.center(), Align2::CENTER_CENTER, format!("{:03.0}°", heading % 360.0), display(23.0 * k), Color32::WHITE);
 }
 
 /// Moving scale with the reading in a pointer box in the middle. Without a value only the box.
@@ -596,7 +585,7 @@ fn tape(p: &Painter, r: Rect, v: Option<f32>, text: &str, minor: f32, major: f32
             }
         }
     }
-    // the box with its nose towards the rose
+    // the box with its nose towards the ship
     let tip = 9.0 * s;
     let (x0, x1, nose) = if left { (r.left() - 4.0, r.right() - 6.0, r.right() + 5.0) } else { (r.right() + 4.0, r.left() + 6.0, r.left() - 5.0) };
     let pts = vec![
@@ -609,14 +598,22 @@ fn tape(p: &Painter, r: Rect, v: Option<f32>, text: &str, minor: f32, major: f32
 }
 
 /// The ship or the rover from above, `k` points per unit of the ship's grid.
-fn craft(p: &Painter, c: Pos2, k: f32, d: &Data, fill: Color32, th: &Theme) {
+/// `quiet`: something is written over it. True for a model, not an outline.
+fn craft(p: &Painter, c: Pos2, k: f32, d: &Data, fill: Color32, quiet: bool, th: &Theme) -> bool {
     let edge = Stroke::new(1.5, th.primary);
     if d.ground() {
-        return parts::vehicle(d)(p, c, parts::SHIP_LEN * k, Vec2::UP, fill, th.bg, edge);
+        parts::vehicle(d)(p, c, parts::SHIP_LEN * k, Vec2::UP, fill, th.bg, edge);
+        return false;
     }
-    let at = ship_rect(c, k).round_ui();
-    icon(p, icons::ship(d.industrial()), at.size(), at, fill);
-    p.add(Shape::closed_line(ship(c, k, d.industrial()), edge));
+    let light = if quiet { th.bg.lerp_to_gamma(th.primary, 0.55) } else { th.primary.lerp_to_gamma(Color32::WHITE, 0.45) };
+    let paint = Paint { dark: th.bg.lerp_to_gamma(th.primary, 0.16), light, line: th.bg };
+    let room = Rect::from_center_size(c, Vec2::splat(parts::SHIP_LEN * k));
+    parts::craft(p, room, d, paint, parts::TILTED, || {
+        let at = ship_rect(c, k).round_ui();
+        icon(p, icons::ship(d.industrial()), at.size(), at, fill);
+        p.add(Shape::closed_line(ship(c, k, d.industrial()), edge));
+    })
+    .is_some()
 }
 
 /// The vehicle with its power groups: energy runs from the reactor to whatever is switched on.
@@ -640,7 +637,7 @@ fn synoptic(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             arc(p, c, rad, mid - half, mid + half, Stroke::new(6.0 * s.max(0.8), col));
         }
     }
-    craft(p, c, k, d, th.bg.lerp_to_gamma(th.primary, 0.26), th);
+    craft(p, c, k, d, th.bg.lerp_to_gamma(th.primary, 0.26), false, th);
 
     if let (true, Some(w)) = (around, &pw) {
         let [reactor, gun, shield, engine] =
@@ -705,8 +702,7 @@ fn armament(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     // the ship with the group's number in it
     let k = (left.width() / 46.0).min((left.height() - 70.0 * s) / 48.0).max(0.5);
     let c = pos2(left.center().x, left.top() + 24.0 * k);
-    craft(p, c, k, d, th.panel.lerp_to_gamma(th.primary, 0.12), th);
-    if d.ground() {
+    if craft(p, c, k, d, th.panel.lerp_to_gamma(th.primary, 0.12), true, th) || d.ground() {
         // its lines would run through the number
         p.circle(c + vec2(0.0, 2.0 * k), 9.0 * k, th.panel, Stroke::new(1.5, th.primary));
     }

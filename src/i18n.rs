@@ -506,12 +506,24 @@ fn german(en: &str) -> Option<&'static str> {
             "Das Spiel oder StarMFD wurde aktualisiert. Damit Blueprints, Materialien, Fundorte und Scan-Signaturen wieder stimmen, muss StarMFD die Datei Data.p4k des Spiels noch einmal lesen."
         }
         "Blueprints, materials, places and scan signatures come from the game on this PC. For them StarMFD has to read the game's file Data.p4k once." => {
-            "Blueprints, Materialien, Fundorte und Scan-Signaturen kommen aus dem Spiel auf diesem PC. Dafür muss StarMFD einmal die Datei Data.p4k des Spiels lesen."
+            "Blueprints, Materialien, Fundorte und Scan-Signaturen kommen aus dem Spiel auf diesem PC. Dafür muss StarMFD die Datei Data.p4k des Spiels einmal lesen."
         }
-        "It changes nothing in the game. What it finds is kept on this PC and goes to your own iPad only." => {
-            "Am Spiel ändert sich dadurch nichts. Das Ergebnis bleibt auf diesem PC und geht nur an dein eigenes iPad."
+        "From the same file StarMFD can make 3D models of all ships, so that the instruments show the very ship you sit in. That takes about half a minute and 120 MB. Without them you see a plain drawing of a ship." => {
+            "Aus derselben Datei kann StarMFD 3D-Modelle aller Schiffe erzeugen. Dann zeigen die Instrumente genau das Schiff, in dem du sitzt. Das dauert etwa eine halbe Minute und braucht 120 MB. Ohne sie siehst du eine einfache Schiffsgrafik."
         }
-        "Yes, read it" => "Ja, lesen",
+        "StarMFD reads only while Star Citizen is closed, and changes nothing in the game. What it finds stays on this PC and goes to your own iPad only." => {
+            "StarMFD liest nur, solange Star Citizen geschlossen ist, und ändert nichts am Spiel. Was es findet, bleibt auf diesem PC und geht nur an dein eigenes iPad."
+        }
+        "Yes, with all ships in 3D" => "Ja, mit allen Schiffen in 3D",
+        "Yes, without ships" => "Ja, ohne Schiffe",
+        "Waiting until Star Citizen is closed" => "Wartet, bis Star Citizen geschlossen ist",
+        "Star Citizen is running. Close it first." => "Star Citizen läuft. Bitte zuerst schließen.",
+        "All ships in 3D" => "Alle Schiffe in 3D",
+        "made from the game's data, some 120 MB on this PC; without them the instruments show a plain drawing" => {
+            "aus den Spieldaten erzeugt, etwa 120 MB auf diesem PC; ohne sie zeigen die Instrumente eine einfache Grafik"
+        }
+        "Making the 3D models …" => "Erzeuge die 3D-Modelle …",
+        "The 3D models could not be made:" => "Die 3D-Modelle ließen sich nicht erzeugen:",
         "StarMFD is already running with this profile. For another window start it with --profile <name>." => {
             "StarMFD läuft mit diesem Profil bereits. Für ein weiteres Fenster starte es mit --profile <name>."
         }
@@ -587,6 +599,7 @@ fn german(en: &str) -> Option<&'static str> {
         "Written. The game shows it after its next start." => "Geschrieben. Das Spiel zeigt es nach dem nächsten Start.",
         "Restored. The game shows it after its next start." => "Wiederhergestellt. Das Spiel zeigt es nach dem nächsten Start.",
         "Game texts out of date" => "Spieltexte veraltet",
+        "The game's data do not know this ship" => "Die Spieldaten kennen dieses Schiff nicht",
         "Data.p4k is not laid out as expected" => "Data.p4k ist anders aufgebaut als erwartet",
         "Only the English texts of the game can be changed" => "Nur die englischen Texte des Spiels lassen sich ändern",
         "The game's folder cannot be written" => "In den Ordner des Spiels kann nicht geschrieben werden",

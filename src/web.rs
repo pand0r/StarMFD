@@ -21,6 +21,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc as tmpsc, watch};
 
 use crate::blueprints::{catalogue, Catalogue, Collection};
+use crate::model::Craft;
 use crate::signature;
 use crate::telemetry::Link;
 use crate::wire::{self, Command, Prefs, Update};
@@ -47,6 +48,8 @@ struct Shared {
     prefs: watch::Sender<Prefs>,
     /// The player's blueprints, shared the same way.
     blueprints: watch::Sender<Collection>,
+    /// The model of the player's ship.
+    craft: watch::Receiver<Craft>,
     /// Marked as changed when every client is to sound the alarm.
     ring: watch::Sender<()>,
     ctx: egui::Context,
@@ -63,7 +66,7 @@ pub struct Server {
 
 impl Server {
     /// Binds the port (error: port in use) and serves in the background.
-    pub fn start(rt: &Handle, token: String, link: Link, prefs: watch::Sender<Prefs>, blueprints: watch::Sender<Collection>, ctx: egui::Context) -> std::io::Result<Self> {
+    pub fn start(rt: &Handle, token: String, link: Link, prefs: watch::Sender<Prefs>, blueprints: watch::Sender<Collection>, craft: watch::Receiver<Craft>, ctx: egui::Context) -> std::io::Result<Self> {
         let listener = rt.block_on(bind(SocketAddr::from(([0, 0, 0, 0], PORT))))?;
         // actions must not wait for Nagle's algorithm
         let listener = listener.tap_io(|tcp| {
@@ -72,7 +75,7 @@ impl Server {
         let (link_tx, link_rx) = watch::channel(link);
         let clients = Arc::new(AtomicUsize::new(0));
         let ring = watch::Sender::default();
-        let app = router(Shared { token: token.clone(), link: link_rx, prefs, blueprints, ring: watch::Sender::clone(&ring), ctx, clients: Arc::clone(&clients) });
+        let app = router(Shared { token: token.clone(), link: link_rx, prefs, blueprints, craft, ring: watch::Sender::clone(&ring), ctx, clients: Arc::clone(&clients) });
         let task = rt.spawn(async move {
             let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
@@ -205,6 +208,8 @@ async fn client(mut socket: WebSocket, s: Shared) {
     prefs.mark_changed();
     let mut blueprints = s.blueprints.subscribe();
     blueprints.mark_changed();
+    let mut craft = s.craft.clone();
+    craft.mark_changed();
     // only what comes from now on
     let mut ring = s.ring.subscribe();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
@@ -268,6 +273,9 @@ async fn client(mut socket: WebSocket, s: Shared) {
         if blueprints.has_changed().unwrap_or(false) {
             update.blueprints = Some(blueprints.borrow_and_update().clone());
         }
+        if craft.has_changed().unwrap_or(false) {
+            update.craft = Some(craft.borrow_and_update().clone());
+        }
         if !send(&mut socket, Message::Binary(update.encode_to_vec().into())).await {
             return;
         }
@@ -289,6 +297,7 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
         ConnectionStatus::Unauthenticated => (wire::UNAUTHENTICATED, String::new()),
     };
     Update {
+        craft: None,
         frame: link.rx.frames.borrow().clone(),
         actions: link.rx.actions.borrow().as_deref().filter(|_| with_actions).map(<[_]>::to_vec).unwrap_or_default(),
         has_actions: with_actions,
@@ -359,7 +368,9 @@ mod tests {
     async fn serve_with(ring: watch::Sender<()>) -> (SocketAddr, watch::Sender<Link>, Session) {
         let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
         let (link_tx, link_rx) = watch::channel(session.link());
-        let shared = Shared { token: "tok".into(), link: link_rx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), ring, ctx: egui::Context::default(), clients: Default::default() };
+        // it lives as long as the app
+        let craft = Box::leak(Box::new(watch::Sender::new(Craft::sample()))).subscribe();
+        let shared = Shared { token: "tok".into(), link: link_rx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), craft, ring, ctx: egui::Context::default(), clients: Default::default() };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router(shared).into_make_service_with_connect_info::<SocketAddr>()).await });
@@ -491,6 +502,16 @@ mod tests {
         for tcp in [&mut a, &mut b] {
             let names: Vec<_> = next(tcp, |u| u.blueprints).await.owned.into_iter().map(|o| o.name).collect();
             assert_eq!(names, [one]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_ship_goes_out_once() {
+        let (addr, _link, _session) = serve().await;
+        let (_, mut tcp) = get(addr, "/tok/ws", UPGRADE).await;
+        assert_eq!(next(&mut tcp, |u| u.craft).await, Craft::sample());
+        for _ in 0..3 {
+            assert!(next(&mut tcp, |u| Some(u.craft)).await.is_none());
         }
     }
 

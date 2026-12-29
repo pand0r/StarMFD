@@ -150,6 +150,8 @@ pub fn set_catalogue(c: &'static Catalogue) {
 
 impl Catalogue {
     pub const READING: &str = "Reading the game's data …";
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const WAITS: &str = "Waiting until Star Citizen is closed";
     /// The player has not allowed it.
     #[cfg(not(target_arch = "wasm32"))]
     pub const UNREAD: &str = "Game data not read yet: ⚙ › Game & channel on the PC";

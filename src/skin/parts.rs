@@ -1,17 +1,18 @@
 //! Pieces the newer skins share: text that wraps, gradients, stripes, the ship's outline, the
 //! layout of a key, and which tiles belong together on the pages without a picture.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use eframe::egui::epaint::{PathShape, PathStroke};
-use eframe::egui::{text::LayoutJob, Align, Align2, Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{text::LayoutJob, Align, Align2, Color32, FontId, Galley, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, Vec2, pos2, vec2};
 
 use super::layout::{group, keys, Block};
 use super::{Alarm, Standby};
 use crate::i18n::tr;
 use crate::icons;
+use crate::model::{self, Ship, Shown, View};
 use crate::readings::{Data, Lamp};
-use crate::paint::{display, ease, fitted, font, icon, left_of, steady, text_in, MIN_TEXT};
+use crate::paint::{arc, display, ease, glow_arc, fitted, font, icon, left_of, steady, text_in, MIN_TEXT};
 use crate::theme::{Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
 
@@ -69,6 +70,112 @@ pub fn faces(n: usize) -> &'static [(f32, f32)] {
         2 => &[(-166.0, -14.0), (14.0, 166.0)],
         _ => &[(-128.0, -52.0), (52.0, 128.0), (142.0, 218.0), (-38.0, 38.0)],
     }
+}
+
+/// The shields as a ring around the ship, each face lit from its middle outwards.
+pub struct Ring {
+    pub c: Pos2,
+    pub rad: f32,
+    pub width: f32,
+    /// Of the numbers. Those of front and back stand in the line, those of the sides beside it, where no
+    /// wing covers them.
+    pub size: f32,
+    /// No room beside it: all of them stand in the line.
+    pub tight: bool,
+    pub glow: bool,
+    pub back: Color32,
+}
+
+impl Ring {
+    pub fn paint(&self, p: &Painter, vals: &[f32], lit: impl Fn(f32) -> Color32, ink: impl Fn(f32) -> Color32) {
+        let wide = p.layout_no_wrap("100".into(), display(self.size), Color32::WHITE).size().x / 2.0;
+        for (k, (v, (a0, a1))) in vals.iter().zip(faces(vals.len())).enumerate() {
+            let (mid, half) = ((a0 + a1) / 2.0, (a1 - a0) / 2.0);
+            let (side, dir) = (k >= 2, Vec2::angled(((a0 + a1) / 2.0).to_radians()));
+            let gap = match (side, self.tight) {
+                (false, _) => ((wide + 3.0) / self.rad).to_degrees(),
+                (true, true) => (self.size * 0.8 / self.rad).to_degrees(),
+                (true, false) => 0.0,
+            };
+            for s in [-1.0, 1.0] {
+                let piece = |to: f32, col: Color32, glow: bool| {
+                    let (from, to) = (mid + s * gap, mid + s * (gap + (half - gap) * to));
+                    let draw = if glow { glow_arc } else { |p: &Painter, c, r, a0, a1, w, col| arc(p, c, r, a0, a1, Stroke::new(w, col)) };
+                    draw(p, self.c, self.rad, from.min(to), from.max(to), self.width, col);
+                };
+                piece(1.0, self.back, false);
+                if *v > 0.0 {
+                    piece(v.min(1.0), lit(*v), self.glow);
+                }
+            }
+            let out = if side && !self.tight { self.width / 2.0 + wide + 4.0 } else { 0.0 };
+            p.text(self.c + dir * (self.rad + out), Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), display(self.size), ink(*v));
+        }
+    }
+}
+
+/// The ship seen from behind and above, its nose up in the picture like in the shield ring around it.
+pub const TILTED: View = View { turn: 0.0, pitch: 0.95 };
+/// From right above, for a drawing.
+pub const PLAN: View = View { turn: 0.0, pitch: std::f32::consts::FRAC_PI_2 };
+
+/// A picture of the ship that was drawn before.
+struct Drawn {
+    ship: Arc<Ship>,
+    how: (f32, View, model::Paint, usize, [usize; 2]),
+    tex: TextureHandle,
+    shown: Shown,
+    /// Frame that used it last.
+    used: u64,
+}
+
+/// The player's ship in 3D, as large as fits into `r`, and where in it something is. Without a model of
+/// it `outline` paints instead.
+pub fn craft(p: &Painter, r: Rect, d: &Data, paint: model::Paint, view: View, outline: impl FnOnce()) -> Option<(Rect, Shown)> {
+    let Some(model::Now { ship, out, tilt }) = d.craft() else {
+        outline();
+        return None;
+    };
+    // while its gear is out the eye looks straight at the ship
+    let view = View { pitch: view.pitch * (1.0 - ease(tilt)), ..view };
+    let ppp = p.ctx().pixels_per_point();
+    // more would be finer than the model
+    let size = r.size() * (ppp.min(900.0 / r.width().max(r.height()).max(1.0)));
+    if size.min_elem() < 4.0 {
+        return None;
+    }
+    let fine = if out.fract() != 0.0 || tilt.fract() != 0.0 { 1 } else { model::FINE };
+    let how = (out, view, paint, fine, [size.x.round() as usize, size.y.round() as usize]);
+    let now = p.ctx().cumulative_pass_nr();
+    let all = p.ctx().data_mut(|m| Arc::clone(m.get_temp_mut_or_default::<Arc<Mutex<Vec<Drawn>>>>(Id::unique("ships"))));
+    let mut all = all.lock().unwrap();
+    all.retain(|o| o.used + 200 > now);
+    let known = all.iter().position(|o| o.how == how && Arc::ptr_eq(&o.ship, &ship));
+    let at = known.unwrap_or_else(|| {
+        let (image, shown) = model::picture(&ship, how.0, how.1, how.2, how.3, how.4);
+        // while it moves every frame is another picture: they take turns in the same few textures
+        match all.iter().position(|o| o.used + 1 < now) {
+            Some(i) => {
+                all[i].tex.set(image, TextureOptions::LINEAR);
+                (all[i].ship, all[i].how, all[i].shown) = (ship, how, shown);
+                i
+            }
+            None => {
+                let tex = p.ctx().load_texture("ship", image, TextureOptions::LINEAR);
+                all.push(Drawn { ship, how, tex, shown, used: now });
+                all.len() - 1
+            }
+        }
+    });
+    let o = &mut all[at];
+    o.used = now;
+    p.image(o.tex.id(), r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+    Some((r, o.shown))
+}
+
+/// Where the ship's engines or guns are in its picture: on the left and on the right.
+pub fn sides((r, shown): (Rect, Shown), of: &[model::Point]) -> Option<[Pos2; 2]> {
+    Some(shown.sides(of)?.map(|[x, y]| r.lerp_inside(vec2(x, y))))
 }
 
 /// Where a line may end; not at a no-break space.

@@ -24,6 +24,9 @@ use crate::gamelog::{self, Game};
 use crate::gametext::{self, Job, Texts};
 use crate::debug::{Level, Monitor};
 use crate::i18n::{self, tr};
+use crate::model;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::model::Craft;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::demo::{Scenario, Sim};
 use crate::pages::{self, PageId};
@@ -298,12 +301,31 @@ struct Host {
     making: Option<std::sync::mpsc::Receiver<Made>>,
     /// The game's data are to be read, which takes the player's word.
     ask: Option<Ask>,
-    /// The question the player said yes to, while the data are being read.
+    /// The question the player said yes to, until the data are read.
     reading: Option<Ask>,
+    /// The player wants a 3D model of every ship, made from the game; else the skins draw their plain one.
+    ships: bool,
+    /// They are being made.
+    export: Option<Export>,
+    /// `gamemodel::stamp` of the game nothing is left to do for: all are made, or it came to nothing.
+    exported: Option<String>,
+    /// Why there are none.
+    export_error: Option<String>,
+    /// Tells whether Star Citizen runs: its files are read only while it does not.
+    playing: fn() -> bool,
+    /// What it told at the last look, when that was and there was something to read.
+    waits: bool,
+    glance: Option<std::time::Instant>,
     /// `Ask::stamp` of the question the player said no to; not asked again for that one.
     refused: String,
     /// The game was connected at the last look.
     linked: bool,
+    /// The model of the ship the player sits in, for the window and every iPad.
+    craft: tokio::sync::watch::Sender<Craft>,
+    /// What the window has shown of it.
+    craft_seen: tokio::sync::watch::Receiver<Craft>,
+    /// Which ship was looked for last, whether models are wanted, and which game they are all there for.
+    craft_of: Option<(String, bool, Option<String>)>,
     /// The contract texts in the game itself, and what goes into them.
     texts: Texts,
     text_options: gametext::Options,
@@ -316,6 +338,35 @@ enum Question {
     Update,
     Read,
 }
+
+/// The player's word on reading the game's data.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Word {
+    /// Also for the models of all ships.
+    WithShips,
+    WithoutShips,
+    No,
+}
+
+/// The models of all ships while they are being made. Dropped, it ends after the ship it is at.
+#[cfg(not(target_arch = "wasm32"))]
+struct Export {
+    done: std::sync::mpsc::Receiver<Result<bool, String>>,
+    progress: Arc<crate::gamemodel::Progress>,
+    stop: Arc<AtomicBool>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Export {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// How often StarMFD looks whether the game is closed by now, while there is something to read.
+#[cfg(not(target_arch = "wasm32"))]
+const GLANCE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What came of a look at the game's data.
 #[cfg(not(target_arch = "wasm32"))]
@@ -409,6 +460,9 @@ impl Host {
             let ctx = ctx.clone();
             if cfg!(test) { tokio::sync::watch::Sender::new(found).subscribe() } else { gamelog::watch(rt.handle(), found, pick.subscribe(), move || ctx.request_repaint()) }
         };
+        let craft = tokio::sync::watch::Sender::new(Craft::default());
+        let mut craft_seen = craft.subscribe();
+        craft_seen.mark_changed();
         let mut host = Self {
             rt,
             ctx: ctx.clone(),
@@ -440,8 +494,18 @@ impl Host {
             making: None,
             ask: None,
             reading: None,
+            ships: get("ships").as_deref() == Some("1"),
+            export: None,
+            exported: None,
+            export_error: None,
+            playing: if cfg!(test) { || false } else { crate::gamedata::playing },
+            waits: false,
+            glance: None,
             refused: get("refused").unwrap_or_default(),
             linked: false,
+            craft,
+            craft_seen,
+            craft_of: None,
             // for all profiles: they share the game
             texts: Texts::new(eframe::storage_dir("StarMFD").map(|d| d.join("texts"))),
             text_options: gametext::Options::without(&get("texts_off").unwrap_or_default()),
@@ -483,8 +547,12 @@ impl Host {
         self.show_catalogue();
         self.making = None;
         (self.ask, self.reading) = (None, None);
+        self.want_ships(self.ships);
         self.look_for_catalogue(false);
         self.text_job(Job::Look);
+        if !self.demo {
+            self.no_craft();
+        }
         true
     }
 
@@ -560,20 +628,91 @@ impl Host {
         self.open
     }
 
-    /// The player's word on reading the game's data.
-    fn allow(&mut self, yes: bool) {
+    /// Takes the player's word; `read_on` does what it allows.
+    fn allow(&mut self, word: Word) {
         let Some(ask) = self.ask.as_ref() else { return };
-        if !yes {
+        if word == Word::No {
             self.refused = ask.stamp.clone();
             return;
         }
         self.reading = self.ask.take();
-        if self.catalogue.is_err() {
-            self.catalogue = Err(Catalogue::READING.into());
+        self.making = None;
+        self.want_ships(word == Word::WithShips);
+    }
+
+    /// Whether the player wants the models. Begins anew with them, also after an error; without them the
+    /// ones that are there stay in our folder.
+    fn want_ships(&mut self, on: bool) {
+        self.ships = on;
+        (self.export, self.exported, self.export_error, self.glance) = (None, None, None, None);
+    }
+
+    /// Reads what the player allowed as soon as the game is closed: nobody is to be at its files while its
+    /// anti-cheat looks. Call it from `App::logic`.
+    fn read_on(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let game = self.game_dir();
+        if let Some(export) = &self.export {
+            let failed = match export.done.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                // done, or the game was started meanwhile: the next look tells
+                Ok(Ok(_)) => None,
+                Ok(Err(e)) => Some(e),
+                Err(TryRecvError::Disconnected) => Some("Data.p4k is not laid out as expected".into()),
+            };
+            self.export = None;
+            self.glance = None;
+            if failed.is_some() {
+                // not again and again: the next start tries once more
+                self.exported = game.as_deref().and_then(crate::gamemodel::stamp);
+                self.export_error = failed;
+            }
+        }
+        if self.glance.is_some_and(|g| g.elapsed() < GLANCE) {
+            return;
+        }
+        self.glance = Some(std::time::Instant::now());
+        let catalogue = self.reading.is_some() && self.making.is_none();
+        let ships = game.filter(|g| self.ships_due(g)).zip(eframe::storage_dir("StarMFD"));
+        self.waits = (catalogue || ships.is_some()) && (self.playing)();
+        if catalogue && self.catalogue.is_err() {
+            self.catalogue = Err(if self.waits { Catalogue::WAITS } else { Catalogue::READING }.into());
             self.show_catalogue();
         }
-        self.making = None;
-        self.look_for_catalogue(true);
+        if self.waits {
+            return;
+        }
+        if catalogue {
+            self.look_for_catalogue(true);
+        } else if let Some((game, folder)) = ships {
+            self.make_ships(game, folder);
+        }
+    }
+
+    /// Whether models of this game's ships are to be made, which the player allowed.
+    fn ships_due(&mut self, game: &std::path::Path) -> bool {
+        if !self.ships || !self.may_read(game) {
+            return false;
+        }
+        let stamp = crate::gamemodel::stamp(game);
+        if self.exported != stamp && eframe::storage_dir("StarMFD").is_some_and(|f| crate::gamemodel::complete(&f, game)) {
+            self.exported = stamp.clone();
+        }
+        self.exported != stamp
+    }
+
+    /// Half a minute of work in the background. It ends early when the game is started.
+    fn make_ships(&mut self, game: std::path::PathBuf, folder: std::path::PathBuf) {
+        let (tx, done) = std::sync::mpsc::channel();
+        let export = Export { done, progress: Default::default(), stop: Default::default() };
+        let (progress, stop) = (Arc::clone(&export.progress), Arc::clone(&export.stop));
+        let (ctx, playing) = (self.ctx.clone(), self.playing);
+        self.export = Some(export);
+        std::thread::spawn(move || {
+            let go = || !stop.load(Ordering::Relaxed) && !playing();
+            let _ = tx.send(crate::gamemodel::make(&game, &folder, &go, &progress));
+            ctx.request_repaint();
+        });
     }
 
     /// Takes over a catalogue that is ready. Call it from `App::logic`.
@@ -591,6 +730,29 @@ impl Host {
             self.catalogue = new.map(Catalogue::read);
             self.show_catalogue();
         }
+    }
+
+    /// No ship, or no model of it.
+    fn no_craft(&mut self) {
+        self.craft.send_replace(if self.demo { Craft::sample() } else { Craft::default() });
+        self.craft_of = None;
+    }
+
+    /// Whether the player allowed to read the game as it is now: then the catalogue is made from it.
+    fn may_read(&self, game: &std::path::Path) -> bool {
+        self.catalogue.as_ref().is_ok_and(|c| crate::gamedata::stamp(game).is_some_and(|s| s == c.version))
+    }
+
+    /// The player sits in this ship: takes its model from our folder. Call it from `App::logic`.
+    fn follow(&mut self, class: &str) {
+        let of = (class.to_string(), self.ships, self.exported.clone());
+        if self.demo || class.is_empty() || self.craft_of.as_ref() == Some(&of) {
+            return;
+        }
+        self.craft_of = Some(of);
+        // after a patch the one from before is better than none, until the player allows a new read
+        let ship = self.game_dir().zip(eframe::storage_dir("StarMFD")).filter(|_| self.ships).and_then(|(game, folder)| crate::gamemodel::find(&folder, &gamelog::channel(&game), class));
+        self.craft.send_replace(Craft { class: class.into(), ship: ship.unwrap_or_default() });
     }
 
     /// The game's, also in the demo; without a game the demo has made-up things to show.
@@ -621,6 +783,7 @@ impl Host {
     fn connect(&mut self) -> Session {
         self.pass_error = None;
         self.show_catalogue();
+        self.no_craft();
         if self.demo {
             if self.kept.is_none() {
                 self.kept = Some(self.blueprints.send_replace(Collection::demo()));
@@ -643,7 +806,7 @@ impl Host {
         self.web = None; // frees the port first
         self.web_error = None;
         if self.web_on {
-            match web::Server::start(self.rt.handle(), self.web_token.clone(), session.link(), self.prefs.clone(), self.blueprints.clone(), self.ctx.clone()) {
+            match web::Server::start(self.rt.handle(), self.web_token.clone(), session.link(), self.prefs.clone(), self.blueprints.clone(), self.craft.subscribe(), self.ctx.clone()) {
                 Ok(s) => self.web = Some(s),
                 Err(e) => self.web_error = Some(format!("Port {}: {e}", web::PORT)),
             }
@@ -891,6 +1054,7 @@ impl eframe::App for App {
             storage.set_string("texts_off", h.text_options.off());
             storage.set_string("channel", h.pick.borrow().clone());
             storage.set_string("refused", h.refused.clone());
+            storage.set_string("ships", flag(h.ships));
             let real = h.real(Collection::to_text);
             let shelf = h.shelf.iter().map(|(g, s)| (g, s.blueprints.to_text(), &s.passphrase));
             let all: Vec<_> = shelf.chain([(&h.group, real, &h.passphrase)]).collect();
@@ -924,13 +1088,16 @@ impl eframe::App for App {
                 self.reconnect();
             }
             self.host.take_catalogue();
+            self.host.read_on();
             if self.host.check_updates && self.host.checked.elapsed() >= CHECK_EVERY {
                 self.host.check_again();
             }
             let linked = !self.host.demo && matches!(self.session.status(), ConnectionStatus::Connected);
             if linked && !std::mem::replace(&mut self.host.linked, linked) {
                 // StarMFD may have been running since before a patch
-                self.host.look_for_catalogue(false);
+                if self.host.reading.is_none() {
+                    self.host.look_for_catalogue(false);
+                }
             }
             self.host.linked = linked;
             // what the game's log says the player received
@@ -939,6 +1106,8 @@ impl eframe::App for App {
                 let finds = self.session.finds.borrow().clone();
                 self.host.blueprints.send_if_modified(|b| b.absorb(&finds));
             }
+            let ship = self.session.frame().and_then(|f| pages::veh(&f).map(|v| v.class_name.clone()));
+            self.host.follow(&ship.unwrap_or_default());
             // minimized, no `ui()` asks for the next run: twice per report of the server (one a second)
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -988,6 +1157,13 @@ impl App {
             self.toast = Some((fresh.iter().map(|e| e.text()).collect::<Vec<_>>().join(" · "), caution, now));
         }
         stats::set(stats);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.host.craft_seen.has_changed().unwrap_or(false) {
+            model::set(&self.host.craft_seen.borrow_and_update());
+        }
+        if model::step(frame.as_ref().and_then(pages::gear), now) {
+            ctx.request_repaint();
+        }
         let seq = frame.as_ref().and_then(|f| f.header.as_ref()).map(|h| h.sequence);
         if seq != self.seq.0 {
             self.seq = (seq, now);
@@ -1143,21 +1319,23 @@ impl App {
         let Some(question) = self.host.question() else { return };
         let window = ctx.content_rect();
         let w = (window.width() - 32.0).min(480.0);
-        let mut said = None;
+        let (mut said, mut word) = (None, None);
         egui::Area::new(egui::Id::unique("ask")).order(egui::Order::Middle).pivot(egui::Align2::CENTER_CENTER).fixed_pos(window.center()).show(ctx, |ui| {
             egui::Frame::NONE.fill(th.panel).stroke(Stroke::new(2.0, th.primary)).inner_margin(20.0).show(ui, |ui| {
                 ui.set_width(w - 40.0);
-                said = match question {
-                    Question::Update => settings::offer(ui, th, &self.host.updater.state(), window.height()),
-                    Question::Read => self.host.ask.as_ref().and_then(|a| settings::ask(ui, th, a)),
-                };
+                match question {
+                    Question::Update => said = settings::offer(ui, th, &self.host.updater.state(), window.height()),
+                    Question::Read => word = self.host.ask.as_ref().and_then(|a| settings::ask(ui, th, a)),
+                }
             });
         });
-        match (question, said) {
-            (_, None) => {}
-            (Question::Read, Some(yes)) => self.host.allow(yes),
-            (Question::Update, Some(true)) => self.update_step(ctx, now),
-            (Question::Update, Some(false)) => self.host.offer = false,
+        if let Some(word) = word {
+            self.host.allow(word);
+        }
+        match said {
+            None => {}
+            Some(true) => self.update_step(ctx, now),
+            Some(false) => self.host.offer = false,
         }
     }
 
@@ -1872,6 +2050,76 @@ mod tests {
         let _ = rig.ctx.run_logic(&input, |ctx| rig.app.logic(ctx, &mut eframe::Frame::_new_kittest()));
         assert!(rig.app.monitor.health(100.0).is_some(), "the monitor saw nothing");
         assert!(wakes.try_iter().any(|d| d.as_secs_f32() <= 0.5), "nothing runs `logic` again");
+    }
+
+    #[test]
+    fn the_game_is_read_only_with_the_players_word_and_while_it_is_closed() {
+        let mut rig = looks::Rig::new(vec2(400.0, 600.0));
+        let h = &mut rig.app.host;
+        // the demo has a made-up ship, whatever the game says
+        h.follow("TEST_No_Such_Ship");
+        assert_eq!(*h.craft.borrow(), Craft::sample());
+
+        // a game that is none, in a channel of its own
+        let dir = std::env::temp_dir().join(format!("starmfd-follow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Data.p4k"), b"nothing in here").unwrap();
+        h.game = tokio::sync::watch::Sender::new(Game { dir: Some(dir.clone()), installed: Vec::new() }).subscribe();
+        h.demo = false;
+        let look = |h: &mut Host| {
+            h.glance = None;
+            h.read_on();
+        };
+        let stamp = crate::gamedata::stamp(&dir).unwrap();
+        let ask = || Ask::new(stamp.clone(), dir.clone(), false, false);
+        h.catalogue = Err(Catalogue::UNREAD.into());
+
+        // not asked yet, and after a no
+        h.ships = true;
+        h.ask = Some(ask());
+        look(h);
+        h.allow(Word::No);
+        look(h);
+        assert!(h.making.is_none() && h.export.is_none() && !h.waits && h.question().is_none());
+
+        // yes, but the game runs: it waits
+        h.playing = || true;
+        h.allow(Word::WithoutShips);
+        look(h);
+        assert!(h.waits && h.making.is_none() && h.reading.is_some() && !h.ships);
+        assert_eq!(h.catalogue.as_ref().err().map(String::as_str), Some(Catalogue::WAITS));
+
+        // the catalogue is that of this very game: the models may be made too, once they are wanted
+        h.reading = None;
+        h.catalogue = Ok(Catalogue::read(format!("V\t{stamp}")));
+        look(h);
+        assert!(h.export.is_none() && !h.waits, "nobody wants them");
+        h.want_ships(true);
+        look(h);
+        assert!(h.export.is_none() && h.waits);
+        h.playing = || false;
+        look(h);
+        assert!(h.export.is_some() && !h.waits);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while h.export.is_some() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            look(h);
+        }
+        // it does not try the same again and again
+        look(h);
+        assert!(h.export.is_none() && h.export_error.is_some());
+        // from before a patch: not without a new yes
+        h.want_ships(true);
+        h.catalogue = Ok(Catalogue::read("V\t7 LIVE 100".into()));
+        look(h);
+        assert!(h.export.is_none() && h.export_error.is_none());
+
+        // without a model the skin draws its plain ship; a name that is none does no harm
+        for name in ["TEST_No_Such_Ship", "../../evil"] {
+            h.follow(name);
+            assert_eq!(*h.craft.borrow(), Craft { class: name.into(), ..Default::default() });
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

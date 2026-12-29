@@ -96,6 +96,9 @@ pub struct Update {
     /// The player tries the alarm out: sound it now.
     #[prost(bool, tag = "18")]
     pub ring: bool,
+    /// The model of the ship the player sits in: first, and when it is another or news of it.
+    #[prost(message, optional, tag = "19")]
+    pub craft: Option<crate::model::Craft>,
 }
 
 impl Update {

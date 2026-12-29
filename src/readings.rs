@@ -283,6 +283,13 @@ impl<'a> Data<'a> {
         veh(self.f).map(|v| (pages::model_name(&v.name, &v.manufacturer).to_string(), v.manufacturer.clone()))
     }
 
+    /// The vehicle in 3D, once there is a model of it (`parts::craft`).
+    pub fn craft(&self) -> Option<crate::model::Now> {
+        // the made-up one has no name, and is a ship
+        let class = veh(self.f).map(|v| v.class_name.as_str()).filter(|c| !c.is_empty() || !self.ground())?;
+        crate::model::now(class)
+    }
+
     /// A ground vehicle, not a ship: draw `parts::vehicle`.
     pub fn ground(&self) -> bool {
         pages::ground(self.f)

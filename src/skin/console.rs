@@ -11,6 +11,7 @@ use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
 use crate::paint::{self, arc, display, ease, fitted, font, heading_name, icon, matrix, outline, remembered, star, text_in};
+use crate::model::Paint;
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{Look, TileView};
@@ -122,8 +123,8 @@ impl Skin for Console {
                         ("Ping", 1), ("Hail", 1), ("ATC", 1), ("Docking", 1), ("Starmap", 1), ("mobiGlas", 1), ("Transformation", 1), ("Flight Ready", 2),
                     ])
                 };
-                let dials = if short { (w * 0.5).min(page.room.y * 0.46).max(210.0) } else { (w * 0.54).clamp(210.0, 440.0) };
-                let mut v = vec![hero(&["Shields", "Flight", "Heading", "Fuel", "G"], if low { (w * 0.77).clamp(290.0, 345.0) } else { dials }), lamps()];
+                let dials = if short { (w * 0.5).min(page.room.y * 0.46).max(250.0) } else { (w * 0.54).clamp(210.0, 440.0) };
+                let mut v = vec![hero(&["Shields", "Flight", "Heading", "Fuel", "G"], if low { (w * 0.77 + 50.0).clamp(330.0, 395.0) } else { dials }), lamps()];
                 if !short {
                     v.push(keys(1, 62.0, 78.0, &[("Quantum", 1)]));
                 }
@@ -921,7 +922,8 @@ fn scale_for(ctx: &Context, speed: f32, ground: bool) -> f32 {
     want
 }
 
-/// Shield and speed dial with the tanks between them, below a heading drum and a small display.
+/// A large dial with the ship and its shields, and beside it the tanks, the speed, a heading drum and a small
+/// display; on a narrow panel these stand below it.
 fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let Some(f) = d.flight() else { return };
     let shields = d.shields().filter(|s| !s.faces.is_empty());
@@ -935,31 +937,33 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         .into_iter()
         .chain(d.fuel().into_iter().map(|t| (t.name, t.level, t.left, t.held)))
         .collect();
-    let tubes = !low || shields.is_none();
+    let mut tubes = !low || shields.is_none();
     if !tubes {
         // no room for tubes between the dials
         let w = Rect::from_min_max(pos2(r.left() + 4.0, up.bottom() - 40.0), pos2(r.right() - 4.0, up.bottom() + 2.0));
         up.max.y -= 54.0;
         let w = glass(p, w, 7.0).shrink2(vec2(10.0, 4.0));
-        let cell = (w.width() + 14.0) / tanks.len().max(1) as f32;
-        for (k, (name, v, _, held)) in tanks.iter().enumerate() {
-            let (x0, x1) = (w.left() + k as f32 * cell, w.left() + (k + 1) as f32 * cell - 14.0);
-            let col = if level_tone(*v) == Tone::Normal { th.accent } else { YELLOW };
-            let y = w.top() + w.height() * 0.36;
-            dots(p, pos2(x0, y), Align2::LEFT_CENTER, tr(name), 15.0, (x1 - x0) * 0.54, th.accent.lerp_to_gamma(DARK, 0.28));
-            dots(p, pos2(x1, y), Align2::RIGHT_CENTER, &format!("{:.0}", v * 100.0), 16.0, (x1 - x0) * 0.38, col);
-            if *held {
-                remembered(p, pos2(x0 + (x1 - x0) * 0.6, y), 4.5, col);
-            }
-            dot_row(p, x0, x1, w.bottom() - 3.0, *v, col);
-        }
+        levels(p, w, tanks.len(), &tanks, th);
     }
     let pair = shields.is_some();
-    let rad = if pair { (up.width() * if tubes { 0.193 } else { 0.235 }).min(up.height() / 2.0) } else { (up.width() * 0.3).min(up.height() / 2.0) } - 1.0;
+    // the ship's dial takes the whole height, everything else stands beside it
+    let big = if low { up.width() * 0.295 } else { (r.width() * 0.25).min(r.height() / 2.0) } - 2.0;
+    if pair && !low {
+        up.min.x += 2.0 * big + 20.0;
+        up.max.y = r.bottom() - 62.0 - 42.0 - 32.0;
+    }
+    let rad = match (pair, low) {
+        (false, _) => up.width() * 0.3,
+        (true, true) => up.width() * 0.185,
+        (true, false) => up.width() * 0.29,
+    }
+    .min(up.height() / 2.0)
+        - 1.0;
     let cy = up.center().y;
 
     if let Some(sh) = &shields {
-        let c = pos2(up.left() + rad + 1.0, cy);
+        let rad = if low { big.min(up.height() / 2.0) } else { big };
+        let c = pos2(r.left() + rad + 2.0, if low { cy } else { r.center().y });
         let ring = dial(p, c, rad);
         let s = rad / 114.0;
         for (v, (a0, a1)) in sh.faces.iter().zip(faces(sh.faces.len())) {
@@ -974,17 +978,20 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
                 let a = a0 + k as f32 * step;
                 arc(p, c, ring * 0.9, a + 1.3, a + step - 1.3, Stroke::new(18.0 * s, if on { col } else { rgb(0x222B2E) }));
             }
-            if s > 0.5 {
-                let at = c + Vec2::angled(((a0 + a1) / 2.0).to_radians()) * rad * 0.515;
-                p.text(at, Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), display((18.0 * s).max(10.5)), if level_tone(*v) == Tone::Normal { rgb(0xEEF5F7) } else { YELLOW });
-            }
         }
-        let side = (62.0 * s).round();
-        let at = Rect::from_center_size(c, Vec2::splat(side)).round_ui();
         if f.ground {
-            parts::vehicle(d)(p, c, side * 0.8, Vec2::UP, rgb(0xEEF5F7), DARK, Stroke::new(1.0, DARK));
+            parts::vehicle(d)(p, c, rad * 0.95, Vec2::UP, rgb(0xEEF5F7), DARK, Stroke::new(1.0, DARK));
         } else {
-            icon(p, icons::ship(d.industrial()), at.size(), at, rgb(0xEEF5F7));
+            // an enamelled model behind the glass; its wings may reach over the lamps (picked by the user)
+            let at = Rect::from_center_size(c, Vec2::splat(rad)).round_ui();
+            let paint = Paint { dark: rgb(0x2C373B), light: rgb(0xF4FAFB), line: DARK };
+            parts::craft(p, Rect::from_center_size(c, vec2(1.68, 1.42) * rad), d, paint, parts::TILTED, || icon(p, icons::ship(d.industrial()), at.size(), at, rgb(0xEEF5F7)));
+        }
+        // the numbers between lamps and rim, where nothing covers them
+        for (v, (a0, a1)) in sh.faces.iter().zip(faces(sh.faces.len())) {
+            let at = c + Vec2::angled(((a0 + a1) / 2.0).to_radians()) * rad * 0.913;
+            let size = (12.0 * s).max(10.5) * if *v >= 0.995 { 0.86 } else { 1.0 };
+            p.text(at, Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), display(size), if level_tone(*v) == Tone::Normal { rgb(0xEEF5F7) } else { YELLOW });
         }
         glare(p, c, rad);
     }
@@ -1031,7 +1038,13 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     glare(p, c, rad);
 
     // tanks between the dials, or beside the only one
-    let (x0, x1) = if pair { (up.left() + 2.0 * rad + 8.0, up.right() - 2.0 * rad - 8.0) } else { (up.left() + 2.0 * rad + 24.0, up.right()) };
+    let (x0, x1) = if pair { (up.left(), up.right() - 2.0 * rad - 10.0) } else { (up.left() + 2.0 * rad + 24.0, up.right()) };
+    if tubes && up.height() < 115.0 {
+        // too low for tubes
+        tubes = false;
+        let w = glass(p, Rect::from_x_y_ranges(x0 + 4.0..=x1 - 6.0, up.y_range()).shrink2(vec2(0.0, 4.0)), 7.0).shrink2(vec2(10.0, 4.0));
+        levels(p, w, if w.width() < 170.0 { 1 } else { 2 }, &tanks, th);
+    }
     let step = (x1 - x0) / tanks.len().max(1) as f32;
     let tube_w = (step * 0.62).clamp(10.0, 26.0);
     let tall = (up.height()).min(rad * 2.2);
@@ -1055,7 +1068,13 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
 
     let low = Rect::from_min_max(pos2(r.left(), r.bottom() - low_h), r.max).shrink(4.0);
     let half = low.width() / 2.0 - 9.0;
-    let (left, right) = (Rect::from_min_size(low.min, vec2(half, low.height())), Rect::from_min_max(pos2(low.right() - half, low.top()), low.max));
+    let (left, right) = if pair && r.width() >= 470.0 {
+        // beside the ship's dial, one below the other
+        let info = Rect::from_min_max(pos2(up.left(), r.bottom() - 62.0), r.max).shrink(4.0);
+        (Rect::from_min_max(pos2(info.left(), info.top() - 56.0), pos2(info.right(), info.top() - 14.0)), info)
+    } else {
+        (Rect::from_min_size(low.min, vec2(half, low.height())), Rect::from_min_max(pos2(low.right() - half, low.top()), low.max))
+    };
     if f.space {
         let w = glass(p, left, 8.0);
         let place = d.place();
@@ -1094,6 +1113,23 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let y = w.top() + ((k / 2) as f32 + 0.5) * step;
         let (at, align, width) = if k % 2 == 0 { (pos2(w.left(), y), Align2::LEFT_CENTER, w.width() * 0.57) } else { (pos2(w.right(), y), Align2::RIGHT_CENTER, w.width() * 0.4) };
         dots(p, at, align, text, size, width, *col);
+    }
+}
+
+/// Tanks as names and numbers over rows of dots, so many side by side.
+fn levels(p: &Painter, r: Rect, cols: usize, tanks: &[(&str, f32, Option<String>, bool)], th: &Theme) {
+    let cell = vec2((r.width() + 14.0) / cols.max(1) as f32, r.height() / tanks.len().div_ceil(cols.max(1)).max(1) as f32);
+    for (k, (name, v, _, held)) in tanks.iter().enumerate() {
+        let x0 = r.left() + (k % cols) as f32 * cell.x;
+        let (x1, top) = (x0 + cell.x - 14.0, r.top() + (k / cols) as f32 * cell.y);
+        let col = if level_tone(*v) == Tone::Normal { th.accent } else { YELLOW };
+        let y = top + cell.y * 0.36;
+        dots(p, pos2(x0, y), Align2::LEFT_CENTER, tr(name), 15.0, (x1 - x0) * 0.54, th.accent.lerp_to_gamma(DARK, 0.28));
+        dots(p, pos2(x1, y), Align2::RIGHT_CENTER, &format!("{:.0}", v * 100.0), 16.0, (x1 - x0) * 0.38, col);
+        if *held {
+            remembered(p, pos2(x0 + (x1 - x0) * 0.6, y), 4.5, col);
+        }
+        dot_row(p, x0, x1, top + cell.y - 3.0, *v, col);
     }
 }
 

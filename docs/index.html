@@ -589,7 +589,7 @@ server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">CO
     <div class="step hud rv"><div>
       <h3>Connect</h3>
       <p>Start the game. In the game go to <b>Options › Comms, FOIP, VR &amp; Head Tracking</b> and copy the <b>passphrase</b> shown there. In StarMFD click the gear ⚙ at the bottom right, paste it and press <b>Connect</b>. Done – the screens come alive.</p>
-      <p>StarMFD also asks whether it may read the game's data on your PC. It needs that for blueprints, materials and the scanner. You can say no and allow it later.</p>
+      <p>StarMFD also asks whether it may read the game's data on your PC. It needs that for blueprints, materials and the scanner, and, if you like, for 3D models of all ships. It reads only while Star Citizen is closed. You can say no and allow it later.</p>
       <span class="note">No game running? Switch on ⚙ › <b>Demo</b> › <b>Demo mode</b> and look around first.</span>
     </div></div>
   </div>
@@ -623,7 +623,7 @@ server.game.telemetry.debug.displayinfo = 1<button class="copy" type="button">CO
     <details><summary>Is it official?</summary>
       <p>No. StarMFD is an unofficial, independent fan project. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.</p></details>
     <details><summary>Is my data sent anywhere?</summary>
-      <p>No. Game data is read on your own PC and stays there. For blueprints and materials StarMFD reads the game's data file, and it asks you first. The only outside connection is the check for updates at GitHub, which you can switch off. If you use the iPad, data only goes to devices in your own home network that know the secret link.</p></details>
+      <p>No. Game data is read on your own PC and stays there. For blueprints, materials and the 3D models of the ships StarMFD reads the game's data file, only while the game is closed, and it asks you first. The only outside connection is the check for updates at GitHub, which you can switch off. If you use the iPad, data only goes to devices in your own home network that know the secret link.</p></details>
     <details><summary>Does it work on Mac or Linux?</summary>
       <p>The app itself needs Windows, just like Star Citizen. The iPad view works on any tablet or phone with a modern browser.</p></details>
     <details><summary>Do I need a touch screen?</summary>
@@ -768,7 +768,7 @@ modes[1].click();
 // Themes: picture theme-<id>.png, name as in the app, the ship it is shown in, text.
 const looks = [
   ["hud", "HUD", "an Anvil", "The look StarMFD starts with: glowing frames, round gauges and large, plain buttons."],
-  ["glass", "Glass cockpit", "an Aegis", "A compass rose between speed and altitude tapes, calm and tidy like the screens of a modern airliner."],
+  ["glass", "Glass cockpit", "an Aegis", "Your ship between speed and altitude tapes, calm and tidy like the screens of a modern airliner."],
   ["console", "Switch panel", "a Drake", "Looks like real hardware: dials, toggle switches, a gear lever and a dot-matrix display. Every ship maker has its own paint."],
   ["livery", "Livery", "a Crusader", "Huge numbers on the colours of your ship. You can read them from across the room."],
   ["manual", "Manual (day)", "an Origin", "Technical drawings, numbered parts and checklists, as if torn from the ship's handbook. The pages turn like in a book."],

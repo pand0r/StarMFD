@@ -13,6 +13,7 @@ use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
 use crate::paint::{arc, display, ease, font, icon, lines, outline, remembered, star, text_in};
+use crate::model::{Now, Paint, Shown, View};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Flight, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
@@ -675,8 +676,10 @@ fn plan(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         let long = if d.shields().is_some_and(|s| !s.faces.is_empty()) { 165.0 } else { 230.0 };
         parts::vehicle(d)(p, c, long * s, Vec2::UP, th.panel, tinted(th), Stroke::new(1.8, th.text));
     } else {
-        p.add(Shape::closed_line(ship(c, k, d.industrial()), Stroke::new(2.0, th.text)));
-        p.add(Shape::closed_line(cockpit(c, k, d), Stroke::new(1.3, th.text)));
+        drawing(p, Rect::from_center_size(c, Vec2::splat(50.0 * k)), d, parts::PLAN, th, || {
+            p.add(Shape::closed_line(ship(c, k, d.industrial()), Stroke::new(2.0, th.text)));
+            p.add(Shape::closed_line(cockpit(c, k, d), Stroke::new(1.3, th.text)));
+        });
     }
     let Some(sh) = d.shields().filter(|s| !s.faces.is_empty()) else { return };
     let off = 104.0 * s;
@@ -743,8 +746,11 @@ fn side(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         draw(p, at, 1.75 * s, th);
         nose = at + vec2(56.0, -18.0) * 1.75 * s;
     } else {
-        let side = if d.industrial() { &INDUSTRIAL_SIDE[..] } else { &SIDE };
-        p.add(Shape::closed_line(side.iter().map(|[x, y]| c + vec2(*x, *y) * 1.05 * s).collect(), Stroke::new(2.0, th.text)));
+        let from_side = View { turn: std::f32::consts::FRAC_PI_2, pitch: 0.0 };
+        drawing(p, Rect::from_center_size(c, vec2(112.0, 76.0) * s), d, from_side, th, || {
+            let side = if d.industrial() { &INDUSTRIAL_SIDE[..] } else { &SIDE };
+            p.add(Shape::closed_line(side.iter().map(|[x, y]| c + vec2(*x, *y) * 1.05 * s).collect(), Stroke::new(2.0, th.text)));
+        });
         nose = c + vec2(58.0, 2.0) * s;
     }
     // as long as the ship is fast
@@ -810,6 +816,12 @@ fn side(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
 }
 
 /// Windows, and what makes a hover bike float.
+/// The player's ship as a line drawing: from right above (`parts::PLAN`) or from its side.
+fn drawing(p: &Painter, r: Rect, d: &Data, view: View, th: &Theme, outline: impl FnOnce()) -> Option<(Rect, Shown)> {
+    let paint = Paint { dark: th.panel.lerp_to_gamma(th.text, 0.34), light: th.panel, line: th.text };
+    parts::craft(p, r, d, paint, view, outline)
+}
+
 fn tinted(th: &Theme) -> Color32 {
     th.panel.lerp_to_gamma(th.primary, 0.38)
 }
@@ -842,8 +854,20 @@ fn cockpit(c: Pos2, s: f32, d: &Data) -> Vec<Pos2> {
     glass.iter().map(|[x, y]| c + vec2(x - 32.0, y - 31.3) * s).collect()
 }
 
+/// The engines of the ship as it is drawn; `None` for an outline.
+fn engines_at(d: &Data, real: Option<(Rect, Shown)>) -> Option<[Pos2; 2]> {
+    let Some(Now { ship, .. }) = d.craft() else { return None };
+    parts::sides(real?, &ship.engines)
+}
+
 /// The guns beside the ship or the ground vehicle, for a drawing around `c` with `z` points per grid unit.
-fn guns_at(c: Pos2, z: f32, d: &Data) -> [Rect; 2] {
+/// `real`: the model of the ship that was drawn there.
+fn guns_at(c: Pos2, z: f32, d: &Data, real: Option<(Rect, Shown)>) -> [Rect; 2] {
+    if let (Some(real), Some(Now { ship, .. })) = (real, d.craft()) {
+        if let Some(at) = parts::sides(real, &ship.guns) {
+            return at.map(|at| Rect::from_center_size(at, vec2(1.7, 5.4) * z));
+        }
+    }
     let (at, size) = if d.ground() { (spots(d).gun * ROVER / 100.0, vec2(1.6, 5.8)) } else { (vec2(15.8, 2.7), vec2(1.7, 7.2)) };
     [-1.0, 1.0].map(|side| Rect::from_center_size(c + vec2(at.x * side, at.y) * z, size * z))
 }
@@ -1001,13 +1025,16 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let ground = d.ground();
     let spots = spots(d);
     let on = |at: Vec2| c + at * ROVER / 100.0 * z;
+    let mut real = None;
     if ground {
         parts::vehicle(d)(p, c, ROVER * z, Vec2::UP, th.panel, tinted(th), Stroke::new(1.8, th.text));
     } else {
-        p.add(Shape::closed_line(ship(c, z, d.industrial()), Stroke::new(2.4, th.text)));
-        p.add(Shape::closed_line(cockpit(c, z, d), Stroke::new(1.5, th.text)));
-        line(p, &[at(26.2, 25.4), at(27.1, 44.5)], 1.2, th.text);
-        line(p, &[at(37.8, 25.4), at(36.9, 44.5)], 1.2, th.text);
+        real = drawing(p, Rect::from_center_size(c, Vec2::splat(46.0 * z)), d, parts::PLAN, th, || {
+            p.add(Shape::closed_line(ship(c, z, d.industrial()), Stroke::new(2.4, th.text)));
+            p.add(Shape::closed_line(cockpit(c, z, d), Stroke::new(1.5, th.text)));
+            line(p, &[at(26.2, 25.4), at(27.1, 44.5)], 1.2, th.text);
+            line(p, &[at(37.8, 25.4), at(36.9, 44.5)], 1.2, th.text);
+        });
     }
 
     let pw = d.power();
@@ -1018,11 +1045,11 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let core = if ground { on(spots.core) } else { at(32.0, 34.0) };
     p.circle(core, 3.0 * z, fill(0), edge);
     p.circle_stroke(core, 1.3 * z, edge);
-    let guns = guns_at(c, z, d);
+    let guns = guns_at(c, z, d, real);
     // the industrial ship's engines stand further apart
     let engine_x = if d.industrial() { 8.7 } else { 7.8 };
-    for (side, gun) in [-1.0, 1.0].into_iter().zip(guns) {
-        let engine = if ground { on(vec2(spots.engine.x * side, spots.engine.y)) } else { at(32.0 + engine_x * side, 49.4) };
+    let engines = engines_at(d, real).unwrap_or([-1.0, 1.0].map(|side| if ground { on(vec2(spots.engine.x * side, spots.engine.y)) } else { at(32.0 + engine_x * side, 49.4) }));
+    for (engine, gun) in engines.into_iter().zip(guns) {
         part(Rect::from_center_size(engine, vec2(2.0, 6.0) * z), 1);
         part(gun, 2);
     }
@@ -1058,7 +1085,8 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let starts = if ground {
             [on(spots.core + vec2(4.0, -7.0)), guns[1].right_center(), at(57.2, 33.0), on(spots.nozzle)]
         } else {
-            [at(34.4, 32.0), at(48.7, 32.4), at(57.2, 33.0), at(33.0 + engine_x, 51.0)]
+            let (gun, engine) = if real.is_some() { (guns[1].right_center(), engines[1] + vec2(1.0, 1.6) * z) } else { (at(48.7, 32.4), at(33.0 + engine_x, 51.0)) };
+            [at(34.4, 32.0), gun, at(57.2, 33.0), engine]
         };
         let slope = if ground { spots.slope } else { 0.5 };
         for (k, from) in starts.into_iter().enumerate() {
@@ -1120,12 +1148,15 @@ fn guns(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let z = ((left.width() - 24.0) / 44.0).min((left.height() - 90.0 * s) / 50.0);
     let c = pos2(left.center().x, left.top() + 16.0 + 23.5 * z);
     centre(p, c - vec2(0.0, 24.0 * z), c + vec2(0.0, 25.0 * z), th);
+    let mut real = None;
     if d.ground() {
         parts::vehicle(d)(p, c, ROVER * z, Vec2::UP, th.panel, tinted(th), Stroke::new(1.5, th.text));
     } else {
-        p.add(Shape::closed_line(ship(c, z, d.industrial()), Stroke::new(1.8, th.text)));
+        real = drawing(p, Rect::from_center_size(c, Vec2::splat(44.0 * z)), d, parts::PLAN, th, || {
+            p.add(Shape::closed_line(ship(c, z, d.industrial()), Stroke::new(1.8, th.text)));
+        });
     }
-    for gun in guns_at(c, z, d) {
+    for gun in guns_at(c, z, d, real) {
         p.rect(gun, 0.0, th.primary, Stroke::new(1.5, th.text), StrokeKind::Middle);
     }
     let foot = left.bottom() - 14.0 * s;

@@ -285,6 +285,8 @@ fn the_settings_read() {
                 rig.app.alarm = [sound::BOTH, sound::PC, 0][j];
                 rig.app.host.game = here();
                 rig.app.host.ask = (j < 2).then(|| asked(j == 0));
+                (rig.app.host.ships, rig.app.host.waits) = (j != 1, j == 0);
+                rig.app.host.export_error = (j == 2).then(|| "Data.p4k is not laid out as expected".into());
                 rig.app.settings.wipe = if area == Area::Blueprints { j as u8 } else { 0 };
                 rig.app.host.texts.show(texts[(j + n) % texts.len()].clone());
                 let shapes = rig.settle();
@@ -397,7 +399,7 @@ fn a_later_find_asks_nothing_and_one_question_waits_for_the_other() {
     assert_eq!(h.question(), Some(Question::Read));
     h.offer = true;
     assert_eq!(h.question(), Some(Question::Read), "it was there first");
-    h.allow(false);
+    h.allow(Word::No);
     assert_eq!(h.question(), Some(Question::Update));
     h.updater.set(update::State::Idle);
     h.check_again();
@@ -587,7 +589,14 @@ fn snap() {
         let (w, h) = v[3].split_once('x').unwrap();
         let size = vec2(w.parse().unwrap(), h.parse().unwrap());
         let pages: Vec<&str> = v[4].split('+').filter(|p| !p.is_empty()).collect();
+        // a ship of this PC's game (`SHIP_BIN` of `real_ships`), or how the page looks before there is one
+        let craft = match std::env::var("SNAP_SHIP").as_deref() {
+            Ok("none") => Default::default(),
+            Ok(file) => crate::model::Craft { ship: std::fs::read(file).unwrap(), ..Default::default() },
+            Err(_) => crate::model::Craft::sample(),
+        };
         let mut rig = Rig::dressed(size, skin::by_id(v[0]), Scenario::ALL[v[1].parse::<usize>().unwrap()], v[2]);
+        rig.app.host.craft.send_replace(craft);
         // the app starts in English
         i18n::set_german(v.get(5) == Some(&"de"));
         rig.app.one_panel = pages.len() == 1;
@@ -797,6 +806,50 @@ fn texts_are_legible_and_apart() {
         runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
     });
     assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The ship in 3D: without a model, and while its gear moves, on every page that shows it.
+#[test]
+fn the_ship_reads_in_every_state() {
+    use crate::model::Craft;
+    in_every_skin(|_, skin| {
+        let mut bad = Vec::new();
+        for page in [PageId::Pilot, PageId::Ship, PageId::Weapons] {
+            for (state, craft) in [("none", Craft::default()), ("gear", Craft::sample())] {
+                let mut rig = Rig::dressed(vec2(480.0, 700.0), skin, Scenario::Pilot, "Aegis");
+                rig.app.one_panel = true;
+                rig.app.host.craft.send_replace(craft);
+                rig.step(vec![]);
+                rig.step(vec![]);
+                rig.turn(0, page);
+                rig.settle();
+                let still = rig.step(vec![]);
+                if state == "gear" {
+                    rig.sim.apply("v_toggle_landing_system");
+                    (0..12).for_each(|_| drop(rig.step(vec![])));
+                }
+                let shapes = rig.step(vec![]);
+                let at = format!("{} {page:?} {state}", skin.id());
+                // its picture is a texture that no other state has
+                let ships = |shapes: Vec<ClippedShape>| {
+                    let names = rig.ctx.tex_manager();
+                    let names = names.read();
+                    let of = |id| names.meta(id).is_some_and(|m| m.name == "ship");
+                    rig.ctx.tessellate(shapes, 1.0).into_iter().filter(|c| matches!(&c.primitive, Primitive::Mesh(m) if of(m.texture_id))).count()
+                };
+                let shown = (skin.id() != "console" || page == PageId::Pilot) && (skin.id() != "livery" || page == PageId::Ship) && (skin.id() != SKINS[0].id() || page == PageId::Pilot);
+                if (ships(shapes.clone()) > 0) != (shown && state == "gear") {
+                    bad.push(format!("{at}: {} pictures of the ship", ships(shapes.clone())));
+                }
+                // like in `texts_are_legible_and_apart`, the HUD keeps its look of 0.3
+                if skin.id() != SKINS[0].id() {
+                    check(&rig, still, &at, &mut bad);
+                    check(&rig, shapes, &format!("{at} on its way"), &mut bad);
+                }
+            }
+        }
+        bad
+    });
 }
 
 fn check(rig: &Rig, shapes: Vec<ClippedShape>, at: &str, bad: &mut Vec<String>) {

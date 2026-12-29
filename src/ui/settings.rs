@@ -70,9 +70,9 @@ fn action(ui: &mut Ui, th: &Theme, text: &str, w: f32, strong: bool, danger: boo
     resp
 }
 
-/// Why StarMFD wants to read the game's data, and two buttons. The answer once there is one.
+/// Why StarMFD wants to read the game's data, and what the player may answer. The answer once there is one.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<bool> {
+pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<Word> {
     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
     ui.label(egui::RichText::new(tr("May StarMFD read the game's data?")).size(20.0).strong().color(th.text));
     let why = if ask.again {
@@ -80,16 +80,21 @@ pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<bool> {
     } else {
         "Blueprints, materials, places and scan signatures come from the game on this PC. For them StarMFD has to read the game's file Data.p4k once."
     };
-    ui.label(egui::RichText::new(tr(why)).color(th.text));
-    ui.label(egui::RichText::new(tr("It changes nothing in the game. What it finds is kept on this PC and goes to your own iPad only.")).color(th.text));
+    let ships = "From the same file StarMFD can make 3D models of all ships, so that the instruments show the very ship you sit in. That takes about half a minute and 120 MB. Without them you see a plain drawing of a ship.";
+    let how = "StarMFD reads only while Star Citizen is closed, and changes nothing in the game. What it finds stays on this PC and goes to your own iPad only.";
+    for text in [why, ships, how] {
+        ui.label(egui::RichText::new(tr(text)).color(th.text));
+    }
     caption(ui, th, &ask.game.join("Data.p4k").display().to_string());
     if let Some(e) = &ask.failed {
         ui.label(egui::RichText::new(format!("{} {}", tr("The last try failed:"), tr(e))).color(theme::legible(th.alert, th.text, &[th.panel], 4.5)));
     }
-    let w = (ui.available_width() - 10.0) / 2.0;
-    let (yes, no) = ui.horizontal(|ui| (action(ui, th, tr("Yes, read it"), w, true, false).clicked(), action(ui, th, tr("Not now"), w, false, false).clicked())).inner;
+    let w = ui.available_width();
+    let all = action(ui, th, tr("Yes, with all ships in 3D"), w, true, false).clicked();
+    let w = (w - 10.0) / 2.0;
+    let (some, none) = ui.horizontal(|ui| (action(ui, th, tr("Yes, without ships"), w, false, false).clicked(), action(ui, th, tr("Not now"), w, false, false).clicked())).inner;
     caption(ui, th, tr("You find this again under ⚙ › Game & channel."));
-    if yes { Some(true) } else { no.then_some(false) }
+    [(all, Word::WithShips), (some, Word::WithoutShips), (none, Word::No)].into_iter().find(|a| a.0).map(|a| a.1)
 }
 
 /// An update found at the start, and how far it is. True for the next step, false to put the question away.
@@ -344,12 +349,25 @@ impl App {
                     caption(ui, th, tr(if h.catalogue.is_ok() { "They are from before the last update." } else { "Not read yet: blueprints, materials and scan signatures are missing." }));
                     caption(ui, th, tr("StarMFD reads Data.p4k only when you allow it, and changes nothing in it."));
                     if action(ui, th, tr("Read the game's data"), ui.available_width(), true, false).clicked() {
-                        h.allow(true);
+                        h.allow(if h.ships { Word::WithShips } else { Word::WithoutShips });
                     }
                 } else if h.reading.is_some() {
-                    caption(ui, th, tr(Catalogue::READING));
+                    caption(ui, th, tr(if h.waits { Catalogue::WAITS } else { Catalogue::READING }));
                 } else {
                     caption(ui, th, tr(h.catalogue.as_ref().map_or_else(String::as_str, |_| "Read and up to date.")));
+                }
+                ui.add_space(4.0);
+                let mut ships = h.ships;
+                if toggle(ui, th, &mut ships, tr("All ships in 3D"), Some(tr("made from the game's data, some 120 MB on this PC; without them the instruments show a plain drawing"))) {
+                    h.want_ships(ships);
+                }
+                if let Some(e) = &h.export {
+                    let [done, all] = [&e.progress.done, &e.progress.all].map(|n| n.load(Ordering::Relaxed));
+                    caption(ui, th, &format!("{} {done} / {all}", tr("Making the 3D models …")));
+                } else if h.ships && h.waits && h.reading.is_none() {
+                    caption(ui, th, tr(Catalogue::WAITS));
+                } else if let Some(e) = &h.export_error {
+                    ui.label(egui::RichText::new(format!("{} {}", tr("The 3D models could not be made:"), tr(e))).color(th.alert));
                 }
             }
 

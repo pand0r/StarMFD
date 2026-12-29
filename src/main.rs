@@ -12,9 +12,12 @@ mod gamedata;
 #[cfg(not(target_arch = "wasm32"))]
 mod gamelog;
 #[cfg(not(target_arch = "wasm32"))]
+mod gamemodel;
+#[cfg(not(target_arch = "wasm32"))]
 mod gametext;
 mod i18n;
 mod icons;
+mod model;
 mod pages;
 mod paint;
 mod proto;

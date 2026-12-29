@@ -9,94 +9,202 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{BufReader, Read as _, Seek as _, SeekFrom};
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
+use std::sync::Mutex;
 
 use crate::i18n::tr;
 
 pub const TEXTS: &str = "Data\\Localization\\english\\global.ini";
-const DATABASE: &str = "Data\\Game2.dcb";
+pub const DATABASE: &str = "Data\\Game2.dcb";
 
 /// Raise it when the catalogue comes out differently, so a kept one is built again.
-const FORMAT: u32 = 7;
+/// Also when the player is to be asked anew: 8 is for the models of the ships (`gamemodel.rs`).
+const FORMAT: u32 = 8;
 
-fn broken() -> String {
+pub fn broken() -> String {
     tr("Data.p4k is not laid out as expected").into()
 }
 
 /// Little-endian number of `len` bytes; 0 beyond the end.
-fn num(b: &[u8], at: usize, len: usize) -> u64 {
+pub fn num(b: &[u8], at: usize, len: usize) -> u64 {
     b.get(at..at + len).map_or(0, |b| b.iter().rev().fold(0, |n, x| n << 8 | *x as u64))
+}
+
+/// Why the game's archive and texts are to be left alone now: nobody reads the one or writes the others while
+/// the game runs, so that its anti-cheat has nothing to take for tampering (the user's wish). `Archive::open`
+/// holds to it.
+pub fn hands_off() -> Result<(), String> {
+    // tests have files of their own
+    if !cfg!(test) && playing() { Err(tr("Star Citizen is running. Close it first.").into()) } else { Ok(()) }
+}
+
+/// Whether Star Citizen runs, also while it starts (`StarCitizen_Launcher.exe`).
+pub fn playing() -> bool {
+    runs("starcitizen")
+}
+
+/// Whether a program runs whose file begins like this, in small letters. Windows tells the names, as it does
+/// the task manager; the program itself is not touched. True where it does not tell.
+#[cfg(windows)]
+fn runs(name: &str) -> bool {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct Entry {
+        size: u32,
+        usage: u32,
+        id: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        file: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(what: u32, id: u32) -> *mut c_void;
+        fn Process32FirstW(list: *mut c_void, entry: *mut Entry) -> i32;
+        fn Process32NextW(list: *mut c_void, entry: *mut Entry) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    const PROCESSES: u32 = 2;
+    let mut e = Entry { size: std::mem::size_of::<Entry>() as u32, usage: 0, id: 0, heap: 0, module: 0, threads: 0, parent: 0, priority: 0, flags: 0, file: [0; 260] };
+    // SAFETY: laid out as `PROCESSENTRY32W`, which tells its own size; the list is closed once, at the end
+    unsafe {
+        let list = CreateToolhelp32Snapshot(PROCESSES, 0);
+        if list.addr() == usize::MAX {
+            return true;
+        }
+        let mut more = Process32FirstW(list, &mut e);
+        let mut found = more == 0;
+        while more != 0 && !found {
+            let end = e.file.iter().position(|c| *c == 0).unwrap_or(e.file.len());
+            found = String::from_utf16_lossy(&e.file[..end]).to_lowercase().starts_with(name);
+            more = Process32NextW(list, &mut e);
+        }
+        CloseHandle(list);
+        found
+    }
+}
+
+#[cfg(not(windows))]
+fn runs(_: &str) -> bool {
+    false
 }
 
 // ---- the archive ----
 
-/// One file out of the archive.
-pub fn unpack(p4k: &Path, want: &str) -> Result<Vec<u8>, String> {
-    let io = |e: std::io::Error| format!("Data.p4k: {e}");
-    let mut f = File::open(p4k).map_err(io)?;
-    let len = f.metadata().map_err(io)?.len();
-    // the end records, behind at most 64 KB of comment
-    let mut tail = vec![0; len.min(70_000) as usize];
-    f.seek(SeekFrom::Start(len - tail.len() as u64)).map_err(io)?;
-    f.read_exact(&mut tail).map_err(io)?;
-    let end = tail.windows(4).rposition(|w| w == b"PK\x06\x06").filter(|e| e + 56 <= tail.len()).ok_or_else(broken)?;
-    let (mut left, start) = (num(&tail, end + 40, 8), num(&tail, end + 48, 8));
-    if start.checked_add(left).is_none_or(|e| e > len) {
-        return Err(broken());
-    }
+/// The files of the archive that were asked for. Its directory names over a million and has half a
+/// gigabyte, so it is read once for all of them.
+pub struct Archive {
+    f: Mutex<File>,
+    /// Name in small letters: size, size when packed, place.
+    files: HashMap<String, [u64; 3]>,
+}
 
-    // over a million entries: read in pieces instead of half a gigabyte at once
-    f.seek(SeekFrom::Start(start)).map_err(io)?;
-    let mut buf = Vec::new();
-    let entry = 'found: loop {
-        if left == 0 {
+impl Archive {
+    /// `want` picks files by their name.
+    pub fn open(p4k: &Path, want: impl Fn(&[u8]) -> bool) -> Result<Self, String> {
+        hands_off()?;
+        let io = |e: std::io::Error| format!("Data.p4k: {e}");
+        let mut f = File::open(p4k).map_err(io)?;
+        let len = f.metadata().map_err(io)?.len();
+        // the end records, behind at most 64 KB of comment
+        let mut tail = vec![0; len.min(70_000) as usize];
+        f.seek(SeekFrom::Start(len - tail.len() as u64)).map_err(io)?;
+        f.read_exact(&mut tail).map_err(io)?;
+        let end = tail.windows(4).rposition(|w| w == b"PK\x06\x06").filter(|e| e + 56 <= tail.len()).ok_or_else(broken)?;
+        let (mut left, start) = (num(&tail, end + 40, 8), num(&tail, end + 48, 8));
+        if start.checked_add(left).is_none_or(|e| e > len) {
             return Err(broken());
         }
-        let old = buf.len();
-        let take = left.min(8 << 20);
-        buf.resize(old + take as usize, 0);
-        f.read_exact(&mut buf[old..]).map_err(io)?;
-        left -= take;
-        let mut p = 0;
-        while p + 46 <= buf.len() {
-            let name = num(&buf, p + 28, 2) as usize;
-            let next = p + 46 + name + num(&buf, p + 30, 2) as usize + num(&buf, p + 32, 2) as usize;
-            if next > buf.len() {
-                break;
+
+        // read in pieces instead of all at once
+        f.seek(SeekFrom::Start(start)).map_err(io)?;
+        let mut files = HashMap::new();
+        let mut buf = Vec::new();
+        while left > 0 {
+            let old = buf.len();
+            let take = left.min(8 << 20);
+            buf.resize(old + take as usize, 0);
+            f.read_exact(&mut buf[old..]).map_err(io)?;
+            left -= take;
+            let mut p = 0;
+            while p + 46 <= buf.len() {
+                let name = num(&buf, p + 28, 2) as usize;
+                let next = p + 46 + name + num(&buf, p + 30, 2) as usize + num(&buf, p + 32, 2) as usize;
+                if next > buf.len() {
+                    break;
+                }
+                if &buf[p..p + 4] != b"PK\x01\x02" {
+                    return Err(broken());
+                }
+                let entry = &buf[p..next];
+                let name = &entry[46..46 + name];
+                // 100: zstd
+                if want(name) && num(entry, 10, 2) == 100 {
+                    files.insert(String::from_utf8_lossy(name).to_ascii_lowercase(), Self::place(entry));
+                }
+                p = next;
             }
-            if &buf[p..p + 4] != b"PK\x01\x02" {
-                return Err(broken());
-            }
-            if buf[p + 46..p + 46 + name].eq_ignore_ascii_case(want.as_bytes()) {
-                break 'found buf[p..next].to_vec();
-            }
-            p = next;
+            buf.drain(..p);
         }
-        buf.drain(..p);
-    };
-    // the large numbers stand in the extra field, in this order, where the entry has only ones
-    let mut extra = 46 + num(&entry, 28, 2) as usize + 4;
-    let mut field = |at: usize| match num(&entry, at, 4) {
-        0xFFFF_FFFF => {
-            extra += 8;
-            num(&entry, extra - 8, 8)
-        }
-        n => n,
-    };
-    let (size, packed, offset) = (field(24), field(20), field(42));
-    // 100: zstd. The largest file we read has some 360 MB; far more means we read nonsense
-    if num(&entry, 10, 2) != 100 || size.max(packed) > 2 << 30 {
-        return Err(broken());
+        Ok(Self { f: Mutex::new(f), files })
     }
-    let mut head = [0; 30];
-    f.seek(SeekFrom::Start(offset)).map_err(io)?;
-    f.read_exact(&mut head).map_err(io)?;
-    f.seek(SeekFrom::Current((num(&head, 26, 2) + num(&head, 28, 2)) as i64)).map_err(io)?;
-    let mut out = Vec::with_capacity(size as usize);
-    let unpack = ruzstd::decoding::StreamingDecoder::new(BufReader::new(f.take(packed))).map_err(|_| broken())?;
-    unpack.take(size + 1).read_to_end(&mut out).map_err(|_| broken())?;
-    if out.len() as u64 != size { Err(broken()) } else { Ok(out) }
+
+    /// The large numbers stand in the extra field, in this order, where the entry has only ones.
+    fn place(entry: &[u8]) -> [u64; 3] {
+        let mut extra = 46 + num(entry, 28, 2) as usize + 4;
+        [24, 20, 42].map(|at| match num(entry, at, 4) {
+            0xFFFF_FFFF => {
+                extra += 8;
+                num(entry, extra - 8, 8)
+            }
+            n => n,
+        })
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.files.contains_key(&name.to_ascii_lowercase())
+    }
+
+    /// In small letters.
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        self.files.keys()
+    }
+
+    pub fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        let io = |e: std::io::Error| format!("Data.p4k: {e}");
+        let [size, packed, offset] = *self.files.get(&name.to_ascii_lowercase()).ok_or_else(broken)?;
+        // the largest file we read has some 360 MB; far more means we read nonsense
+        if size.max(packed) > 2 << 30 {
+            return Err(broken());
+        }
+        let mut raw = Vec::new();
+        {
+            let mut f = self.f.lock().map_err(|_| broken())?;
+            let mut head = [0; 30];
+            f.seek(SeekFrom::Start(offset)).map_err(io)?;
+            f.read_exact(&mut head).map_err(io)?;
+            f.seek(SeekFrom::Current((num(&head, 26, 2) + num(&head, 28, 2)) as i64)).map_err(io)?;
+            (&mut *f).take(packed).read_to_end(&mut raw).map_err(io)?;
+        }
+        // what packing would not make smaller lies there as it is
+        if size == packed && !raw.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+            return if raw.len() as u64 == size { Ok(raw) } else { Err(broken()) };
+        }
+        let mut out = Vec::with_capacity(size as usize);
+        let unpack = ruzstd::decoding::StreamingDecoder::new(&raw[..]).map_err(|_| broken())?;
+        unpack.take(size + 1).read_to_end(&mut out).map_err(|_| broken())?;
+        if out.len() as u64 != size { Err(broken()) } else { Ok(out) }
+    }
+}
+
+/// One file out of the archive.
+pub fn unpack(p4k: &Path, want: &str) -> Result<Vec<u8>, String> {
+    Archive::open(p4k, |name| name.eq_ignore_ascii_case(want.as_bytes()))?.get(want)
 }
 
 /// Key of a line in small letters, without the ",P" some carry, and its text.
@@ -118,7 +226,7 @@ pub fn texts(ini: &[u8]) -> Texts {
 
 // ---- the database ----
 
-type Guid = [u8; 16];
+pub type Guid = [u8; 16];
 
 struct Prop {
     name: String,
@@ -135,8 +243,8 @@ struct Struct {
     size: usize,
 }
 
-struct Record {
-    name: String,
+pub struct Record {
+    pub name: String,
     of: usize,
     guid: Guid,
     index: usize,
@@ -144,7 +252,7 @@ struct Record {
 
 /// An instance of a struct: which one, and where it lies.
 #[derive(Clone, Copy)]
-struct At {
+pub struct At {
     of: usize,
     pos: usize,
 }
@@ -156,7 +264,7 @@ enum Val {
     Ref(Guid),
 }
 
-struct Db {
+pub struct Db {
     b: Vec<u8>,
     structs: Vec<Struct>,
     props: Vec<Prop>,
@@ -194,7 +302,7 @@ fn text_at(b: &[u8], at: usize) -> String {
 }
 
 impl Db {
-    fn read(b: Vec<u8>) -> Result<Self, String> {
+    pub fn read(b: Vec<u8>) -> Result<Self, String> {
         let count: Vec<usize> = (0..26).map(|i| num(&b, 16 + i * 4, 4) as usize).collect();
         let mut end = 16 + 26 * 4;
         let mut table = |n: usize, size: usize| {
@@ -273,16 +381,16 @@ impl Db {
     }
 
     /// Every record of a kind.
-    fn all<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = (&'a Record, At)> {
+    pub fn all<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = (&'a Record, At)> {
         self.records.iter().filter(move |r| self.structs[r.of].name == kind).filter_map(|r| Some((r, self.instance(r.of, r.index)?)))
     }
 
-    fn record(&self, g: Guid) -> Option<At> {
+    pub fn record(&self, g: Guid) -> Option<At> {
         let r = &self.records[*self.by_guid.get(&g)?];
         self.instance(r.of, r.index)
     }
 
-    fn kind(&self, a: At) -> &str {
+    pub fn kind(&self, a: At) -> &str {
         &self.structs[a.of].name
     }
 
@@ -334,28 +442,28 @@ impl Db {
         self.list(a, name).into_iter().next()
     }
 
-    fn num(&self, a: At, name: &str) -> f64 {
+    pub fn num(&self, a: At, name: &str) -> f64 {
         if let Some(Val::Num(n)) = self.get(a, name) { n } else { 0.0 }
     }
 
-    fn text(&self, a: At, name: &str) -> String {
+    pub fn text(&self, a: At, name: &str) -> String {
         if let Some(Val::Str(s)) = self.get(a, name) { s } else { String::new() }
     }
 
-    fn objects(&self, a: At, name: &str) -> Vec<At> {
+    pub fn objects(&self, a: At, name: &str) -> Vec<At> {
         self.list(a, name).into_iter().filter_map(|v| if let Val::Obj(o) = v { Some(o) } else { None }).collect()
     }
 
-    fn object(&self, a: At, name: &str) -> Option<At> {
+    pub fn object(&self, a: At, name: &str) -> Option<At> {
         self.objects(a, name).into_iter().next()
     }
 
-    fn refs(&self, a: At, name: &str) -> Vec<Guid> {
+    pub fn refs(&self, a: At, name: &str) -> Vec<Guid> {
         self.list(a, name).into_iter().filter_map(|v| if let Val::Ref(g) = v { Some(g) } else { None }).collect()
     }
 
     /// The record a property points to.
-    fn follow(&self, a: At, name: &str) -> Option<At> {
+    pub fn follow(&self, a: At, name: &str) -> Option<At> {
         self.record(*self.refs(a, name).first()?)
     }
 
@@ -1237,20 +1345,37 @@ pub fn kept(kept: &Path, stamp: &str) -> Option<(String, bool)> {
 /// player's word (`Host::allow`).
 pub fn make(game: &Path, kept: &Path) -> Result<String, String> {
     let stamp = stamp(game).ok_or_else(|| tr("No game found").to_string())?;
-    let archive = game.join("Data.p4k");
-    let words = texts(&unpack(&archive, TEXTS)?);
-    let text = catalogue(&Db::read(unpack(&archive, DATABASE)?)?, &words, &stamp)?;
-    // without it the next start only takes longer. In one step, or half a file would count as whole
-    let fresh = kept.with_extension(format!("{}.tmp", std::process::id()));
-    if let Some(dir) = kept.parent() {
-        let _ = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&fresh, &text)).and_then(|_| std::fs::rename(&fresh, kept));
-    }
+    let archive = Archive::open(&game.join("Data.p4k"), |n| [TEXTS, DATABASE].iter().any(|w| n.eq_ignore_ascii_case(w.as_bytes())))?;
+    let words = texts(&archive.get(TEXTS)?);
+    let text = catalogue(&Db::read(archive.get(DATABASE)?)?, &words, &stamp)?;
+    keep(kept, text.as_bytes());
     Ok(text)
+}
+
+/// Writes a file of ours. In one step, or half a file would count as whole. It may fail: without it the
+/// next start only takes longer.
+pub fn keep(file: &Path, bytes: &[u8]) {
+    let fresh = file.with_extension(format!("{}.tmp", std::process::id()));
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&fresh, bytes)).and_then(|_| std::fs::rename(&fresh, file));
+    }
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// The game on this PC, for the tests that read it.
+    pub fn real_game() -> std::path::PathBuf {
+        assert!(!playing(), "close Star Citizen first");
+        crate::gamelog::Game::find("").dir.unwrap()
+    }
+
+    #[test]
+    fn running_programs_are_found_by_their_name() {
+        let own = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_lowercase();
+        assert_eq!((runs(&own), runs("no such program")), (cfg!(windows), false));
+    }
 
     /// An archive of files as the game's: zstd without compression, sizes in the extra field.
     pub fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1458,7 +1583,7 @@ pub mod tests {
     fn real_catalogue() {
         let out = std::path::PathBuf::from(std::env::var("CATALOGUE_OUT").unwrap());
         let _ = std::fs::remove_file(&out);
-        let game = crate::gamelog::Game::find("").dir.unwrap();
+        let game = real_game();
         let at = std::time::Instant::now();
         let text = make(&game, &out).unwrap();
         println!("built {} KB in {:?}", text.len() / 1024, at.elapsed());

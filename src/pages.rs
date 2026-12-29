@@ -373,6 +373,14 @@ fn deployment(s: Option<i32>) -> Option<Switch> {
         D::Unspecified => return None,
     })
 }
+/// Whether the landing gear is down or on its way down.
+pub fn gear(f: &Frame) -> Option<bool> {
+    Some(match deployment(flight(f)?.state.as_ref()?.gear)? {
+        Switch::On => true,
+        Switch::Off => false,
+        Switch::Moving { to_on } => to_on,
+    })
+}
 fn power(f: &Frame) -> Option<&VehiclePowerState> {
     veh(f)?.power.as_ref()
 }
@@ -515,11 +523,13 @@ const DOORS: Tile =
 
 fn pilot() -> Vec<Tile> {
     vec![
-        widget("Shields", Widget::Shields, 2, 2),
+        // higher than the others: the ship stands in it
+        widget("Shields", Widget::Shields, 2, 3),
         widget("Flight", Widget::Flight, 2, 2),
-        widget("Heading", Widget::Heading, 2, 1),
-        widget("Fuel", Widget::Fuel, 2, 1),
+        // before the heading: on a small window the last ones are out of sight
         widget("Warnings", Widget::Warnings, 2, 1),
+        widget("Fuel", Widget::Fuel, 2, 1),
+        widget("Heading", Widget::Heading, 2, 1),
         Tile { action: Some("v_toggle_qdrive_engagement"), ..widget("Quantum", Widget::Quantum, 2, 1) },
         t("Landing gear", Kind::Switch(|f| deployment(flight(f)?.state.as_ref()?.gear)), Some("v_toggle_landing_system"))
             .says("Up", "Down"),
@@ -538,9 +548,8 @@ fn pilot() -> Vec<Tile> {
         button("ATC", "v_atc_request"),
         button("Docking", "v_toggle_docking_request"),
         button("Hail", "v_target_hail"),
-        // two wide, so the HUD's last row has no gap
-        wide("G", |f| instr(f)?.g_meter.as_ref().map(|g| format!("{:.1} G\nmax {:.1}", g.current, g.max))),
-        Tile { w: 2, ..t("Flight Ready", Kind::Ignition(running), Some("v_flightready")) },
+        t("G", Kind::Text(|f| instr(f)?.g_meter.as_ref().map(|g| format!("{:.1} G\nmax {:.1}", g.current, g.max))), None),
+        t("Flight Ready", Kind::Ignition(running), Some("v_flightready")),
     ]
 }
 

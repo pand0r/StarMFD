@@ -22,7 +22,7 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
 - **State icons:** `lights_off`/`lights_on` have a function of their own in `icons.rs`, and `Motion` in `tiles.rs` says how the tile goes from one to the other.
 - **Landing gear:** `landing_wheel` and `landing_arrow` are the two shapes of `v_toggle_landing_system`, split so the tile can turn the arrow alone (`icons::landing_gear`, up = retracted). The whole icon stays for the tile without a reported state.
 - **CrimeStat:** in the original, shield outline and stars are separate layers (`9-law/crimestat__…_outline.svg`, `…_N_star.svg`, `…_tick_neutral.svg`). `crimestat_0`…`crimestat_5` are composed from them (outline + tick or N stars).
-- **Ship images:** the licensed set only has the generic `ship` (`3-ship/ship_status__ui_icon_vehicle_ship.svg`). Per-ship images (website, game files) are not covered by the license.
+- **Ship images:** the licensed set only has the generic `ship` (`3-ship/ship_status__ui_icon_vehicle_ship.svg`). Per-ship images (website, game files) are not covered by the license; the 3D models of the ships are therefore made on the player's own PC (`src/gamemodel.rs`) and never shipped.
 
 ## Emote icons (`emotes/`)
 
