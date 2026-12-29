@@ -5,6 +5,24 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
 for a waiting update.
 
+## 0.5.0
+- New BLUEPRINTS page: what you have, which contracts give the rest, what crafting takes and where to find the materials
+- The ship you sit in appears in 3D, with moving landing gear, in every theme
+- Contract titles in the game can show missing blueprints, reputation and route: ⚙ › Texts in the game (English game only)
+- SCAN page: type in a signature to see what it may be, or look up where a material is found
+- No helmet on where there is no air: a warning over the whole window and an alarm sound, on the PC, the tablet or both
+- Blueprints and ships come from your own game files: StarMFD asks before reading them, and reads only while the game is closed
+- New start page and settings, Starmap and mobiGlas on the PILOT page, and separate blueprint lists for test servers
+
+### Deutsch
+- Neue Seite BLUEPRINTS: was du hast, welche Aufträge den Rest geben, was der Bau braucht und wo du die Materialien findest
+- Das Schiff, in dem du sitzt, erscheint in jedem Theme in 3D, mit beweglichem Fahrwerk
+- Auftragstitel im Spiel können fehlende Blueprints, Ruf und Route zeigen: ⚙ › Texte im Spiel (nur bei englischem Spiel)
+- Seite SCAN: Signatur eintippen und sehen, was es sein kann, oder nachschlagen, wo es ein Material gibt
+- Ohne Helm, wo es keine Atemluft gibt: Warnung über das ganze Fenster und ein Alarmton, am PC, am Tablet oder an beiden
+- Blueprints und Schiffe kommen aus deinen eigenen Spieldateien: StarMFD fragt vor dem Lesen und liest nur, solange das Spiel geschlossen ist
+- Neue Startseite und Einstellungen, Starmap und mobiGlas auf der Seite PILOT und eigene Blueprint-Listen für Testserver
+
 ## 0.4.4
 - An incoming missile shows as a large MISSILE band across the bottom of the window, in every theme; the instruments stay free
 - Decoys and noise left stand right beside the warning; a tap puts it away until the next missile
