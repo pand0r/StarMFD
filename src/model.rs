@@ -1,8 +1,7 @@
 //! The player's ship in 3D: a small model the desktop app makes out of the game (`gamemodel.rs`),
 //! how far its gear is out, and its picture.
 //!
-//! The picture is drawn here and not on the graphics card: so it comes out the same on the PC, on
-//! the iPad and in the tests without a window, and a ship that stands still costs nothing.
+//! The graphics card draws the picture (`gpu.rs`). `picture` does the same without one, for the tests.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -155,6 +154,14 @@ impl Ship {
             .collect();
     }
 
+    /// Which way a face looks, in its part's own space; either of the two.
+    pub fn flat(&self, f: &[u16; 3]) -> Point {
+        let [a, b, c] = f.map(|i| self.points[i as usize].0);
+        let n = cross(sub(b, a), sub(c, a));
+        let len = dot(n, n).sqrt().max(1e-12);
+        n.map(|v| v / len)
+    }
+
     /// Where every part is with the gear `out` (0 up, 1 down); `None` for a leg that is away.
     fn posed(&self, out: f32) -> Vec<Option<Place>> {
         self.parts
@@ -206,9 +213,9 @@ pub struct Paint {
 }
 
 /// Points that are drawn for one of the picture, along each side. Two make smooth edges; one is enough
-/// for a ship that moves, and takes a third of the time (some 4 ms instead of 11 on a PC of 2026).
+/// for a ship that moves where the processor has to draw it.
 pub const FINE: usize = 2;
-const LIGHT: Point = [-0.41, 0.55, 0.73];
+pub const LIGHT: Point = [-0.41, 0.55, 0.73];
 
 /// How a picture shows the ship's space, to point at something in it.
 #[derive(Clone, Copy, Debug)]
@@ -240,31 +247,69 @@ impl Shown {
     }
 }
 
-/// The ship as large as fits into `w` × `h`.
+/// Where the ship and its parts are in a picture of `size` points, as large as they fit.
+pub struct Framed {
+    axes: [Point; 3],
+    /// How the eye sees every part; `None` for a leg that is away.
+    pub seen_as: Vec<Option<Place>>,
+    points: Vec<Option<Point>>,
+    low: Point,
+    high: Point,
+    pub middle: Point,
+    /// Points of the picture per metre.
+    pub scale: f32,
+    size: [usize; 2],
+}
+
+impl Framed {
+    pub fn new(ship: &Ship, out: f32, view: View, fine: usize, size: [usize; 2]) -> Self {
+        let axes = view.axes();
+        let eye: Place = axes.map(|a| [a[0], a[1], a[2], 0.0]);
+        let seen_as: Vec<Option<Place>> = ship.posed(out).iter().map(|w| w.as_ref().map(|w| chain(&eye, w))).collect();
+        let points: Vec<Option<Point>> = ship.points.iter().map(|(p, part)| seen_as[*part as usize].as_ref().map(|m| put(m, *p))).collect();
+        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in points.iter().flatten() {
+            for k in 0..3 {
+                (low[k], high[k]) = (low[k].min(p[k]), high[k].max(p[k]));
+            }
+        }
+        // its hull in the middle, also where one wing is longer: the game builds ships around this line
+        if view.turn == 0.0 {
+            high[0] = high[0].max(-low[0]);
+            low[0] = -high[0];
+        }
+        let middle = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
+        let mut f = Self { axes, seen_as, points, low, high, middle, scale: 0.0, size };
+        // room for the line around it, the same however fine it is drawn: else a ship that begins to move would shrink
+        let room = 3.0 * fine as f32;
+        f.scale = ((size[0] as f32 - room) / f.span(0)).min((size[1] as f32 - room) / f.span(1)).max(0.0);
+        f
+    }
+
+    /// Metres from one end to the other: across, up, towards the eye.
+    pub fn span(&self, k: usize) -> f32 {
+        (self.high[k] - self.low[k]).max(0.001)
+    }
+
+    /// Metres between two parts from which on a line separates them.
+    pub fn far(&self) -> f32 {
+        self.span(1).max(self.span(0)) * 0.035
+    }
+
+    pub fn shown(&self) -> Shown {
+        let [w, h] = self.size.map(|s| s as f32);
+        Shown { axes: self.axes, middle: self.middle, scale: self.scale / w, high: h / w }
+    }
+}
+
+/// The ship as large as fits into `w` × `h`, drawn by the processor. The app has the graphics card do it
+/// (`gpu.rs`), by the same rules.
 pub fn picture(ship: &Ship, out: f32, view: View, paint: Paint, fine: usize, [w, h]: [usize; 2]) -> (ColorImage, Shown) {
     let (fw, fh) = (w * fine, h * fine);
-    let axes = view.axes();
-    let ways = ship.posed(out);
-    let eye: Place = axes.map(|a| [a[0], a[1], a[2], 0.0]);
-    let seen_as: Vec<Option<Place>> = ways.iter().map(|w| w.as_ref().map(|w| chain(&eye, w))).collect();
-    let points: Vec<Option<Point>> = ship.points.iter().map(|(p, part)| seen_as[*part as usize].as_ref().map(|m| put(m, *p))).collect();
-    let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-    for p in points.iter().flatten() {
-        for k in 0..3 {
-            (low[k], high[k]) = (low[k].min(p[k]), high[k].max(p[k]));
-        }
-    }
-    // its hull in the middle, also where one wing is longer: the game builds ships around this line
-    if view.turn == 0.0 {
-        high[0] = high[0].max(-low[0]);
-        low[0] = -high[0];
-    }
-    let span = |k: usize| (high[k] - low[k]).max(0.001);
-    // room for the line around it, the same however fine it is drawn: else a ship that begins to move would shrink
-    let room = 3.0 * fine as f32;
-    let scale = ((fw as f32 - room) / span(0)).min((fh as f32 - room) / span(1)).max(0.0);
-    let middle: Point = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
-    let points: Vec<Option<Point>> = points
+    let mut f = Framed::new(ship, out, view, fine, [fw, fh]);
+    let (middle, scale, far, shown) = (f.middle, f.scale, f.far() * f.scale, f.shown());
+    let seen_as = f.seen_as;
+    let points: Vec<Option<Point>> = std::mem::take(&mut f.points)
         .into_iter()
         .map(|p| p.map(|p| [fw as f32 / 2.0 + (p[0] - middle[0]) * scale, fh as f32 / 2.0 - (p[1] - middle[1]) * scale, (p[2] - middle[2]) * scale]))
         .collect();
@@ -330,7 +375,6 @@ pub fn picture(ship: &Ship, out: f32, view: View, paint: Paint, fine: usize, [w,
     }
 
     // an edge: the ship ends here, another part lies far behind, or the surface has a sharp fold
-    let far = span(1).max(span(0)) * scale * 0.035;
     let edge = |a: usize, b: usize| {
         let (fa, fb) = (seen[a], seen[b]);
         if fa == fb {
@@ -368,8 +412,7 @@ pub fn picture(ship: &Ship, out: f32, view: View, paint: Paint, fine: usize, [w,
             pixels.push(Color32::from_rgba_premultiplied(r, g, b, a));
         }
     }
-    let place = Shown { axes, middle, scale: scale / fw as f32, high: h as f32 / w as f32 };
-    (ColorImage::new([w, h], pixels), place)
+    (ColorImage::new([w, h], pixels), shown)
 }
 
 /// How far the gear is, and with it the view: the game tells only that it moves, not how far it got.
@@ -480,6 +523,12 @@ pub fn now(class: &str) -> Option<Now> {
         let (ship, g) = (h.ship.as_ref().filter(|_| h.class == class)?, h.gear?);
         Some(Now { ship: Arc::clone(ship), out: g.out, tilt: g.tilt })
     })
+}
+
+/// The made-up ship, or a real one kept from the game: `SHIP=file.bin`.
+#[cfg(test)]
+pub fn sample_or_file() -> Arc<Ship> {
+    std::env::var("SHIP").map_or_else(|_| Ship::sample(), |f| Arc::new(Ship::read(&std::fs::read(f).unwrap()).unwrap()))
 }
 
 /// Fuselage, wings, engines, and three legs behind their doors.

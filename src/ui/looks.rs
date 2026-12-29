@@ -287,6 +287,7 @@ fn the_settings_read() {
                 rig.app.host.ask = (j < 2).then(|| asked(j == 0));
                 (rig.app.host.ships, rig.app.host.waits) = (j != 1, j == 0);
                 rig.app.host.export_error = (j == 2).then(|| "Data.p4k is not laid out as expected".into());
+                rig.app.host.export = (j == 1).then(|| Export { done: std::sync::mpsc::channel().1, progress: Arc::new(crate::gamemodel::Progress { done: 120.into(), all: 335.into() }), stop: Default::default() });
                 rig.app.settings.wipe = if area == Area::Blueprints { j as u8 } else { 0 };
                 rig.app.host.texts.show(texts[(j + n) % texts.len()].clone());
                 let shapes = rig.settle();
@@ -503,7 +504,7 @@ fn the_setup_shows_until_there_is_a_passphrase() {
     i18n::set_german(false);
     rig.wait = Some(away());
     rig.app.host.passphrase.clear();
-    assert!(shows(&mut rig, "user.cfg") && shows(&mut rig, "connection refused"));
+    assert!(shows(&mut rig, "user.cfg") && shows(&mut rig, "No connection to Star Citizen yet") && shows(&mut rig, "passphrase is still missing") && !shows(&mut rig, "refused"));
     rig.tap("Enter");
     assert!(rig.app.show_settings && rig.app.settings.area == Area::Game);
     rig.app.host.passphrase = "secret".into();

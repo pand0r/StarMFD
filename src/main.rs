@@ -15,6 +15,7 @@ mod gamelog;
 mod gamemodel;
 #[cfg(not(target_arch = "wasm32"))]
 mod gametext;
+mod gpu;
 mod i18n;
 mod icons;
 mod model;

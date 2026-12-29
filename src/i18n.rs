@@ -240,7 +240,11 @@ fn german(en: &str) -> Option<&'static str> {
         "Enter the passphrase in StarMFD" => "Passphrase in StarMFD eintragen",
         "Enter" => "Eintragen",
         "Or have a look without the game first:" => "Oder erst einmal ohne das Spiel ansehen:",
-        "Last error:" => "Letzter Fehler:",
+        "No connection to Star Citizen yet. Is the game running? It reads the two lines from step 1 only when it starts." => {
+            "Noch keine Verbindung zu Star Citizen. Läuft das Spiel? Die zwei Zeilen aus Schritt 1 liest es nur beim Start."
+        }
+        "The passphrase is still missing: steps 2 and 3." => "Die Passphrase fehlt noch: Schritte 2 und 3.",
+        "Game data" => "Spieldaten",
         "Wrong or missing passphrase. Copy it from Options > Comms, FOIP, VR & Head Tracking in the game." => {
             "Passphrase falsch oder nicht eingetragen. Im Spiel unter Options > Comms, FOIP, VR & Head Tracking kopieren."
         }
@@ -254,15 +258,15 @@ fn german(en: &str) -> Option<&'static str> {
         "not connected" => "nicht verbunden",
         // web client (iPad)
         "serve on the local network" => "im WLAN bereitstellen",
-        "Scan with the iPad camera, then Share › Add to Home Screen." => {
-            "Mit der iPad-Kamera scannen, dann Teilen › Zum Home-Bildschirm."
+        "Scan with the tablet's camera. On an iPad then Share › Add to Home Screen." => {
+            "Mit der Kamera des Tablets scannen. Auf dem iPad dann Teilen › Zum Home-Bildschirm."
         }
         "StarMFD on the PC is not reachable" => "StarMFD auf dem PC nicht erreichbar",
         "Devices connected" => "Geräte verbunden",
         // server mode
         "Server mode" => "Servermodus",
-        "no MFDs here, only serve the iPad" => "keine MFDs hier, nur das iPad versorgen",
-        "The MFDs are shown on the iPad." => "Die MFDs erscheinen auf dem iPad.",
+        "no MFDs here, only serve the tablet" => "keine MFDs hier, nur das Tablet versorgen",
+        "The MFDs are shown on the tablet." => "Die MFDs erscheinen auf dem Tablet.",
         "Show MFDs here" => "MFDs hier zeigen",
         // settings and demo
         "Settings" => "Einstellungen",
@@ -323,10 +327,10 @@ fn german(en: &str) -> Option<&'static str> {
         "Tap for alarm sound" => "Für Alarmton antippen",
         "This device can play it. If you hear nothing, turn up its volume." => "Dieses Gerät kann ihn abspielen. Hörst du nichts, stelle es lauter.",
         "This device does not allow sound yet: tap the page once." => "Dieses Gerät erlaubt noch keinen Ton: Tippe die Seite einmal an.",
-        "No iPad or browser is connected at the moment." => "Zurzeit ist kein iPad oder Browser verbunden.",
+        "No tablet or browser is connected at the moment." => "Zurzeit ist kein Tablet oder Browser verbunden.",
         "Both" => "Beide",
-        "Sounds when you have no helmet on where there is no air. An iPad or browser stays silent until you have tapped the page once." => {
-            "Ertönt, wenn du ohne Helm bist, wo es keine Atemluft gibt. Ein iPad oder Browser bleibt stumm, bis du die Seite einmal angetippt hast."
+        "Sounds when you have no helmet on where there is no air. A tablet or browser stays silent until you have tapped the page once." => {
+            "Ertönt, wenn du ohne Helm bist, wo es keine Atemluft gibt. Ein Tablet oder Browser bleibt stumm, bis du die Seite einmal angetippt hast."
         }
         "Server crash" => "Server-Crash",
         "Restart" => "Neu starten",
@@ -511,8 +515,8 @@ fn german(en: &str) -> Option<&'static str> {
         "From the same file StarMFD can make 3D models of all ships, so that the instruments show the very ship you sit in. That takes about half a minute and 120 MB. Without them you see a plain drawing of a ship." => {
             "Aus derselben Datei kann StarMFD 3D-Modelle aller Schiffe erzeugen. Dann zeigen die Instrumente genau das Schiff, in dem du sitzt. Das dauert etwa eine halbe Minute und braucht 120 MB. Ohne sie siehst du eine einfache Schiffsgrafik."
         }
-        "StarMFD reads only while Star Citizen is closed, and changes nothing in the game. What it finds stays on this PC and goes to your own iPad only." => {
-            "StarMFD liest nur, solange Star Citizen geschlossen ist, und ändert nichts am Spiel. Was es findet, bleibt auf diesem PC und geht nur an dein eigenes iPad."
+        "StarMFD reads only while Star Citizen is closed, and changes nothing in the game. What it finds stays on this PC and goes to your own tablet only." => {
+            "StarMFD liest nur, solange Star Citizen geschlossen ist, und ändert nichts am Spiel. Was es findet, bleibt auf diesem PC und geht nur an dein eigenes Tablet."
         }
         "Yes, with all ships in 3D" => "Ja, mit allen Schiffen in 3D",
         "Yes, without ships" => "Ja, ohne Schiffe",
@@ -614,8 +618,8 @@ fn german(en: &str) -> Option<&'static str> {
         "Every device with the old address loses access, home-screen icons included." => {
             "Jedes Gerät mit der alten Adresse verliert den Zugriff, auch Icons auf dem Home-Bildschirm."
         }
-        "No local network found. Connect this PC to the iPad's network." => {
-            "Kein lokales Netzwerk gefunden. Verbinde diesen PC mit dem Netzwerk des iPads."
+        "No local network found. Connect this PC to the tablet's network." => {
+            "Kein lokales Netzwerk gefunden. Verbinde diesen PC mit dem Netzwerk des Tablets."
         }
         _ => return None,
     })

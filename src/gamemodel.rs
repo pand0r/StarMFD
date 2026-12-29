@@ -18,7 +18,7 @@ use crate::i18n::tr;
 use crate::model::{chain, put, Part, Place, Point, Ship, STAY};
 
 /// Raise it when the models come out differently, so kept ones are made again.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// Steps of the gear's way that are kept.
 const STEPS: usize = 32;
@@ -223,23 +223,16 @@ impl Clip {
             }
             let (n, kind, time, data) = keys(c + 12)?;
             if n > 0 {
-                let packed = matches!(kind >> 8, 0xC1 | 0xC2);
                 // per axis a scale and where it starts; a scale beyond all measure: the axis stands still
                 let (scale, from): (Point, Point) = (floats(b, data), floats(b, data + 12));
-                let live = scale.map(|s| kind >> 8 == 0xC1 || s.abs() < 1e30);
-                let each = live.iter().filter(|l| **l).count() * 2;
+                let still = scale.map(|s| s.abs() >= 1e30);
+                let step = |i: usize, nth: usize| from[i] + scale[i] * num(b, data + 24 + nth * 2, 2) as f32;
                 let way = |k: usize| match kind >> 8 {
                     0xC0 => Some(floats(b, data + k * 12)),
-                    _ if packed => {
-                        let mut at = data + 24 + k * each;
-                        Some(std::array::from_fn(|i| {
-                            if !live[i] {
-                                return from[i];
-                            }
-                            at += 2;
-                            from[i] + scale[i] * num(b, at - 2, 2) as f32
-                        }))
-                    }
+                    // key by key, all three axes
+                    0xC1 => Some(std::array::from_fn(|i| step(i, k * 3 + i))),
+                    // axis by axis: all keys of the first one that moves, then all of the next
+                    0xC2 => Some(std::array::from_fn(|i| if still[i] { from[i] } else { step(i, still[..i].iter().filter(|s| !**s).count() * n + k) })),
                     _ => None,
                 };
                 track.ways = times(b, time, kind, n)?.into_iter().enumerate().map(|(k, t)| Some((t, way(k)?))).collect::<Option<_>>()?;
@@ -931,7 +924,8 @@ mod tests {
         ivo(0xB875_7777, &b)
     }
 
-    /// The door goes out by 2 m within 10 frames, with keys at 0, 4 and 10, and turns by a quarter.
+    /// The door goes out by 2 m within 10 frames, with keys at 0, 4 and 10, sinks by 1 m meanwhile and comes up
+    /// again, and turns by a quarter.
     fn movement() -> Vec<u8> {
         let mut b = b"#dba".to_vec();
         b.extend([1, 0, 0x55, 0xAA, 0, 0, 0, 0]);
@@ -945,8 +939,9 @@ mod tests {
         let half = std::f32::consts::FRAC_1_SQRT_2;
         putf(&mut b, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, half, half]);
         b.extend([0, 0, 10, 0, 0b0001_0001, 0b0000_0100, 0, 0]);
-        putf(&mut b, &[0.001, f32::MAX, f32::MAX, 0.5, 7.0, 0.0]);
-        [0u16, 1000, 2000].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        putf(&mut b, &[0.001, f32::MAX, -0.001, 0.5, 7.0, 0.0]);
+        // first all of x, then all of z
+        [0u16, 1000, 2000, 0, 1000, 0].iter().for_each(|v| b.extend(v.to_le_bytes()));
         b
     }
 
@@ -963,6 +958,9 @@ mod tests {
         let near = |a: Point, b: Point| (0..3).all(|k| (a[k] - b[k]).abs() < 0.01);
         // from the body, which stays at 1: 0.5 further, 7 ahead, then 2 more to the right
         assert!(near(put(&way[1][0], [0.0; 3]), [1.5, 7.0, 0.0]) && near(put(&way[1][STEPS], [0.0; 3]), [3.5, 7.0, 0.0]), "{:?}", way[1]);
+        // the key at frame 4: half the way out, 1 m down
+        let [x, z] = [0, 2].map(|k| way[1][13][k][3]);
+        assert!((x - 2.5).abs() < 0.1 && (z + 1.0).abs() < 0.1, "{x} {z}");
         // turned to the left by then
         assert!(near(put(&way[1][STEPS], [1.0, 0.0, 0.0]), [3.5, 8.0, 0.0]));
         assert!(near(put(&way[0][STEPS], [0.0; 3]), [1.0, 0.0, 0.0]));

@@ -88,9 +88,8 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let ConnectionStatus::Disconnected { last_error: Some(e) } = status {
-                self.last_error = e;
-            }
+            // kept while the next try runs, or the line would flicker
+            self.unreached = !found && (self.unreached || matches!(status, ConnectionStatus::Disconnected { last_error: Some(_) }));
             // by itself only before the first time: without a passphrase the game lets nobody in
             let pressed = if !found && self.setup.unwrap_or(self.host.passphrase.is_empty()) {
                 self.setup_page(ui, th, &s, r)
@@ -197,8 +196,11 @@ impl App {
                 }
             }
         });
-        if !self.last_error.is_empty() {
-            ui.label(small(&format!("{} {}", tr("Last error:"), self.last_error)));
+        if self.unreached {
+            ui.label(small(tr("No connection to Star Citizen yet. Is the game running? It reads the two lines from step 1 only when it starts.")));
+        }
+        if self.host.passphrase.is_empty() {
+            ui.label(small(tr("The passphrase is still missing: steps 2 and 3.")).color(theme::legible(th.warn, th.text, &[th.bg], 4.5)));
         }
         pressed
     }

@@ -6,7 +6,7 @@ use super::*;
 use crate::controls::choices_of;
 use crate::controls::{caption, section, segmented, sheet_bg, sheet_style};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::controls::{choices, toggle};
+use crate::controls::{choices, progress_bar, toggle};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tiles::TileView;
 
@@ -38,7 +38,7 @@ impl Area {
             Self::Game => "Game & channel",
             Self::Blueprints => "Blueprints",
             Self::Texts => "Texts in the game",
-            Self::Web => "iPad / Browser",
+            Self::Web => "Tablet / Browser",
             Self::Demo => "Demo",
             Self::About => "Updates & info",
         }
@@ -81,7 +81,7 @@ pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<Word> {
         "Blueprints, materials, places and scan signatures come from the game on this PC. For them StarMFD has to read the game's file Data.p4k once."
     };
     let ships = "From the same file StarMFD can make 3D models of all ships, so that the instruments show the very ship you sit in. That takes about half a minute and 120 MB. Without them you see a plain drawing of a ship.";
-    let how = "StarMFD reads only while Star Citizen is closed, and changes nothing in the game. What it finds stays on this PC and goes to your own iPad only.";
+    let how = "StarMFD reads only while Star Citizen is closed, and changes nothing in the game. What it finds stays on this PC and goes to your own tablet only.";
     for text in [why, ships, how] {
         ui.label(egui::RichText::new(tr(text)).color(th.text));
     }
@@ -295,7 +295,7 @@ impl App {
                 toggle(ui, th, &mut self.monitor.smooth, tr("Smooth Motion on (FPS × 2)"), None);
             }
             head(ui, th, tr("Alarm sound"));
-            let who = [(0, tr("Off")), (sound::PC, tr("This PC")), (sound::PAD, tr("iPad / Browser")), (sound::BOTH, tr("Both"))];
+            let who = [(0, tr("Off")), (sound::PC, tr("This PC")), (sound::PAD, tr("Tablet / Browser")), (sound::BOTH, tr("Both"))];
             choices(ui, th, &mut self.alarm, &who, 2);
             if self.alarm != 0 && action(ui, th, tr("Test the alarm"), ui.available_width(), false, false).clicked() {
                 if self.alarm & sound::HERE != 0 {
@@ -306,9 +306,9 @@ impl App {
                 }
             }
             if self.alarm & sound::PAD != 0 && self.host.web.as_ref().is_none_or(|w| w.clients() == 0) {
-                caption(ui, th, tr("No iPad or browser is connected at the moment."));
+                caption(ui, th, tr("No tablet or browser is connected at the moment."));
             }
-            caption(ui, th, tr("Sounds when you have no helmet on where there is no air. An iPad or browser stays silent until you have tapped the page once."));
+            caption(ui, th, tr("Sounds when you have no helmet on where there is no air. A tablet or browser stays silent until you have tapped the page once."));
         });
     }
 
@@ -361,9 +361,11 @@ impl App {
                 if toggle(ui, th, &mut ships, tr("All ships in 3D"), Some(tr("made from the game's data, some 120 MB on this PC; without them the instruments show a plain drawing"))) {
                     h.want_ships(ships);
                 }
-                if let Some(e) = &h.export {
-                    let [done, all] = [&e.progress.done, &e.progress.all].map(|n| n.load(Ordering::Relaxed));
-                    caption(ui, th, &format!("{} {done} / {all}", tr("Making the 3D models …")));
+                if let Some((what, done)) = h.progress() {
+                    ui.add_space(4.0);
+                    caption(ui, th, &format!("{} {:.0} %", tr(what), done * 100.0));
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
+                    progress_bar(ui.painter(), r, done, th);
                 } else if h.ships && h.waits && h.reading.is_none() {
                     caption(ui, th, tr(Catalogue::WAITS));
                 } else if let Some(e) = &h.export_error {
@@ -517,7 +519,7 @@ impl App {
     fn web_area(&mut self, ui: &mut Ui, th: &Theme) {
         self.web_server(ui, th);
         let h = &mut self.host;
-        if toggle(ui, th, &mut h.headless, tr("Server mode"), Some(tr("no MFDs here, only serve the iPad"))) && h.headless && !h.web_on {
+        if toggle(ui, th, &mut h.headless, tr("Server mode"), Some(tr("no MFDs here, only serve the tablet"))) && h.headless && !h.web_on {
             h.web_on = true;
             h.start_web(&self.session);
         }
@@ -588,10 +590,10 @@ impl App {
                 Some(url) => {
                     ui.label(egui::RichText::new(url).monospace().color(theme::legible(th.accent, th.text, &[th.bg.lerp_to_gamma(th.panel, 0.5), th.bg], 4.5)));
                     qr_code(ui, url);
-                    ui.label(egui::RichText::new(tr("Scan with the iPad camera, then Share › Add to Home Screen.")).small());
+                    ui.label(egui::RichText::new(tr("Scan with the tablet's camera. On an iPad then Share › Add to Home Screen.")).small());
                 }
                 None => {
-                    ui.label(egui::RichText::new(tr("No local network found. Connect this PC to the iPad's network.")).color(th.warn));
+                    ui.label(egui::RichText::new(tr("No local network found. Connect this PC to the tablet's network.")).color(th.warn));
                 }
             }
             ui.label(format!("{}: {}", tr("Devices connected"), w.clients()));

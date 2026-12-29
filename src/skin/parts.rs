@@ -9,6 +9,7 @@ use eframe::egui::{text::LayoutJob, Align, Align2, Color32, FontId, Galley, Id, 
 use super::layout::{group, keys, Block};
 use super::{Alarm, Standby};
 use crate::i18n::tr;
+use crate::gpu;
 use crate::icons;
 use crate::model::{self, Ship, Shown, View};
 use crate::readings::{Data, Lamp};
@@ -123,10 +124,16 @@ pub const PLAN: View = View { turn: 0.0, pitch: std::f32::consts::FRAC_PI_2 };
 struct Drawn {
     ship: Arc<Ship>,
     how: (f32, View, model::Paint, usize, [usize; 2]),
-    tex: TextureHandle,
+    pic: Pic,
     shown: Shown,
     /// Frame that used it last.
     used: u64,
+}
+
+/// Drawn by the processor, or by the graphics card.
+enum Pic {
+    Soft(TextureHandle),
+    Card(gpu::Canvas),
 }
 
 /// The player's ship in 3D, as large as fits into `r`, and where in it something is. Without a model of
@@ -144,7 +151,7 @@ pub fn craft(p: &Painter, r: Rect, d: &Data, paint: model::Paint, view: View, ou
     if size.min_elem() < 4.0 {
         return None;
     }
-    let fine = if out.fract() != 0.0 || tilt.fract() != 0.0 { 1 } else { model::FINE };
+    let fine = if !gpu::ready() && (out.fract() != 0.0 || tilt.fract() != 0.0) { 1 } else { model::FINE };
     let how = (out, view, paint, fine, [size.x.round() as usize, size.y.round() as usize]);
     let now = p.ctx().cumulative_pass_nr();
     let all = p.ctx().data_mut(|m| Arc::clone(m.get_temp_mut_or_default::<Arc<Mutex<Vec<Drawn>>>>(Id::unique("ships"))));
@@ -152,24 +159,37 @@ pub fn craft(p: &Painter, r: Rect, d: &Data, paint: model::Paint, view: View, ou
     all.retain(|o| o.used + 200 > now);
     let known = all.iter().position(|o| o.how == how && Arc::ptr_eq(&o.ship, &ship));
     let at = known.unwrap_or_else(|| {
-        let (image, shown) = model::picture(&ship, how.0, how.1, how.2, how.3, how.4);
         // while it moves every frame is another picture: they take turns in the same few textures
-        match all.iter().position(|o| o.used + 1 < now) {
-            Some(i) => {
-                all[i].tex.set(image, TextureOptions::LINEAR);
-                (all[i].ship, all[i].how, all[i].shown) = (ship, how, shown);
-                i
-            }
+        let old = all.iter().position(|o| o.used + 1 < now).map(|i| all.swap_remove(i).pic);
+        let (old, soft) = match old {
+            Some(Pic::Card(canvas)) => (Some(canvas), None),
+            Some(Pic::Soft(tex)) => (None, Some(tex)),
+            None => (None, None),
+        };
+        let (pic, shown) = match gpu::draw(&ship, out, view, paint, how.4, old) {
+            Some((canvas, shown)) => (Pic::Card(canvas), shown),
             None => {
-                let tex = p.ctx().load_texture("ship", image, TextureOptions::LINEAR);
-                all.push(Drawn { ship, how, tex, shown, used: now });
-                all.len() - 1
+                let (image, shown) = model::picture(&ship, out, view, paint, fine, how.4);
+                let tex = match soft {
+                    Some(mut tex) => {
+                        tex.set(image, TextureOptions::LINEAR);
+                        tex
+                    }
+                    None => p.ctx().load_texture("ship", image, TextureOptions::LINEAR),
+                };
+                (Pic::Soft(tex), shown)
             }
-        }
+        };
+        all.push(Drawn { ship, how, pic, shown, used: now });
+        all.len() - 1
     });
     let o = &mut all[at];
     o.used = now;
-    p.image(o.tex.id(), r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+    let id = match &o.pic {
+        Pic::Soft(tex) => tex.id(),
+        Pic::Card(canvas) => canvas.id,
+    };
+    p.image(id, r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
     Some((r, o.shown))
 }
 

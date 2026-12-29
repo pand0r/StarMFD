@@ -209,7 +209,7 @@ pub struct App {
     setup: Option<bool>,
     /// Why the last try to reach the game failed. The retries come and go, this stays.
     #[cfg(not(target_arch = "wasm32"))]
-    last_error: String,
+    unreached: bool,
     panels: Vec<PanelState>,
     fader: Fader,
     applied: Option<Theme>,
@@ -689,6 +689,15 @@ impl Host {
         }
     }
 
+    /// What is being read right now, and how much of it is done.
+    fn progress(&self) -> Option<(&'static str, f32)> {
+        if let Some(e) = &self.export {
+            let [done, all] = [&e.progress.done, &e.progress.all].map(|n| n.load(Ordering::Relaxed) as f32);
+            return Some(("Making the 3D models …", done / all.max(1.0)));
+        }
+        (self.reading.is_some() && self.making.is_some()).then_some((Catalogue::READING, 0.0))
+    }
+
     /// Whether models of this game's ships are to be made, which the player allowed.
     fn ships_due(&mut self, game: &std::path::Path) -> bool {
         if !self.ships || !self.may_read(game) {
@@ -832,6 +841,9 @@ impl App {
         let skin = skin::by_id(&crate::demo::shot("THEME").or_else(|| get("theme")).unwrap_or_default());
         skin::install_fonts(&cc.egui_ctx, skin.fonts());
         long_presses(&cc.egui_ctx);
+        if let Some(state) = &cc.wgpu_render_state {
+            crate::gpu::start(state);
+        }
         let prefs = Prefs {
             theme: skin.id().into(),
             german: get("lang").as_deref() == Some("de"),
@@ -864,7 +876,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             setup: None,
             #[cfg(not(target_arch = "wasm32"))]
-            last_error: String::new(),
+            unreached: false,
             panels: Vec::new(),
             fader: Fader::new(skin.dress(theme::NEUTRAL)),
             applied: None,
@@ -1479,6 +1491,18 @@ impl App {
                             self.settings.area = Area::Texts;
                         }
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some((_, done)) = self.host.progress() {
+                        ui.separator();
+                        let text = egui::RichText::new(th.word(tr("Game data"))).color(th.text);
+                        let label = ui.add(egui::Label::new(text).sense(Sense::click()));
+                        let (r, bar) = ui.allocate_exact_size(vec2(90.0, 8.0), Sense::click());
+                        crate::controls::progress_bar(ui.painter(), r, done, th);
+                        if label.clicked() || bar.clicked() {
+                            self.show_settings = true;
+                            self.settings.area = Area::Game;
+                        }
+                    }
                     if !alerts.is_empty() {
                         ui.separator();
                         let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
@@ -1778,7 +1802,7 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(th.word(tr("Server mode"))).font(display(22.0)).color(th.ink));
-                ui.label(tr("The MFDs are shown on the iPad."));
+                ui.label(tr("The MFDs are shown on the tablet."));
                 ui.add_space(12.0);
                 self.web_server(ui, th);
                 ui.add_space(8.0);

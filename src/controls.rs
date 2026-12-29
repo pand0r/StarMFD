@@ -72,6 +72,13 @@ pub fn caption(ui: &mut Ui, th: &Theme, text: &str) {
     ui.label(egui::RichText::new(text).size(13.5).color(quiet(th, 0.6)));
 }
 
+/// How much of a longer piece of work is done.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn progress_bar(p: &egui::Painter, r: Rect, done: f32, th: &Theme) {
+    p.rect_filled(r, 2.0, crate::paint::track(th));
+    p.rect_filled(r.with_max_x(r.left() + r.width() * done.clamp(0.0, 1.0)), 2.0, th.accent);
+}
+
 /// Settings row with a sliding switch in the theme's corner style; true when it was flipped.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn toggle(ui: &mut Ui, th: &Theme, on: &mut bool, label: &str, hint: Option<&str>) -> bool {
