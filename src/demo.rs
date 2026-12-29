@@ -350,7 +350,7 @@ impl Sim {
                     _ => "Demo ship",
                 }
                 .into()),
-                class_name: String::new(),
+                class_name: shot("SHIP").unwrap_or_default(),
                 manufacturer: self.manufacturer.clone(),
                 r#type: match s {
                     Scenario::Ground => VehicleType::Ground,
