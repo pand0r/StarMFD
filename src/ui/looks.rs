@@ -293,6 +293,7 @@ fn the_settings_read() {
                 (rig.app.host.ships, rig.app.host.waits) = (j != 1, j == 0);
                 rig.app.host.export_error = (j == 2).then(|| "Data.p4k is not laid out as expected".into());
                 rig.app.host.export = (j == 1).then(|| Export { done: std::sync::mpsc::channel().1, progress: Arc::new(crate::gamemodel::Progress { done: 120.into(), all: 335.into() }), stop: Default::default() });
+                rig.app.settings.unfolded = if (j + n) % 2 == 0 { !0 } else { 0 };
                 rig.app.settings.wipe = if area == Area::Blueprints { j as u8 } else { 0 };
                 rig.app.host.texts.show(texts[(j + n) % texts.len()].clone());
                 let shapes = rig.settle();
@@ -437,6 +438,31 @@ fn the_list_is_wiped_only_after_two_questions() {
     assert_eq!(listed(&mut rig), 0);
     rig.app.host.swap_group("LIVE".into());
     assert_eq!(listed(&mut rig), 1, "the list of LIVE is another one");
+}
+
+/// The newest entry of the changelog is open, the four before it fold out one by one.
+#[test]
+fn older_changes_fold_out() {
+    let mut rig = Rig::dressed(vec2(1280.0, 1500.0), SKINS[0], Scenario::OnFoot, "Aegis");
+    rig.app.show_settings = true;
+    rig.app.settings.area = Area::About;
+    let own: Vec<_> = update::changes().take(6).map(|(v, text)| (format!("New in v{v}"), update::bullets(text, false).remove(0))).collect();
+    // of each version: whether it is listed, whether its first line shows
+    let look = |rig: &mut Rig| {
+        let shapes = rig.settle();
+        let on = |what: &str| texts(&shapes).iter().any(|(_, t)| t.galley.text().trim_start_matches("›  ") == what);
+        own.iter().map(|(title, line)| (on(title), on(line))).collect::<Vec<_>>()
+    };
+    let (open, shut, none) = ((true, true), (true, false), (false, false));
+    assert_eq!(look(&mut rig), [open, shut, shut, shut, shut, none]);
+    rig.tap(&own[1].0);
+    rig.tap(&own[3].0);
+    assert_eq!(look(&mut rig), [open, open, shut, open, shut, none]);
+    rig.tap(&own[1].0);
+    assert_eq!(look(&mut rig), [open, shut, shut, open, shut, none]);
+    // a waiting update is the newest then, and the oldest makes room
+    rig.app.host.updater.set(found());
+    assert_eq!(look(&mut rig).iter().map(|l| l.0).collect::<Vec<_>>(), [true, true, true, true, false, false]);
 }
 
 /// Without the tracker there is no page of blueprints; the contracts still name theirs.

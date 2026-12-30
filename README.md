@@ -106,6 +106,7 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo
 | MFDs per window | ⚙ › *Display* › *Auto (1–3)* or *1* |
 | LIVE, HOTFIX, PTU … | StarMFD follows the channel you started last in the launcher; ⚙ › *Game & channel* pins one. LIVE and HOTFIX share your blueprints and the passphrase, every test server has its own, as well as its own texts in the game |
 | Signature scanner, materials | On the SCAN page while your ship is in scan mode. On the PC just type: digits open the scanner, letters narrow down *Find materials* |
+| Keyboard | In fullscreen, taps and clicks on the MFDs leave the keyboard with the game. To type in StarMFD then, switch to it with `Alt+Tab`; in the settings a click is enough |
 | Blueprint tracker | ⚙ › *Blueprints*: switch it off, or delete the list |
 | Server mode (iPad only) | ⚙ › *Tablet / Browser* › *Server mode* or start with `--headless`: no MFDs on the PC, only the link, the QR code and the connected iPads |
 | Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position |
@@ -125,7 +126,7 @@ The iPad shows exactly what the PC shows, with its own page choice. Settings are
 
 ## ◢ Updates
 
-StarMFD asks GitHub for the latest release at start and then every hour. When a newer version exists, an **UPDATE vX.Y.Z** button appears in the status bar; one found at start is also offered in a window with what is new. Click it, wait a moment, then press **RESTART**. The check can be switched off under ⚙ › *Updates & info*. Downloads are verified against the checksum GitHub publishes for the release file.
+StarMFD asks GitHub for the latest release at start and then every hour. When a newer version exists, an **UPDATE vX.Y.Z** button appears in the status bar; one found at start is also offered in a window with what is new. Click it, wait a moment, then press **RESTART**. The check can be switched off under ⚙ › *Updates & info*, where you also find what the last five versions changed. Downloads are verified against the checksum GitHub publishes for the release file.
 
 ## ◢ Privacy
 

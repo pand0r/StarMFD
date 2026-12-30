@@ -1137,8 +1137,12 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    fn ui(&mut self, ui: &mut Ui, window: &mut eframe::Frame) {
         let (frame, stats) = (self.session.frame(), self.session.stats());
+        // in a window StarMFD is a program like any other; the settings have text fields
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::focus::leave(window, self.fullscreen && !self.show_settings);
         self.show(ui, frame, stats);
     }
 }

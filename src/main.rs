@@ -8,6 +8,8 @@ mod debug;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod demo;
 #[cfg(not(target_arch = "wasm32"))]
+mod focus;
+#[cfg(not(target_arch = "wasm32"))]
 mod gamedata;
 #[cfg(not(target_arch = "wasm32"))]
 mod gamelog;

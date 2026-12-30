@@ -6,7 +6,7 @@ use super::*;
 use crate::controls::choices_of;
 use crate::controls::{caption, section, segmented, sheet_bg, sheet_style};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::controls::{choices, progress_bar, toggle};
+use crate::controls::{choices, fold, progress_bar, toggle};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tiles::TileView;
 
@@ -14,6 +14,9 @@ use crate::tiles::TileView;
 #[cfg(not(target_arch = "wasm32"))]
 const WIDE: f32 = 900.0;
 const HEAD_H: f32 = 48.0;
+/// How many versions the changelog goes back, the newest included (the user's wish).
+#[cfg(not(target_arch = "wasm32"))]
+const CHANGES: usize = 5;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -45,12 +48,15 @@ impl Area {
     }
 }
 
-/// The open area, and how far the player is on the way to wipe the blueprints (two questions).
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct Settings {
+    /// The open area.
     pub area: Area,
+    /// How far the player is on the way to wipe the blueprints (two questions).
     pub wipe: u8,
+    /// Which of the older changelog entries are folded out, as bits.
+    pub unfolded: u8,
 }
 
 /// A button of a settings page, `w` wide or as wide as its text; `danger` for what cannot be undone.
@@ -215,7 +221,7 @@ impl App {
             self.skin.tile(ui.painter(), &t, &data, th);
         }
         if let Some(area) = to {
-            self.settings = Settings { area, wipe: 0 };
+            self.settings = Settings { area, ..Default::default() };
         }
         let sheet = if wide { body.with_min_x(body.left() + nav_w + th.gap) } else { body.with_min_y(body.top() + rows as f32 * (h + th.gap)) };
         let area = self.settings.area;
@@ -557,19 +563,27 @@ impl App {
             if toggle(ui, th, &mut h.check_updates, tr("check for updates at startup and every hour"), None) && h.check_updates {
                 h.check_again();
             }
-            // the waiting update's notes, otherwise those of the running version
-            let (version, news) = match h.updater.state() {
-                update::State::Available(v, notes) => (v, update::bullets(&notes, i18n::is_german())),
-                _ => (String::new(), Vec::new()),
-            };
-            let (version, news) = if news.is_empty() {
-                (env!("CARGO_PKG_VERSION").to_string(), update::bullets(update::whats_new(), i18n::is_german()))
-            } else {
-                (version, news)
-            };
-            head(ui, th, &format!("{} v{version}", tr("New in")));
-            for line in &news {
-                caption(ui, th, &format!("›  {line}"));
+            // the waiting update's notes lead, otherwise those of the running version
+            let (state, german) = (h.updater.state(), i18n::is_german());
+            let waiting = if let update::State::Available(v, notes) = &state { Some((v.as_str(), update::bullets(notes, german))) } else { None };
+            let own = update::changes().map(|(v, text)| (v, update::bullets(text, german)));
+            for (i, (version, lines)) in waiting.into_iter().chain(own).filter(|n| !n.1.is_empty()).take(CHANGES).enumerate() {
+                let title = format!("{} v{version}", tr("New in"));
+                if i == 0 {
+                    head(ui, th, &title);
+                } else {
+                    let open = self.settings.unfolded & 1 << i != 0;
+                    if fold(ui, th, open, &title) {
+                        self.settings.unfolded ^= 1 << i;
+                    }
+                    if !open {
+                        continue;
+                    }
+                }
+                for line in &lines {
+                    caption(ui, th, &format!("›  {line}"));
+                }
+                ui.add_space(8.0);
             }
             let ui = c.last_mut().expect("at least one");
             head(ui, th, tr("Note"));

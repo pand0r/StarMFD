@@ -30,14 +30,14 @@ pub fn bullets(text: &str, german: bool) -> Vec<String> {
     if german && !de.is_empty() { de } else { list(en) }
 }
 
-/// The part under `## <version>` in a changelog.
-fn entry<'a>(log: &'a str, version: &str) -> &'a str {
-    log.split("\n## ").find(|e| e.lines().next().is_some_and(|h| h.trim() == version)).unwrap_or_default()
+/// The entries of a changelog, newest first: the version, and what stands below it (see `bullets`).
+fn entries(log: &str) -> impl Iterator<Item = (&str, &str)> {
+    log.split("\n## ").skip(1).filter_map(|e| e.split_once('\n')).map(|(version, text)| (version.trim(), text))
 }
 
-/// The changelog entry of the running version.
-pub fn whats_new() -> &'static str {
-    entry(CHANGELOG, self_update::cargo_crate_version!())
+/// Those of the app's own changelog; the running version comes first.
+pub fn changes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    entries(CHANGELOG)
 }
 
 /// `dest`: where an update puts the new exe (not needed for a check).
@@ -191,14 +191,14 @@ mod tests {
     }
 
     #[test]
-    fn changelog_entry_by_version_and_language() {
+    fn changelog_entries_by_language() {
         let log = "# Changelog\nintro - not a bullet\n\n## 1.10.0\n- a\n- b\n\n### Deutsch\n- x\n- y\n\n## 1.1.0\n- c\n";
-        let new = super::entry(log, "1.10.0");
-        assert_eq!(super::bullets(new, false), ["a", "b"]);
-        assert_eq!(super::bullets(new, true), ["x", "y"]);
+        let [new, old] = super::entries(log).collect::<Vec<_>>().try_into().unwrap();
+        assert_eq!((new.0, old.0), ("1.10.0", "1.1.0"));
+        assert_eq!(super::bullets(new.1, false), ["a", "b"]);
+        assert_eq!(super::bullets(new.1, true), ["x", "y"]);
         // no German part: English
-        assert_eq!(super::bullets(super::entry(log, "1.1.0"), true), ["c"]);
-        assert!(super::entry(log, "1.1").is_empty());
+        assert_eq!(super::bullets(old.1, true), ["c"]);
         // release notes as the workflow publishes them: the entry plus GitHub's generated tail
         let notes = "- a\r\n\r\n### Deutsch\r\n- x\r\n\r\n**Full Changelog**: https://x/compare/v1...v2";
         assert_eq!(super::bullets(notes, false), ["a"]);
@@ -208,7 +208,9 @@ mod tests {
     /// A release without its changelog entry fails here (the workflow runs the tests first).
     #[test]
     fn this_version_has_a_changelog_entry_in_both_languages() {
-        let (en, de) = (super::bullets(super::whats_new(), false), super::bullets(super::whats_new(), true));
+        let (version, text) = super::changes().next().unwrap();
+        assert_eq!(version, self_update::cargo_crate_version!(), "the running version comes first in CHANGELOG.md");
+        let (en, de) = (super::bullets(text, false), super::bullets(text, true));
         assert!((1..=7).contains(&en.len()), "CHANGELOG.md needs 1 to 7 lines under this version's heading");
         assert!(en.len() == de.len() && en != de, "CHANGELOG.md needs the same lines under ### Deutsch");
     }

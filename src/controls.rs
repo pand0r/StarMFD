@@ -117,6 +117,24 @@ pub fn toggle(ui: &mut Ui, th: &Theme, on: &mut bool, label: &str, hint: Option<
     resp.changed()
 }
 
+/// Row that folds what stands below it in and out; true when it was pressed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn fold(ui: &mut Ui, th: &Theme, open: bool, label: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::DisclosureTriangle, true, open, label));
+    let t = ui.ctx().animate_bool_with_time(resp.id, open, 0.15);
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(r, 2.0, th.primary.gamma_multiply(0.08));
+    }
+    p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, th.primary.gamma_multiply(0.3)));
+    text_in(p, r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, 16.0, r.width() - 60.0, FontId::proportional, quiet(th, 0.8));
+    // points down, and up once open
+    let (c, tip) = (pos2(r.right() - 25.0, r.center().y), egui::lerp(4.0..=-4.0, t));
+    p.add(Shape::line(vec![c + vec2(-8.0, -tip), c + vec2(0.0, tip), c + vec2(8.0, -tip)], Stroke::new(2.0, th.accent)));
+    resp.clicked()
+}
+
 /// Segmented selector; the highlight slides to the chosen option. True on change.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, th: &Theme, value: &mut T, options: &[(T, &str)]) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
