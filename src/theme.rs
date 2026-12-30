@@ -187,6 +187,10 @@ pub const THEMES: &[(&[&str], Theme)] = &[
     (&["crusader", "crus"], maker("Crusader", 0x000657, 0x0084DD, 0x0BE3F9, 0xD3DEEA, Round(10.0), 1.0, Bar, false)),
     (&["consolidated outland", "cnou"], maker("Consolidated Outland", 0x080919, 0xEBFAFB, 0xDBF73D, 0xEFEFEF, Round(6.0), 2.0, Bar, true)),
     (&["argo"], maker("Argo", 0x181B1B, 0xF16604, 0xC0DEC2, 0xC0DEC2, Round(0.0), 3.0, Segments, true)),
+    // our own colours, the dump has none: the red of the Scythe's HUD, and the violet of its MFDs for what is lit
+    // (the other way round, all that is on would look like an alarm). Before Esperia, whose replicas of these
+    // ships keep the class name
+    (&["vanduul", "vncl"], maker("Vanduul", 0x150A20, 0xFF2B45, 0xC07CFF, 0xF4E6FF, Chamfer(14.0), 2.0, Segments, true)),
     (&["esperia", "espr"], maker("Esperia", 0x0F1014, 0xF70C2D, 0x788CA7, 0xFFFEFD, Chamfer(10.0), 1.5, Bar, true)),
     (&["aopoa", "xian", "xnaa"], maker("Aopoa", 0x111F19, 0x2B92CC, 0xA0D223, 0xF9FAF7, Round(18.0), 1.0, Bar, false)),
     (&["banu"], maker("Banu", 0x11090F, 0xFF4300, 0xEEF73D, 0xFFFFC9, Round(16.0), 1.5, Bar, false)),
@@ -273,18 +277,22 @@ mod tests {
         assert_eq!(for_vehicle("Roberts Space Industries", "").name, "RSI");
         assert_eq!(for_vehicle("Musashi Industrial & Starflight Concern", "").name, "MISC");
         assert_eq!(for_vehicle("CNOU", "").name, "Consolidated Outland");
+        for (maker, class) in [("Vanduul", ""), ("", "VNCL_Glaive"), ("Esperia", "VNCL_Blade")] {
+            assert_eq!(for_vehicle(maker, class).name, "Vanduul");
+        }
+        assert_eq!(for_vehicle("Esperia", "ESPR_Talon").name, "Esperia");
     }
 
     #[test]
     fn a_red_maker_marks_what_is_off_in_yellow() {
         let yellow: Vec<_> = THEMES.iter().filter(|(_, t)| t.off == WARN).map(|(_, t)| t.name).collect();
-        assert_eq!(yellow, ["Argo", "Esperia", "Banu", "Tumbril"]);
+        assert_eq!(yellow, ["Argo", "Vanduul", "Esperia", "Banu", "Tumbril"]);
     }
 
     #[test]
     fn unknown_or_empty_is_neutral() {
         assert_eq!(for_vehicle("", "").name, NEUTRAL.name);
-        assert_eq!(for_vehicle("Vanduul", "VNCL_Glaive").name, NEUTRAL.name);
+        assert_eq!(for_vehicle("Somebody new", "NEW_Ship").name, NEUTRAL.name);
         // "rsi" must not match inside another word's class prefix
         assert_eq!(for_vehicle("", "ORSIX_Thing").name, NEUTRAL.name);
     }

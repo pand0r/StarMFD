@@ -31,6 +31,7 @@ const PAINT: &[(&str, u32, u32)] = &[
     ("Crusader", 0x1F3D63, 0x4DEAFB),
     ("Consolidated Outland", 0x3A4061, 0xDBF73D),
     ("Argo", 0xD56A24, 0xD3F2D5),
+    ("Vanduul", 0x3D1D55, 0xFF8595),
     ("Esperia", 0x2B2D34, 0xFF7F8E),
     ("Aopoa", 0x2C5347, 0xBBE24A),
     ("Banu", 0x5C2217, 0xEEF73D),

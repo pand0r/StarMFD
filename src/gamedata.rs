@@ -1381,7 +1381,8 @@ pub mod tests {
     #[test]
     fn running_programs_are_found_by_their_name() {
         let own = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_lowercase();
-        assert_eq!(program(|n| n == own), Ok(cfg!(windows).then(std::process::id)));
+        // another run of the tests may bear the same name
+        assert_eq!(program(|n| n == own).map(|id| id.is_some()), Ok(cfg!(windows)));
         assert_eq!(program(|n| n == "no such program"), Ok(None));
     }
 
