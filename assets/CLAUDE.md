@@ -37,6 +37,20 @@ Everything here is embedded into the exe (`include_bytes!`/`include_image!`, the
 - **They are generated, do not edit the paths by hand.** `design/emotes/` (git-ignored, only on the maintainer's machine) holds the tool (a posed 3D model, traced into curves), the other four directions and a README. After a change run its `export.mjs` and copy `icons/ruestung/*.svg` here.
 - Judge them at tile size, not large: about 36 px in the HUD (`classic.rs` gives emotes a larger share of the tile than other icons), 28 px and up in the others. The set is about 290 KB; an icon of 10 KB takes well under a millisecond to rasterise.
 
+## Helmet icons (`helmet/`)
+
+- `on`, `hand`, `hip`, `off`: the marine of the emotes and where his helmet is, for the helmet tile. Our own drawing, MIT, 64 × 64, white. Picked by the user on 2026-12-30 out of three directions (the others: the game's icon with a sign, and only the helmet with what holds it).
+- The helmet is the only bright part, so it carries the picture; man and suit stay dim. On and off come close to the head, or they looked alike at 28 px.
+- On the hip he is seen **from behind** (the user's wish): that is where the helmet hangs in the game.
+- Generated like the emotes: `design/emotes/tool/helm.mjs`, then `node helm-export.mjs` there and copy `design/helm/marine/*.svg` here (git-ignored, with the other two directions).
+- Without a known place (no line in the log yet) the tile keeps the official `toggleEquipHelmet`, as do the helmet warning and the armour of the blueprints.
+
+## Visor icons (`visor/`)
+
+- `wipe_0` … `wipe_10`: a glove wipes the visor of a helmet, for "Wipe visor". `wipe_0` is the icon, the others are the way of the hand to the far side; the tile plays them there and back once for each press (`Motion::Wipe`). Right of the hand the glass is clean, so on the way back it leaves it clean behind. Our own drawing, MIT, 64 × 64, white. Picked by the user on 2026-12-30 out of three (the others: the marine with his glove, a shine with drops); the animation was their wish.
+- Whole pictures, not layers: the dark rim around the fingers is a gap in the helmet behind them.
+- Generated: `design/emotes/tool/wipe.mjs`, then `node wipe-export.mjs` there and copy `design/wipe/wipe_*.svg` here (git-ignored).
+
 ## Figure (`body/`)
 
 - A marine like the one of the emotes, standing, from the front, as a line drawing for the SELF page of the theme Manual (requested by the user: the two should look alike). Same helmet and gloves, but a person in a soft suit with human proportions and few plates: the emotes' fully plated body looked like a robot in outline (user feedback). Two files, because outlines (`lines`) and glass (`visor`) get different tints. Our own drawing, MIT.

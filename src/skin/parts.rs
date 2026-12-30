@@ -342,24 +342,35 @@ pub struct Ink {
 /// `small` and `big` are type sizes; both shrink together when `r` is low.
 pub fn key(p: &Painter, t: &TileView, r: Rect, ink: &Ink, small: f32, big: f32, th: &Theme) {
     let has_icon = t.icon.is_some() && ink.icon != Color32::TRANSPARENT;
-    let side = if t.ring.is_some() { (r.height() * 0.9).min(r.width() * 0.4) } else { (big * 1.55).min(r.height()).min(44.0) };
+    let side = if t.ring.is_some() {
+        (r.height() * 0.9).min(r.width() * 0.4)
+    } else {
+        let plain = (big * 1.55).min(r.height()).min(44.0);
+        // a figure takes what room there is; it stands beside its words wherever a plain icon would
+        if t.figure() { (r.width() - big * 3.2 - 1.0).min(r.height()).min(64.0).max(plain) } else { plain }
+    };
     // narrow keys do without the icon rather than without a readable name
     let pic = has_icon && r.width() > side + big * 3.2;
-    if t.look == Look::Button {
-        let (label, col) = button_text(t, ink, th);
+    // a figure stands over the words then, like the icon of a button
+    let stands = t.figure() && t.look == Look::Value && has_icon && !pic && r.height() > 44.0;
+    if t.look == Look::Button || stands {
+        let (label, col) = if stands { (format!("{}: {}", th.label(&t.label), th.word(&t.value)), ink.value) } else { button_text(t, ink, th) };
         if has_icon && r.height() > 44.0 && (!pic || r.height() > 96.0) {
             let size = if pic { big } else { big * 0.72 };
             let name = |high| words_mid(p, &label, size, vec2(r.width(), high), display, col);
-            let mut g = name(size * 2.6);
+            // one line below a figure, so it gets the height
+            let mut g = name(size * if t.figure() { 1.7 } else { 2.6 });
             // an emote is told by its figure: a name in two lines must not squeeze it out
             if t.action.is_some_and(is_emote) && g.rows.len() > 1 && g.size().y > r.height() * 0.6 {
                 g = name(r.height() * 0.45);
             }
             let side = (r.height() - g.size().y - 6.0).min(r.width() * 0.8).min(r.height() * 0.5).max(14.0);
-            let top = r.center().y - (side + 6.0 + g.size().y) / 2.0;
-            let at = Rect::from_center_size(pos2(r.center().x, top + side / 2.0), vec2(side, side) * (1.0 - 0.06 * t.press));
+            let foot = r.center().y + (side - 6.0 - g.size().y) / 2.0;
+            // a figure grows upwards only: its words stay in line with those of the keys beside it
+            let side = if t.figure() { (foot - r.top()).min(r.width() * 0.8).max(side) } else { side };
+            let at = Rect::from_center_size(pos2(r.center().x, foot - side / 2.0), vec2(side, side) * (1.0 - 0.06 * t.press));
             t.paint_icon(p, at, ink.icon, ink.glow);
-            p.galley(pos2(r.center().x, top + side + 6.0), g, col);
+            p.galley(pos2(r.center().x, foot + 6.0), g, col);
             return;
         }
         let text = icon_right(p, t, r, side, pic, ink);

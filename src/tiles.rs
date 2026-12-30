@@ -112,6 +112,8 @@ enum Motion {
     Lock,
     /// The weapons come off the ship: 1 off. The game reports no state for them, so they only do for a press.
     Ports,
+    /// The hand goes over the visor and back, once for each press: 1 at the far side.
+    Wipe,
 }
 
 impl Motion {
@@ -122,6 +124,7 @@ impl Motion {
             "v_lights" => Self::Lamp,
             "v_toggle_all_doorlocks" => Self::Lock,
             "v_toggle_all_portlocks" => Self::Ports,
+            pages::VISOR => Self::Wipe,
             _ => return None,
         })
     }
@@ -224,6 +227,10 @@ impl TileView {
                 icon(p, left, sharp.size(), sharp.translate(vec2(-by.x, by.y)), tint);
                 icon(p, right, sharp.size(), sharp.translate(by), tint);
             }
+            Some((Motion::Wipe, way)) => {
+                let step = (way * (icons::WIPES - 1) as f32).round() as usize;
+                icon(p, icons::wipe(step), sharp.size(), sharp, tint);
+            }
             Some((Motion::Lock, shut)) => {
                 let (body, shackle) = icons::lock();
                 icon(p, body, sharp.size(), sharp, tint);
@@ -242,6 +249,15 @@ impl TileView {
         self.motion.is_some()
     }
 
+    /// Its icon is the marine (where his helmet is, how he wipes his visor): he needs more room than a plain sign.
+    pub fn figure(&self) -> bool {
+        match self.action {
+            Some(pages::HELMET) => self.look == Look::Value,
+            Some(action) => action == pages::VISOR,
+            None => false,
+        }
+    }
+
     /// 1 right after a discrete change, fading to 0 over `secs`.
     pub fn flash(&self, secs: f32) -> f32 {
         1.0 - (self.since / secs).clamp(0.0, 1.0)
@@ -251,6 +267,14 @@ impl TileView {
 /// How long a tap holds a holdable action, like a quick key press.
 // shortcut: not calibrated against the game; raise it if a tap on Limit +/- still does nothing.
 const TAP_MS: u32 = 100;
+
+/// How long the hand takes over the visor, and back.
+const WIPE: (f32, f32) = (0.5, 0.8);
+
+/// Where the hand is on that way, so many seconds after the press.
+fn wiped(secs: f32) -> f32 {
+    if secs < WIPE.0 { ease(secs / WIPE.0) } else { 1.0 - ease(((secs - WIPE.0) / WIPE.1).min(1.0)) }
+}
 
 /// How long a hold-to-send tile (`pages::HOLD_TO_SEND`) must be held.
 const CONFIRM_MS: u32 = 1_000;
@@ -274,6 +298,11 @@ pub fn is_emote(action: &str) -> bool {
 /// counts (`clicked`): a drag that scrolls the page must not star the tile it began on.
 fn stars(action: &str, held_ms: u32, clicked: bool) -> bool {
     is_emote(action) && clicked && held_ms >= CONFIRM_MS
+}
+
+/// A long press on the helmet takes it into the hand, a tap hangs it on the armour. Told apart by the hold.
+fn in_hand(action: &str, held_ms: u32, clicked: bool) -> bool {
+    action == pages::HELMET && clicked && held_ms >= CONFIRM_MS
 }
 
 /// Favourites first, in the order they were starred; the rest keeps its order.
@@ -338,6 +367,8 @@ pub struct Deck {
     pub favs: RefCell<Vec<String>>,
     /// When a flick last turned a page; the release that ends it must not press a tile.
     pub flick_at: f64,
+    /// The helmet tile has a second action behind a long press (`Prefs::helmet_key`).
+    pub helmet_key: bool,
 }
 
 impl Deck {
@@ -410,6 +441,7 @@ impl Deck {
                     return false;
                 }
                 let confirm = pages::HOLD_TO_SEND.contains(&name);
+                let holdable = holdable || self.helmet_key && in_hand(name, held_ms, resp.clicked());
                 match press(holdable, confirm, held_ms, resp.clicked()) {
                     Some(hold) => {
                         session.trigger(name, hold);
@@ -452,6 +484,9 @@ impl Deck {
 
         if let (Some(a), Some(name)) = (&action, cur_action) {
             let sent = self.press_zone(session, ui, id, &resp, name, a.holdable, now);
+            if sent && name == pages::VISOR {
+                ui.data_mut(|d| d.insert_temp(id.with("wiped"), now));
+            }
             if let (true, Kind::Ignition(read)) = (sent, t.kind) {
                 // start or shutdown sequence, played until the game reports the new state
                 ui.data_mut(|d| d.insert_temp(id.with("ignite"), (now, read(f) != Some(true))));
@@ -526,16 +561,17 @@ impl Deck {
             _ => None,
         };
         // hold-to-send: how far the hold has come, 0..1
-        // ... or the long press that stars an emote; that one shows late, so a tap does not flicker
+        // ... or the long press that does something else, with an emote or the helmet; that one shows late, so a tap does not flicker
         let danger = cur_action.is_some_and(|a| pages::HOLD_TO_SEND.contains(&a));
-        let hold: Option<f32> = (pressed && (danger || emote.is_some()))
+        let second = if emote.is_some() { Some("Favourite …") } else { (self.helmet_key && cur_action == Some(pages::HELMET)).then_some("In hand …") };
+        let hold: Option<f32> = (pressed && (danger || second.is_some()))
             .then(|| ui.data(|d| d.get_temp::<f64>(id.with("pressed_at"))))
             .flatten()
             .map(|at| ((now - at) as f32 * 1000.0 / CONFIRM_MS as f32).min(1.0))
-            .filter(|k| emote.is_none() || *k > 0.3);
+            .filter(|k| second.is_none() || *k > 0.3);
         let note = match (ignition, hold, answer) {
             (Some((_, to_on)), ..) => Some((if to_on { "Starting …" } else { "Shutting down …" }, Tone::Text)),
-            (None, Some(k), _) if k < 1.0 => Some((if emote.is_some() { "Favourite …" } else { "Hold …" }, Tone::Warn)),
+            (None, Some(k), _) if k < 1.0 => Some((second.unwrap_or("Hold …"), Tone::Warn)),
             (None, Some(_), _) => Some(("Release", Tone::Accent)),
             (None, None, Some((text, ok))) => Some((text, if ok { Tone::Accent } else { Tone::Warn })),
             (None, None, None) => None,
@@ -562,7 +598,8 @@ impl Deck {
             .data(|d| d.get_temp::<(Pos2, f64)>(id.with("ripple")))
             .map(|(pos, at)| (pos, ((now - at) / 0.5) as f32))
             .filter(|(_, k)| *k < 1.0);
-        if busy.is_some() || hold.is_some() || since < 0.6 || ripple.is_some() {
+        let wiping = ui.data(|d| d.get_temp::<f64>(id.with("wiped"))).map(|at| (now - at) as f32).filter(|s| *s < WIPE.0 + WIPE.1);
+        if busy.is_some() || hold.is_some() || since < 0.6 || ripple.is_some() || wiping.is_some() {
             ctx.request_repaint();
         }
 
@@ -574,13 +611,19 @@ impl Deck {
             _ => Look::Value,
         };
         let live = look == Look::Value && state.is_some();
+        let note = note.map(|(text, tone)| (tr(text).to_string(), tone));
+        // a tile that shows a value has no place for the note: while it is held, it says there what will happen
+        let value = match &note {
+            Some((text, _)) if look == Look::Value && hold.is_some() => text.clone(),
+            _ => value,
+        };
         TileView {
             rect,
             id,
             look,
             key: t.label,
             label: tr(label).to_string(),
-            note: note.map(|(text, tone)| (tr(text).to_string(), tone)),
+            note,
             sub: t.eyebrow(f),
             value,
             word: discrete,
@@ -604,8 +647,9 @@ impl Deck {
             ripple,
             action: cur_action,
             icon: icons::for_tile(t, cur_action, f),
-            motion: cur_action.and_then(Motion::of).filter(|m| live || matches!(m, Motion::Lock | Motion::Ports)).map(|m| {
+            motion: cur_action.and_then(Motion::of).filter(|m| live || matches!(m, Motion::Lock | Motion::Ports | Motion::Wipe)).map(|m| {
                 let to = match m {
+                    Motion::Wipe => return (m, wiping.map_or(0.0, wiped)),
                     // no state to show: it answers the press, long enough to be seen after a tap
                     Motion::Lock | Motion::Ports if !live => pressed || pending || matches!(ack, Some((at, _)) if now - at < 0.6),
                     // up as soon as the gear retracts
@@ -680,12 +724,26 @@ mod tests {
         assert!(!stars("emote_wave", 3_000, false), "a scroll drag");
         assert!(!stars("mobiglas", 3_000, true));
         assert_eq!(ack_label("FAV"), ("Favourite", true));
+        // the helmet has a second action there too
+        assert!(in_hand(pages::HELMET, CONFIRM_MS, true) && !in_hand(pages::HELMET, CONFIRM_MS - 1, true));
+        assert!(!in_hand(pages::HELMET, 3_000, false) && !in_hand("mobiglas", 3_000, true));
 
         let mut tiles = pages::tiles(PageId::Social);
         let first = tiles[0].action;
         favs_first(&mut tiles, &["emote_sit".into(), "emote_gone".into(), "emote_clap".into()]);
         let got: Vec<_> = tiles.iter().take(3).map(|t| t.action).collect();
         assert_eq!(got, [Some("emote_sit"), Some("emote_clap"), first]);
+    }
+
+    #[test]
+    fn the_hand_goes_over_the_visor_once_and_back() {
+        assert_eq!([0.0, WIPE.0, WIPE.0 + WIPE.1, 9.0].map(wiped), [0.0, 1.0, 0.0, 0.0]);
+        let way: Vec<f32> = (0..=140).map(|i| wiped(i as f32 / 100.0)).collect();
+        let far = way.iter().position(|w| *w == 1.0).unwrap();
+        assert!(way[..=far].is_sorted() && way[far..].iter().rev().is_sorted(), "{way:?}");
+        // every step has a picture of its own
+        let uri = |i| icons::wipe(i).uri().unwrap().to_owned();
+        assert_eq!((0..icons::WIPES).map(uri).collect::<std::collections::HashSet<_>>().len(), icons::WIPES);
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! Official Star Citizen UI icons (CIG asset licence, see assets/icons/LICENSE.md) and our own
-//! emote, salvage, door, lock and port icons (assets/emotes/, assets/salvage/, assets/doors/, assets/lock/, assets/ports/), all white SVGs that the tiles tint in the theme colour.
+//! emote, helmet, visor, salvage, door, lock and port icons (assets/emotes/, assets/helmet/, assets/visor/, assets/salvage/, assets/doors/, assets/lock/, assets/ports/), all white SVGs that the tiles tint in the theme colour.
 
 use eframe::egui::{include_image, ImageSource};
 
 use crate::context::Frame;
-use crate::pages::{actor, Tile};
+use crate::pages::{self, actor, Tile};
+use crate::stats::Helmet;
 
 macro_rules! icon {
     ($name:literal) => {
@@ -64,6 +65,33 @@ pub fn ship(industrial: bool) -> ImageSource<'static> {
 
 pub fn helmet() -> ImageSource<'static> {
     icon!("toggleEquipHelmet")
+}
+
+/// The marine of the emotes and where his helmet is: the only bright part of the picture.
+fn helmet_at(place: Helmet) -> ImageSource<'static> {
+    match place {
+        Helmet::On => include_image!("../assets/helmet/on.svg"),
+        Helmet::Hand => include_image!("../assets/helmet/hand.svg"),
+        Helmet::Hip => include_image!("../assets/helmet/hip.svg"),
+        Helmet::Off => include_image!("../assets/helmet/off.svg"),
+    }
+}
+
+/// How many pictures the way of the hand over the visor has.
+pub const WIPES: usize = 11;
+
+/// A glove wipes the visor of a helmet: 0 at rest, the last one at the far side of the glass. Whole pictures and
+/// not layers, because the dark rim around the fingers is a gap in the helmet behind them.
+pub fn wipe(step: usize) -> ImageSource<'static> {
+    macro_rules! pictures {
+        ($($n:literal)*) => {
+            match step {
+                $($n => include_image!(concat!("../assets/visor/wipe_", $n, ".svg")),)*
+                _ => wipe(WIPES - 1),
+            }
+        };
+    }
+    pictures!(0 1 2 3 4 5 6 7 8 9 10)
 }
 
 /// Groups of the blueprints; the game's set has no icons for them, so they borrow the nearest.
@@ -129,8 +157,8 @@ pub fn for_tile(t: &Tile, action: Option<&str>, f: &Frame) -> Option<ImageSource
         "mobiglas" => icon!("mobiglas"),
         "v_starmap" => icon!("v_starmap"),
         "toggle_flashlight" => icon!("toggle_flashlight"),
-        "toggleEquipHelmet" => icon!("toggleEquipHelmet"),
-        "visor_wipe" => icon!("visor_wipe"),
+        pages::HELMET => pages::helmet().map_or_else(helmet, helmet_at),
+        pages::VISOR => wipe(0),
         "v_set_mining_mode" => icon!("v_set_mining_mode"),
         "v_toggle_mining_laser_type" => icon!("v_toggle_mining_laser_type"),
         "v_mining_use_consumable1" | "v_mining_use_consumable2" | "v_mining_use_consumable3" => icon!("consumable"),

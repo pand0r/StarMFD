@@ -153,6 +153,10 @@ pub fn power_switches() -> [Tile; 4] {
 /// (`CONFIRM_MS` in `tiles.rs`), so a stray touch never costs a cargo load.
 pub const HOLD_TO_SEND: &[&str] = &["v_jettison_volatile_cargo"];
 
+/// Takes the helmet off, into the hand, or puts it on.
+pub const HELMET: &str = "toggleEquipHelmet";
+pub const VISOR: &str = "visor_wipe";
+
 #[derive(Clone, Copy)]
 pub struct Tile {
     pub label: &'static str,
@@ -304,7 +308,7 @@ pub fn hit(f: &Frame) -> bool {
 const LOW_O2: f32 = 0.75;
 
 /// Where the helmet is, `None` as long as the game's log has not told (`gamelog.rs`).
-fn helmet() -> Option<Helmet> {
+pub fn helmet() -> Option<Helmet> {
     stats::with(|s| s.helmet).and_then(|h| Helmet::try_from(h).ok())
 }
 /// Nothing to breathe around the player, and the helmet is not on the head.
@@ -685,9 +689,9 @@ fn self_page() -> Vec<Tile> {
                 };
                 Some((place.into(), false))
             }),
-            Some("toggleEquipHelmet"),
+            Some(HELMET),
         ),
-        button("Wipe visor", "visor_wipe"),
+        button("Wipe visor", VISOR),
     ]
 }
 

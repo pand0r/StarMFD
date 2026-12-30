@@ -373,12 +373,12 @@ fn poster(p: &Painter, t: &TileView, ink: &Ink, th: &Theme) {
     let small = (r.height() * 0.2).clamp(17.0, 30.0);
     let side = (r.height() * 0.42).min(r.width() * 0.36);
     let word_h = r.height() - small * 1.35;
+    if t.icon.is_some() && (t.look == Look::Button || t.figure()) {
+        // the star of a favourite sits in the corner
+        let right = r.right() - if t.fav { 14.0 } else { 0.0 };
+        t.paint_icon(p, Rect::from_min_size(pos2(right - side, r.top()), vec2(side, side)), ink.icon, ink.glow);
+    }
     if t.look == Look::Button {
-        if t.icon.is_some() {
-            // the star of a favourite sits in the corner
-            let right = r.right() - if t.fav { 14.0 } else { 0.0 };
-            t.paint_icon(p, Rect::from_min_size(pos2(right - side, r.top()), vec2(side, side)), ink.icon, ink.glow);
-        }
         let (label, col) = button_text(t, ink, th);
         let size = (r.height() * 0.42).min(r.width() * 0.32).min(72.0);
         let (rows, size) = stacked(p, &label, size, vec2(r.width(), r.height() - side * 0.9), 0.9);

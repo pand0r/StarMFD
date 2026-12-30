@@ -57,6 +57,8 @@ pub struct Settings {
     pub wipe: u8,
     /// Which of the older changelog entries are folded out, as bits.
     pub unfolded: u8,
+    /// The keys seen so far while the player sets the helmet key.
+    pub listening: Option<Vec<u16>>,
 }
 
 /// A button of a settings page, `w` wide or as wide as its text; `danger` for what cannot be undone.
@@ -168,8 +170,17 @@ impl App {
         });
         let left = bar.left() + 8.0;
         text_in(ui.painter(), pos2(left, bar.center().y), egui::Align2::LEFT_CENTER, &th.word(tr("Settings")), 22.0, close.inner.rect.left() - left - 12.0, display, th.ink);
-        if close.inner.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // Esc belongs to the button that waits for keys then
+        #[cfg(not(target_arch = "wasm32"))]
+        let listening = self.settings.listening.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let listening = false;
+        if close.inner.clicked() || !listening && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.show_settings = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.settings.listening = None;
+            }
         }
         Rect::from_min_max(pos2(full.left(), bar.bottom() + th.gap), full.max)
     }
@@ -387,10 +398,43 @@ impl App {
             ui.add(egui::TextEdit::singleline(&mut self.host.passphrase).password(true).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
             ui.add_space(4.0);
             connect = action(ui, th, tr("Connect"), ui.available_width(), true, false).clicked();
+
+            head(ui, th, tr("Helmet"));
+            let hint = tr("hangs the helmet on the armour; hold the tile to take it in the hand. Without it the helmet always goes into the hand. Cloud Imperium has not said whether programs may press keys.");
+            toggle(ui, th, &mut self.deck.helmet_key, tr("Helmet tile presses the game's key"), Some(hint));
+            if self.deck.helmet_key {
+                self.helmet_keys(ui, th);
+            }
         });
         if connect {
             self.reconnect();
         }
+    }
+
+    /// The button that shows the helmet key and asks for another.
+    fn helmet_keys(&mut self, ui: &mut Ui, th: &Theme) {
+        const ESC: [u16; 1] = [1];
+        if let Some(seen) = &mut self.settings.listening {
+            let down = if cfg!(test) { Vec::new() } else { keys::down() };
+            if let Some(chosen) = keys::listen(seen, down) {
+                self.settings.listening = None;
+                if chosen != ESC {
+                    self.host.helmet_keys = chosen;
+                }
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+        }
+        let text = match &self.settings.listening {
+            None => keys::name(&self.host.helmet_keys),
+            Some(seen) if seen.is_empty() => tr("Press the keys …").into(),
+            Some(seen) => keys::name(seen),
+        };
+        let waits = self.settings.listening.is_some();
+        // Space and Enter press a button too: not while they may be the answer
+        if action(ui, th, &text, ui.available_width(), waits, false).clicked() && !waits {
+            self.settings.listening = Some(Vec::new());
+        }
+        caption(ui, th, tr("The key as you have it in the game. Press the button to change it, Esc keeps the old one."));
     }
 
     fn blueprints_area(&mut self, ui: &mut Ui, th: &Theme) {

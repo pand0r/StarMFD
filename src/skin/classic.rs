@@ -275,7 +275,7 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
             match &t.icon {
                 Some(src) if inner.height() > 56.0 => {
                     // the figure of an emote needs more room than a plain sign
-                    let share = if t.action.is_some_and(is_emote) { 0.64 } else { 0.5 };
+                    let share = if t.action.is_some_and(is_emote) || t.figure() { 0.64 } else { 0.5 };
                     let side = (inner.height() * share).min(inner.width() * 0.4);
                     let text_rect = Rect::from_min_max(pos2(inner.left(), inner.bottom() - size * 1.3), inner.max);
                     let mut icon_rect = Rect::from_center_size(pos2(inner.center().x, (inner.top() + text_rect.top()) / 2.0), vec2(side, side));
@@ -315,7 +315,8 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
             }
             let mut value_rect = Rect::from_min_max(pos2(inner.left(), inner.top() + small + 2.0), inner.max);
             if t.icon.is_some() {
-                let mut side = (value_rect.height() * 0.62).min(value_rect.width() * 0.3).min(44.0);
+                let (high, wide, most) = if t.figure() { (0.8, 0.4, 64.0) } else { (0.62, 0.3, 44.0) };
+                let mut side = (value_rect.height() * high).min(value_rect.width() * wide).min(most);
                 let mut mid = value_rect.center().y;
                 if t.ring.is_some() {
                     side = (inner.height() * 0.9).min(inner.width() * 0.4);

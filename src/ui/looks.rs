@@ -23,6 +23,8 @@ pub struct Rig {
     stall: bool,
     /// In this seat of a vehicle with guns and shields; the demo's rover has neither.
     tank: Option<ActorCrewRole>,
+    /// Where the helmet is, else where the simulator has it.
+    helmet: Option<stats::Helmet>,
     /// The iPad's settings instead of the app; whether the PC answers.
     pad: Option<bool>,
     /// The start page in this state of the connection instead of the app.
@@ -36,7 +38,7 @@ impl Rig {
         let ctx = egui::Context::default();
         let opts = Options { app_name: "test".into(), demo: true, fullscreen: false, headless: false };
         let app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), opts);
-        Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, pad: None, wait: None, stats: Default::default(), textures: HashMap::new() }
+        Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, helmet: None, pad: None, wait: None, stats: Default::default(), textures: HashMap::new() }
     }
 
     fn dressed(size: Vec2, skin: &'static dyn Skin, scenario: Scenario, maker: &str) -> Self {
@@ -98,7 +100,7 @@ impl Rig {
         let mut out = self.ctx.clone().run_ui(input, |ui| {
             let frame = self.frame();
             self.app.watch(Some(&frame), self.t);
-            self.stats.helmet = Some(self.sim.helmet() as i32);
+            self.stats.helmet = Some(self.helmet.unwrap_or(self.sim.helmet()) as i32);
             if let Some(reach) = self.pad {
                 let th = self.app.skin.dress(theme::NEUTRAL);
                 self.app.apply_visuals(ui.ctx(), &th);
@@ -293,6 +295,8 @@ fn the_settings_read() {
                 (rig.app.host.ships, rig.app.host.waits) = (j != 1, j == 0);
                 rig.app.host.export_error = (j == 2).then(|| "Data.p4k is not laid out as expected".into());
                 rig.app.host.export = (j == 1).then(|| Export { done: std::sync::mpsc::channel().1, progress: Arc::new(crate::gamemodel::Progress { done: 120.into(), all: 335.into() }), stop: Default::default() });
+                rig.app.deck.helmet_key = j != 1;
+                rig.app.settings.listening = (j == 2).then(Vec::new);
                 rig.app.settings.unfolded = if (j + n) % 2 == 0 { !0 } else { 0 };
                 rig.app.settings.wipe = if area == Area::Blueprints { j as u8 } else { 0 };
                 rig.app.host.texts.show(texts[(j + n) % texts.len()].clone());
@@ -634,7 +638,7 @@ fn the_scanner_reads_and_works() {
 /// Pages of a look as pictures, to judge it without opening a window:
 /// `SNAP="glass,2,Aegis,632x740,Pilot,en;…" SNAP_OUT=sheet.png cargo test snap -- --ignored`
 /// (skin, index into `Scenario::ALL`, maker, size, pages of the panels joined by `+`; then as needed
-/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `ask` for the question before the game is read, `update` for an update found at the start, `wait`, `setup`, `menu` or `refused` for the start page, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), or `@text` to tap a text).
+/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `hand`, `hip` or `off` for where the helmet is, `ask` for the question before the game is read, `update` for an update found at the start, `wait`, `setup`, `menu` or `refused` for the start page, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), or `@text` to tap a text).
 #[test]
 #[ignore]
 fn snap() {
@@ -669,6 +673,12 @@ fn snap() {
             rig.app.show_settings = true;
             rig.app.settings.area = Area::ALL[area.parse().unwrap_or(0)];
         }
+        rig.helmet = match v.get(6) {
+            Some(&"hand") => Some(stats::Helmet::Hand),
+            Some(&"hip") => Some(stats::Helmet::Hip),
+            Some(&"off") => Some(stats::Helmet::Off),
+            _ => None,
+        };
         if v.get(6) == Some(&"pins") {
             rig.app.scan.pins = catalogue().materials.iter().filter(|m| m.signature.is_some()).step_by(6).take(3).map(|m| m.name.into()).collect();
         }
@@ -1093,6 +1103,29 @@ fn uncover(shapes: &mut [ClippedShape], word: &str) -> bool {
         }
     }
     true
+}
+
+/// The helmet tile tells where the helmet is, in words and as a figure, on a narrow page and a wide one.
+#[test]
+fn the_helmet_tile_reads_in_every_state() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        for (j, size) in [vec2(600.0, 900.0), vec2(1000.0, 900.0), vec2(372.0, 660.0)].into_iter().enumerate() {
+            let german = (n + j) % 2 == 0;
+            for (place, word) in [(stats::Helmet::On, "Worn"), (stats::Helmet::Hand, "In hand"), (stats::Helmet::Hip, "On hip"), (stats::Helmet::Off, "None")] {
+                let mut rig = Rig::dressed(size, skin, Scenario::OnFoot, theme::THEMES[(n * 3 + j) % theme::THEMES.len()].1.name);
+                i18n::set_german(german);
+                (rig.app.one_panel, rig.helmet) = (true, Some(place));
+                let shapes = rig.settle();
+                let at = format!("{} {size:?} {word}", skin.id());
+                if !texts(&shapes).iter().any(|(_, t)| t.galley.text().to_lowercase().contains(&tr(word).to_lowercase())) {
+                    bad.push(format!("{at}: the tile does not say it"));
+                }
+                check(&rig, shapes, &at, &mut bad);
+            }
+        }
+        bad
+    });
 }
 
 /// No helmet and no air: the warning fills the window in every skin at every size, reads, leaves a

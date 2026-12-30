@@ -13,9 +13,9 @@ use crate::blueprints::{bare, Find};
 use crate::context::Frame;
 use crate::demo::{Scenario, Sim};
 use crate::gamelog::{self, Log};
-use crate::pages;
+use crate::{keys, pages};
 use crate::proto::v1::{game_event::GameEventType, TriggerGameActionStatus, TriggerableAction};
-use crate::stats::{Stats, Tracker};
+use crate::stats::{Helmet, Stats, Tracker};
 
 /// What reading and triggering need of a session; cheap to clone, so the web server can hold one.
 #[derive(Clone)]
@@ -37,18 +37,35 @@ impl Link {
     /// Sends an action to the game (or the simulator) and returns the outcome as a status line.
     pub async fn trigger(&self, name: &str, hold_ms: Option<u32>) -> String {
         if let Some(sim) = &self.sim {
-            sim.lock().unwrap().apply(name);
+            let mut sim = sim.lock().unwrap();
+            if name == pages::HELMET && hold_ms.is_some() { sim.hold_helmet() } else { sim.apply(name) }
             return format!("{name}: OK (Demo)");
         }
         let Some(link) = self.rx.channel.borrow().clone() else {
             return format!("{name}: {}", crate::i18n::tr("not connected"));
         };
+        let mut hold_ms = hold_ms;
+        let keys = keys::HELMET.lock().unwrap().clone();
+        if let Some(keys) = keys.filter(|_| name == pages::HELMET) {
+            // the game refuses a hold for this action
+            let long = hold_ms.take().is_some();
+            let tap = by_key(long, self.stats.borrow().helmet);
+            if tap && tokio::task::spawn_blocking(move || keys::press(&keys)).await.unwrap_or(false) {
+                return format!("{name}: OK");
+            }
+        }
         match trigger_game_action(&link, name, hold_ms).await {
             Ok(TriggerGameActionStatus::Ok) => format!("{name}: OK"),
             Ok(status) => format!("{name}: {}", status.as_str_name().trim_start_matches("TRIGGER_GAME_ACTION_STATUS_")),
             Err(e) => format!("{name}: {e}"),
         }
     }
+}
+
+/// Whether a press on the helmet tile goes to the game's key, which hangs the helmet on the armour and puts it on
+/// from there. The action takes it into the hand (a long press), and only the action puts it on from there.
+fn by_key(long: bool, helmet: Option<i32>) -> bool {
+    !long && helmet != Some(Helmet::Hand as i32)
 }
 
 pub struct Session {
@@ -271,6 +288,13 @@ mod tests {
     use crate::context::{context, tests::frame, Context};
     use sc_telemetry_mock::MockServer;
     use crate::proto::v1::{ActorCrewRole, ActorLocomotionState};
+
+    #[test]
+    fn a_helmet_in_the_hand_is_put_on_by_the_action() {
+        let tap = [None, Some(Helmet::On), Some(Helmet::Hip), Some(Helmet::Off), Some(Helmet::Hand)].map(|h| by_key(false, h.map(|h| h as i32)));
+        assert_eq!(tap, [true, true, true, true, false]);
+        assert!(!by_key(true, Some(Helmet::On as i32)), "a long press takes it into the hand");
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn streams_frames_and_triggers_against_the_mock() {

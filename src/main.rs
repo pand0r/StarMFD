@@ -20,6 +20,8 @@ mod gametext;
 mod gpu;
 mod i18n;
 mod icons;
+#[cfg(not(target_arch = "wasm32"))]
+mod keys;
 mod model;
 mod pages;
 mod paint;

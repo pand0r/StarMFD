@@ -398,6 +398,13 @@ fn german(en: &str) -> Option<&'static str> {
         "Release" => "Loslassen",
         "Favourite" => "Favorit",
         "Favourite …" => "Favorit …",
+        "In hand …" => "Hand …",
+        "Helmet tile presses the game's key" => "Helm-Kachel drückt die Taste im Spiel",
+        "hangs the helmet on the armour; hold the tile to take it in the hand. Without it the helmet always goes into the hand. Cloud Imperium has not said whether programs may press keys." => {
+            "hängt den Helm an die Rüstung; Kachel gedrückt halten nimmt ihn in die Hand. Ohne den Schalter kommt er immer in die Hand. Cloud Imperium hat nicht gesagt, ob Programme Tasten drücken dürfen."
+        }
+        "Press the keys …" => "Tasten drücken …",
+        "The key as you have it in the game. Press the button to change it, Esc keeps the old one." => "Die Taste, wie du sie im Spiel hast. Zum Ändern auf den Knopf drücken, Esc behält die alte.",
         "Removed" => "Entfernt",
         "Add to favourites" => "Zu Favoriten hinzufügen",
         "Remove from favourites" => "Aus Favoriten entfernen",

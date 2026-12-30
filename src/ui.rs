@@ -24,6 +24,8 @@ use crate::gamelog::{self, Game};
 use crate::gametext::{self, Job, Texts};
 use crate::debug::{Level, Monitor};
 use crate::i18n::{self, tr};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::keys;
 use crate::model;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::model::Craft;
@@ -273,6 +275,8 @@ struct Host {
     group: String,
     /// The game's log is read for blueprints.
     track: Arc<AtomicBool>,
+    /// The game's key for the helmet, as the player has it there.
+    helmet_keys: Vec<u16>,
     demo: bool,
     /// Server mode: no MFDs on the PC, it only connects the iPad with the game.
     headless: bool,
@@ -475,6 +479,7 @@ impl Host {
             shelf,
             group,
             track: Arc::new(AtomicBool::new(!prefs.no_tracker)),
+            helmet_keys: keys::from_text(&get("helmet_keys").unwrap_or_default()),
             demo: opts.demo || get("demo").as_deref() == Some("1"),
             headless,
             check_updates,
@@ -863,6 +868,7 @@ impl App {
             near: on("near"),
             this_system: on("this_system"),
             alarm: get("alarm").and_then(|a| a.parse().ok()).unwrap_or(sound::PC),
+            helmet_key: get("helmet_key").as_deref() != Some("0"),
         };
         i18n::set_german(prefs.german);
         #[cfg(not(target_arch = "wasm32"))]
@@ -906,7 +912,7 @@ impl App {
             },
             clock: 0.0,
             switch: (Context::Offline, PageId::Status, f64::NEG_INFINITY),
-            deck: Deck { favs: prefs.favs.clone().into(), flick_at: f64::NEG_INFINITY },
+            deck: Deck { favs: prefs.favs.clone().into(), flick_at: f64::NEG_INFINITY, helmet_key: prefs.helmet_key },
             no_tracker: prefs.no_tracker,
             scan: Scan::pinned(prefs.pins.clone()),
             order: Order { near: prefs.near, this_system: prefs.this_system },
@@ -965,6 +971,7 @@ impl App {
             near: self.order.near,
             this_system: self.order.this_system,
             alarm: self.alarm,
+            helmet_key: self.deck.helmet_key,
         }
     }
 
@@ -982,6 +989,7 @@ impl App {
         self.scan.pins = p.pins.clone();
         self.order = Order { near: p.near, this_system: p.this_system };
         self.alarm = p.alarm;
+        self.deck.helmet_key = p.helmet_key;
     }
 
     /// Keeps the settings the same on the PC and every iPad: passes on what was changed here, takes
@@ -1060,6 +1068,7 @@ impl eframe::App for App {
         storage.set_string("near", flag(self.order.near));
         storage.set_string("this_system", flag(self.order.this_system));
         storage.set_string("alarm", self.alarm.to_string());
+        storage.set_string("helmet_key", flag(self.deck.helmet_key));
         #[cfg(not(target_arch = "wasm32"))]
         {
             let h = &self.host;
@@ -1074,6 +1083,7 @@ impl eframe::App for App {
             storage.set_string("channel", h.pick.borrow().clone());
             storage.set_string("refused", h.refused.clone());
             storage.set_string("ships", flag(h.ships));
+            storage.set_string("helmet_keys", keys::to_text(&h.helmet_keys));
             let real = h.real(Collection::to_text);
             let shelf = h.shelf.iter().map(|(g, s)| (g, s.blueprints.to_text(), &s.passphrase));
             let all: Vec<_> = shelf.chain([(&h.group, real, &h.passphrase)]).collect();
@@ -1119,6 +1129,7 @@ impl eframe::App for App {
                 }
             }
             self.host.linked = linked;
+            *keys::HELMET.lock().unwrap() = self.deck.helmet_key.then(|| self.host.helmet_keys.clone());
             // what the game's log says the player received
             self.host.track.store(!self.no_tracker, Ordering::Relaxed);
             if !self.no_tracker {
@@ -1140,9 +1151,17 @@ impl eframe::App for App {
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     fn ui(&mut self, ui: &mut Ui, window: &mut eframe::Frame) {
         let (frame, stats) = (self.session.frame(), self.session.stats());
-        // in a window StarMFD is a program like any other; the settings have text fields
         #[cfg(not(target_arch = "wasm32"))]
-        crate::focus::leave(window, self.fullscreen && !self.show_settings);
+        {
+            // in a window StarMFD is a program like any other; the settings have text fields
+            let on = self.fullscreen && !self.show_settings;
+            let (touch, pointer) = ui.input(|i| (i.any_touches(), i.pointer.has_pointer()));
+            crate::focus::leave(window, on, pointer && !touch);
+            if on && touch {
+                // or egui sets its arrow again after this picture
+                ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+            }
+        }
         self.show(ui, frame, stats);
     }
 }
@@ -1976,7 +1995,7 @@ mod tests {
         app.sync(&ctx);
         assert_eq!(app.skin.id(), skin::SKINS[0].id());
         // changed on the iPad
-        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH };
+        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH, helmet_key: true };
         app.host.prefs.send_replace(theirs.clone());
         app.sync(&ctx);
         assert_eq!(app.prefs(), theirs);

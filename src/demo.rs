@@ -87,6 +87,8 @@ pub struct Sim {
     helmet: bool,
     /// Frame number of the last move of the helmet.
     helmet_at: u64,
+    /// It stays in the hand (a long press on its tile) until it is put on again.
+    helmet_held: bool,
     /// Other toggle actions pressed an odd number of times: each flips its setting from the default.
     toggled: std::collections::HashSet<String>,
 }
@@ -125,6 +127,7 @@ impl Sim {
             doors_open: false,
             helmet: true,
             helmet_at: 0,
+            helmet_held: false,
             toggled: Default::default(),
         }
     }
@@ -151,7 +154,8 @@ impl Sim {
             "v_ifcs_toggle_gforce_safety" => self.gsafe = !self.gsafe,
             "v_weapon_gimbals_state_toggle" => self.gimbals = !self.gimbals,
             "toggleEquipHelmet" => {
-                self.helmet = !self.helmet;
+                // out of the hand it goes on the head
+                self.helmet = std::mem::take(&mut self.helmet_held) || !self.helmet;
                 self.helmet_at = self.seq;
             }
             "v_toggle_all_doors" => self.doors_open = !self.doors_open,
@@ -170,9 +174,16 @@ impl Sim {
         }
     }
 
+    /// A long press on the helmet tile: into the hand, or from there on the head.
+    pub fn hold_helmet(&mut self) {
+        let held = self.helmet_held;
+        (self.helmet, self.helmet_held) = (held, !held);
+    }
+
     /// Like the real one: 2.5 s in the hand on the way between head and hip.
     pub fn helmet(&self) -> Helmet {
         match self.helmet {
+            _ if self.helmet_held => Helmet::Hand,
             _ if self.helmet_at > 0 && self.seq - self.helmet_at < 50 => Helmet::Hand,
             true => Helmet::On,
             false => Helmet::Hip,
@@ -493,6 +504,20 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::context::{context, Context};
+
+    #[test]
+    fn a_tap_hangs_the_helmet_on_the_hip_and_a_long_press_keeps_it_in_the_hand() {
+        let mut sim = Sim::new();
+        let after = |sim: &mut Sim, press: fn(&mut Sim)| {
+            press(sim);
+            // the way between head and hip is over
+            (0..60).for_each(|_| drop(sim.frame()));
+            sim.helmet()
+        };
+        let tap: fn(&mut Sim) = |s| s.apply(crate::pages::HELMET);
+        let hold: fn(&mut Sim) = |s| s.hold_helmet();
+        assert_eq!([tap, tap, hold, hold, hold, tap].map(|p| after(&mut sim, p)), [Helmet::Hip, Helmet::On, Helmet::Hand, Helmet::On, Helmet::Hand, Helmet::On]);
+    }
 
     #[test]
     fn reactor_comes_up_after_flight_ready() {

@@ -46,6 +46,9 @@ pub struct Prefs {
     /// Which devices sound the alarm: `sound::PC`, `sound::PAD`, `sound::BOTH` or 0.
     #[prost(uint32, tag = "11")]
     pub alarm: u32,
+    /// A tap on the helmet tile presses the game's key, a long press sends the action (`keys.rs`). On by default.
+    #[prost(bool, tag = "12")]
+    pub helmet_key: bool,
 }
 
 /// Desktop → web client: everything the MFD shows, sent with every new frame.

@@ -41,13 +41,18 @@ pub fn hands_off() -> Result<(), String> {
 
 /// Whether Star Citizen runs, also while it starts (`StarCitizen_Launcher.exe`).
 pub fn playing() -> bool {
-    runs("starcitizen")
+    program(|name| name.starts_with("starcitizen")).map_or(true, |id| id.is_some())
 }
 
-/// Whether a program runs whose file begins like this, in small letters. Windows tells the names, as it does
-/// the task manager; the program itself is not touched. True where it does not tell.
+/// The process of the game itself, once it runs.
+pub fn game() -> Option<u32> {
+    program(|name| name == "starcitizen.exe").ok().flatten()
+}
+
+/// The process of the first program whose file, in small letters, is the one. Windows tells the names, as it does
+/// the task manager; the program itself is not touched. An error where it does not tell.
 #[cfg(windows)]
-fn runs(name: &str) -> bool {
+fn program(is: impl Fn(&str) -> bool) -> Result<Option<u32>, ()> {
     use std::ffi::c_void;
     #[repr(C)]
     struct Entry {
@@ -75,13 +80,15 @@ fn runs(name: &str) -> bool {
     unsafe {
         let list = CreateToolhelp32Snapshot(PROCESSES, 0);
         if list.addr() == usize::MAX {
-            return true;
+            return Err(());
         }
         let mut more = Process32FirstW(list, &mut e);
-        let mut found = more == 0;
-        while more != 0 && !found {
+        let mut found = if more == 0 { Err(()) } else { Ok(None) };
+        while more != 0 && found == Ok(None) {
             let end = e.file.iter().position(|c| *c == 0).unwrap_or(e.file.len());
-            found = String::from_utf16_lossy(&e.file[..end]).to_lowercase().starts_with(name);
+            if is(&String::from_utf16_lossy(&e.file[..end]).to_lowercase()) {
+                found = Ok(Some(e.id));
+            }
             more = Process32NextW(list, &mut e);
         }
         CloseHandle(list);
@@ -90,8 +97,8 @@ fn runs(name: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-fn runs(_: &str) -> bool {
-    false
+fn program(_: impl Fn(&str) -> bool) -> Result<Option<u32>, ()> {
+    Ok(None)
 }
 
 // ---- the archive ----
@@ -1374,7 +1381,8 @@ pub mod tests {
     #[test]
     fn running_programs_are_found_by_their_name() {
         let own = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_lowercase();
-        assert_eq!((runs(&own), runs("no such program")), (cfg!(windows), false));
+        assert_eq!(program(|n| n == own), Ok(cfg!(windows).then(std::process::id)));
+        assert_eq!(program(|n| n == "no such program"), Ok(None));
     }
 
     /// An archive of files as the game's: zstd without compression, sizes in the extra field.
