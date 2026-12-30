@@ -1,9 +1,17 @@
 # Changelog
 
 What a player notices, newest first: one `## X.Y.Z` heading per release and at most seven short `- ` lines
-of one line each, then the same lines in German under `### Deutsch`. The app shows the entry of its own
-version in ⚙ › Updates, and the release workflow publishes it as the release notes, which the app shows
-for a waiting update.
+of one line each, then the same lines in German under `### Deutsch`. The app shows the newest
+five in ⚙ › Updates, and the release workflow publishes that of the new version as the release notes, which
+the app shows for a waiting update.
+
+## 0.5.1
+- In fullscreen the game keeps the keyboard: a tap or click on the MFDs no longer takes the focus from Star Citizen
+- ⚙ › Updates & info shows the changes of the last five versions; the older ones fold out with a tap
+
+### Deutsch
+- Im Vollbild behält das Spiel die Tastatur: ein Tipp oder Klick auf die MFDs nimmt Star Citizen nicht mehr den Fokus
+- ⚙ › Updates & Info zeigt die Änderungen der letzten fünf Versionen; die älteren klappen mit einem Tipp auf
 
 ## 0.5.0
 - New BLUEPRINTS page: what you have, which contracts give the rest, what crafting takes and where to find the materials
