@@ -5,6 +5,24 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 five in ⚙ › Updates, and the release workflow publishes that of the new version as the release notes, which
 the app shows for a waiting update.
 
+## 0.5.2
+- Touch screens in fullscreen: a tap no longer frees the mouse from Star Citizen; the pointer stays hidden and clicks stay in the game
+- A tap on the helmet tile hangs the helmet on your armour, another one puts it back on
+- Hold the helmet tile for a second to take the helmet in your hand; the tile fills meanwhile, a tap puts the helmet back on
+- For the tap StarMFD presses the game's helmet key, left Alt + H; set your own key or switch it off in ⚙ › Game & channel
+- The helmet tile shows with a picture where your helmet is: on your head, in your hand, on your hip or nowhere
+- "Wipe visor" has a new picture, and the hand wipes when you press it
+- Vanduul ships have colours of their own: red and violet instead of the neutral blue
+
+### Deutsch
+- Touchscreens im Vollbild: ein Tipp gibt die Maus nicht mehr aus Star Citizen frei; der Zeiger bleibt versteckt, Klicks bleiben im Spiel
+- Ein Tipp auf die Helm-Kachel hängt den Helm an die Rüstung, ein weiterer setzt ihn wieder auf
+- Helm-Kachel eine Sekunde halten nimmt den Helm in die Hand; die Kachel füllt sich dabei, ein Tipp setzt ihn wieder auf
+- Für den Tipp drückt StarMFD die Helm-Taste des Spiels, Alt links + H; eigene Taste einstellen oder abschalten unter ⚙ › Spiel & Kanal
+- Die Helm-Kachel zeigt mit einem Bild, wo dein Helm ist: auf dem Kopf, in der Hand, an der Hüfte oder nirgends
+- „Visier wischen“ hat ein neues Bild, und beim Antippen wischt die Hand
+- Vanduul-Schiffe haben eigene Farben: Rot und Violett statt des neutralen Blaus
+
 ## 0.5.1
 - In fullscreen the game keeps the keyboard: a tap or click on the MFDs no longer takes the focus from Star Citizen
 - ⚙ › Updates & info shows the changes of the last five versions; the older ones fold out with a tap
