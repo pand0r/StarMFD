@@ -152,15 +152,20 @@ impl Rig {
         ])
     }
 
-    /// Taps the text `what`, else the lowest that contains it.
-    fn tap(&mut self, what: &str) {
+    /// Where the text `what` stands, else the lowest that contains it.
+    fn find(&mut self, what: &str) -> egui::Pos2 {
         let shapes = self.step(vec![]);
         let hit = |(clip, t): &(Rect, TextShape)| {
             let c = t.galley.rect.translate(t.pos.to_vec2()).center();
             let (text, what) = (t.galley.text().to_lowercase(), what.to_lowercase());
             (text.contains(&what) && clip.contains(c)).then_some((text == what, c))
         };
-        let at = texts(&shapes).iter().filter_map(hit).max_by(|a, b| a.0.cmp(&b.0).then(a.1.y.total_cmp(&b.1.y))).unwrap_or_else(|| panic!("no {what} on the page")).1;
+        texts(&shapes).iter().filter_map(hit).max_by(|a, b| a.0.cmp(&b.0).then(a.1.y.total_cmp(&b.1.y))).unwrap_or_else(|| panic!("no {what} on the page")).1
+    }
+
+    /// Taps the text `what`, else the lowest that contains it.
+    fn tap(&mut self, what: &str) {
+        let at = self.find(what);
         self.press(at, true);
         self.press(at, false);
         self.step(vec![]);
@@ -1092,6 +1097,24 @@ fn every_skin_draws_every_situation() {
             });
         }
     });
+}
+
+/// A tap so short that its press and its release come with the same frame still presses the tile.
+#[test]
+fn a_tap_within_one_frame_counts() {
+    use egui::PointerButton::{Primary, Secondary};
+    let mut rig = Rig::dressed(vec2(600.0, 900.0), SKINS[0], Scenario::OnFoot, "");
+    rig.settle();
+    let at = rig.find("mobiglas");
+    let tap = |rig: &mut Rig, button| {
+        let event = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
+        rig.step(vec![egui::Event::PointerMoved(at), event(true), event(false), egui::Event::PointerGone]);
+        rig.ctx.data(|d| d.get_temp::<(f64, Option<String>)>(crate::tiles::ack_id("mobiglas"))).map(|(sent, _)| sent)
+    };
+    assert_eq!(tap(&mut rig, Secondary), None, "a right click never sends");
+    rig.step(vec![]);
+    let sent = tap(&mut rig, Primary);
+    assert_eq!(sent, Some(rig.t));
 }
 
 /// Takes away the texts below the last `word`: a warning covers them.

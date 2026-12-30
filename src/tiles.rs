@@ -311,7 +311,7 @@ fn favs_first(tiles: &mut [Tile], favs: &[String]) {
 }
 
 /// Where a button keeps its last trigger: (when, game's answer once it arrived).
-fn ack_id(action: &str) -> Id {
+pub fn ack_id(action: &str) -> Id {
     Id::unique(("ack", action))
 }
 
@@ -421,13 +421,16 @@ impl Deck {
     fn press_zone(&self, session: &Session, ui: &Ui, id: Id, resp: &egui::Response, name: &'static str, holdable: bool, now: f64) -> bool {
         let pressed = resp.is_pointer_button_down_on();
         let key = id.with("pressed_at");
-        let started: Option<f64> = ui.data(|d| d.get_temp(key));
-        if pressed && started.is_none() {
+        let mut started: Option<f64> = ui.data(|d| d.get_temp(key));
+        // a quick tap can be over within one frame: egui then tells the click, but never that it was down
+        if started.is_none() && (pressed || resp.clicked_by(egui::PointerButton::Primary)) {
+            started = Some(now);
             ui.data_mut(|d| d.insert_temp(key, now));
             if let Some(pos) = resp.interact_pointer_pos() {
                 ui.data_mut(|d| d.insert_temp(id.with("ripple"), (pos, now)));
             }
-        } else if let Some(started) = started.filter(|_| !pressed) {
+        }
+        if let Some(started) = started.filter(|_| !pressed) {
             ui.data_mut(|d| d.remove::<f64>(key));
             // Only a release now counts. A press left over from when the tile vanished mid-press
             // (page switch, iPad offline) would otherwise fire on its own when the tile returns.
