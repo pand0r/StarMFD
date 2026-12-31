@@ -112,8 +112,7 @@ impl App {
         {
             // kept while the next try runs, or the line would flicker
             self.unreached = !found && (self.unreached || matches!(status, ConnectionStatus::Disconnected { last_error: Some(_) }));
-            // by itself only before the first time: without a passphrase the game lets nobody in
-            let pressed = if !found && self.setup.unwrap_or(self.host.passphrase.is_empty()) {
+            let pressed = if !found && self.wants_setup() {
                 self.setup_page(ui, th, &s, r)
             } else {
                 let at = self.skin.standby(ui.painter(), r, &s, th);
@@ -130,6 +129,13 @@ impl App {
             };
             self.pressed(pressed)
         }
+    }
+
+    /// Whether the steps show. By themselves only before the first time: without a passphrase the game lets
+    /// nobody in, and a game that never answered may lack the two lines (requested by the user on 2026-12-31).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wants_setup(&self) -> bool {
+        self.setup.unwrap_or(self.host.passphrase.is_empty() || !self.host.met)
     }
 
     /// True for "start demo", which needs the session.
@@ -256,7 +262,8 @@ impl App {
         pressed
     }
 
-    /// The same for the server mode, whose window has other things to show as well.
+    /// The same for the server mode, whose window has other things to show as well: the steps only while
+    /// they are wanted, else a button that brings them.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn server_standby(&mut self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>) -> bool {
         let (title, hint, _) = words(&self.session.status(), frame);
@@ -265,10 +272,14 @@ impl App {
         ui.label(tr(hint));
         ui.add_space(12.0);
         let mut pressed = None;
-        ui.scope(|ui| {
-            ui.set_max_width(ui.available_width().min(640.0));
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| pressed = self.setup_steps(ui, th, false));
-        });
+        if self.wants_setup() {
+            ui.scope(|ui| {
+                ui.set_max_width(ui.available_width().min(640.0));
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| pressed = self.setup_steps(ui, th, true));
+            });
+        } else if bar_button(ui, self.skin, th, &th.word(tr("Setup")), display(12.0), false).clicked() {
+            pressed = Some(Pressed::Setup);
+        }
         self.pressed(pressed)
     }
 }

@@ -267,6 +267,8 @@ struct Host {
     addr: String,
     passphrase: String,
     pass_error: Option<String>,
+    /// The game answered once, so its side is set up; kept in the profile (`App::wants_setup`).
+    met: bool,
     /// The game on this PC, and the channel the player chose (empty: the one started last).
     game: tokio::sync::watch::Receiver<Game>,
     pick: tokio::sync::watch::Sender<String>,
@@ -474,6 +476,8 @@ impl Host {
             ctx: ctx.clone(),
             sim: Arc::new(Mutex::new(Sim::new())),
             addr: get("addr").unwrap_or_else(|| DEFAULT_ADDR.into()),
+            // a profile from before 0.5.4 does not tell: with a passphrase it showed no steps, and so it stays
+            met: get("met").map_or(!slot.passphrase.is_empty(), |m| m == "1"),
             passphrase: slot.passphrase,
             pass_error: None,
             game,
@@ -1091,6 +1095,7 @@ impl eframe::App for App {
             // Stored in plain text in the profile folder, like the game keeps it in its own profile.
             storage.set_string("demo", flag(h.demo));
             storage.set_string("headless", flag(h.headless));
+            storage.set_string("met", flag(h.met));
             storage.set_string("updates", flag(h.check_updates));
             storage.set_string("web", flag(h.web_on));
             storage.set_string("web_token", h.web_token.clone());
@@ -1144,6 +1149,8 @@ impl eframe::App for App {
                 }
             }
             self.host.linked = linked;
+            // a wrong passphrase is an answer too: the start page names it, the steps are not needed for it
+            self.host.met |= !self.host.demo && matches!(self.session.status(), ConnectionStatus::Connected | ConnectionStatus::Unauthenticated);
             *keys::HELMET.lock().unwrap() = self.deck.helmet_key.then(|| self.host.helmet_keys.clone());
             // what the game's log says the player received
             self.host.track.store(!self.no_tracker, Ordering::Relaxed);

@@ -534,7 +534,7 @@ fn the_start_page_reads_and_works() {
                 i18n::set_german(german);
                 rig.wait = Some(status);
                 rig.app.show_debug = info;
-                rig.app.host.passphrase = "secret".into();
+                (rig.app.host.passphrase, rig.app.host.met) = ("secret".into(), true);
                 let at = format!("{} start {k} {size:?}{}{}", skin.id(), if info { " info" } else { "" }, if german { " de" } else { "" });
                 let shapes = rig.settle();
                 check(&rig, shapes, &at, &mut bad);
@@ -570,21 +570,39 @@ fn the_start_page_has_the_server_info_built_in() {
     assert_eq!(rig.app.panels.len(), 3);
 }
 
-/// The setup comes by itself only while there is no passphrase, and never once the game answers.
+/// The setup comes by itself only while there is no passphrase or the game has never answered, and never
+/// once it answers. The server mode goes by the same rule.
 #[test]
-fn the_setup_shows_until_there_is_a_passphrase() {
+fn the_setup_shows_only_before_the_first_time() {
     let mut rig = Rig::dressed(vec2(1280.0, 676.0), SKINS[1], Scenario::OnFoot, "Aegis");
     i18n::set_german(false);
     rig.wait = Some(away());
     rig.app.host.passphrase.clear();
+    rig.app.host.met = true;
     assert!(shows(&mut rig, "user.cfg") && shows(&mut rig, "No connection to Star Citizen yet") && shows(&mut rig, "passphrase is still missing") && !shows(&mut rig, "refused"));
     rig.tap("Enter");
     assert!(rig.app.show_settings && rig.app.settings.area == Area::Game);
     rig.app.host.passphrase = "secret".into();
     assert!(!shows(&mut rig, "user.cfg") && shows(&mut rig, "Waiting for"));
+    // a game that never answered may lack the two lines
+    rig.app.host.met = false;
+    assert!(shows(&mut rig, "user.cfg"));
     rig.app.host.passphrase.clear();
     rig.wait = Some(ConnectionStatus::Connected);
     assert!(!shows(&mut rig, "user.cfg") && shows(&mut rig, "In main menu") && !shows(&mut rig, "Setup"));
+
+    let th = rig.app.skin.dress(theme::NEUTRAL);
+    let server = |rig: &mut Rig, what: &str| {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), rig.size)), ..Default::default() };
+        let mut out = rig.ctx.clone().run_ui(input, |ui| _ = rig.app.server_standby(ui, &th, None));
+        out.textures_delta.clear();
+        texts(&out.shapes).iter().any(|(_, t)| t.galley.text().contains(what))
+    };
+    for (passphrase, met, steps) in [("", true, true), ("secret", false, true), ("secret", true, false)] {
+        (rig.app.host.passphrase, rig.app.host.met) = (passphrase.into(), met);
+        assert_eq!(server(&mut rig, "user.cfg"), steps, "{passphrase} {met}");
+        assert_eq!(server(&mut rig, &th.word("Setup")), !steps, "{passphrase} {met}");
+    }
 }
 
 /// The calculator reads in every skin, whatever was typed, and its keys and pins work.
