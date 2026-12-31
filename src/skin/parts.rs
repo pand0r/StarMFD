@@ -13,7 +13,7 @@ use crate::gpu;
 use crate::icons;
 use crate::model::{self, Ship, Shown, View};
 use crate::readings::{Data, Lamp};
-use crate::paint::{arc, display, ease, glow_arc, fitted, font, icon, left_of, steady, text_in, MIN_TEXT};
+use crate::paint::{arc, display, ease, glow_arc, fitted, font, icon, left_of, text_in, width, MIN_TEXT};
 use crate::theme::{Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
 
@@ -159,8 +159,10 @@ pub fn craft(p: &Painter, r: Rect, d: &Data, paint: model::Paint, view: View, ou
     all.retain(|o| o.used + 200 > now);
     let known = all.iter().position(|o| o.how == how && Arc::ptr_eq(&o.ship, &ship));
     let at = known.unwrap_or_else(|| {
-        // while it moves every frame is another picture: they take turns in the same few textures
-        let old = all.iter().position(|o| o.used + 1 < now).map(|i| all.swap_remove(i).pic);
+        // while it moves every frame is another picture: they take turns in the same few textures. Of its own
+        // size: two pictures of different sizes took each other's, and each was thrown away and made anew in
+        // every frame (Glass cockpit with two panels, Manual always; measured on 2026-12-30)
+        let old = all.iter().position(|o| o.used + 1 < now && o.how.4 == how.4).map(|i| all.swap_remove(i).pic);
         let (old, soft) = match old {
             Some(Pic::Card(canvas)) => (Some(canvas), None),
             Some(Pic::Soft(tex)) => (None, Some(tex)),
@@ -215,11 +217,11 @@ pub fn words_mid(p: &Painter, text: &str, size: f32, area: Vec2, font_of: fn(f32
 fn wrapped(p: &Painter, text: &str, size: f32, area: Vec2, font_of: fn(f32) -> FontId, col: Color32, mid: bool) -> Arc<Galley> {
     let mut s = size;
     if !mid && text.chars().any(|c| c.is_ascii_digit()) && text.len() < 14 {
-        let w = p.layout_no_wrap(steady(text), font_of(s), col).size().x;
+        let w = width(p, text, s, font_of);
         return p.layout_no_wrap(text.to_owned(), font_of((s * (area.x / w).min(1.0)).max(6.0)), col);
     }
     loop {
-        let longest = text.split(BREAKS).map(|w| p.layout_no_wrap(steady(w), font_of(s), col).size().x).fold(0.0, f32::max);
+        let longest = text.split(BREAKS).map(|w| width(p, w, s, font_of)).fold(0.0, f32::max);
         let mut job = LayoutJob::simple(text.to_owned(), font_of(s), col, area.x);
         job.halign = if mid { Align::Center } else { Align::Min };
         let mut g = p.layout_job(job.clone());
@@ -252,7 +254,7 @@ pub fn based(p: &Painter, x: f32, base: f32, align: i8, text: &str, size: f32, w
 /// Words stacked with little space between the lines (`lead` times the type size), as large as they
 /// fit into `area`, in the display font. Returns the lines and their size, for `based`.
 pub fn stacked(p: &Painter, text: &str, size: f32, area: Vec2, lead: f32) -> (Vec<String>, f32) {
-    let wide = |t: &str, s: f32| p.layout_no_wrap(steady(t), display(s), Color32::WHITE).size().x;
+    let wide = |t: &str, s: f32| width(p, t, s, display);
     let mut s = size;
     loop {
         let mut rows: Vec<String> = Vec::new();
@@ -368,8 +370,8 @@ pub fn key(p: &Painter, t: &TileView, r: Rect, ink: &Ink, small: f32, big: f32, 
             let foot = r.center().y + (side - 6.0 - g.size().y) / 2.0;
             // a figure grows upwards only: its words stay in line with those of the keys beside it
             let side = if t.figure() { (foot - r.top()).min(r.width() * 0.8).max(side) } else { side };
-            let at = Rect::from_center_size(pos2(r.center().x, foot - side / 2.0), vec2(side, side) * (1.0 - 0.06 * t.press));
-            t.paint_icon(p, at, ink.icon, ink.glow);
+            let at = Rect::from_center_size(pos2(r.center().x, foot - side / 2.0), vec2(side, side));
+            t.paint_icon(p, at, 0.06, ink.icon, ink.glow);
             p.galley(pos2(r.center().x, foot + 6.0), g, col);
             return;
         }
@@ -443,7 +445,7 @@ fn icon_right(p: &Painter, t: &TileView, r: Rect, side: f32, pic: bool, ink: &In
     if !pic {
         return r;
     }
-    t.paint_icon(p, Rect::from_center_size(pos2(r.right() - side / 2.0, r.center().y), vec2(side, side) * (1.0 - 0.06 * t.press)), ink.icon, ink.glow);
+    t.paint_icon(p, Rect::from_center_size(pos2(r.right() - side / 2.0, r.center().y), vec2(side, side)), 0.06, ink.icon, ink.glow);
     Rect::from_min_max(r.min, pos2(r.right() - side - 8.0, r.bottom()))
 }
 

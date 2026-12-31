@@ -128,7 +128,7 @@ pub fn fold(ui: &mut Ui, th: &Theme, open: bool, label: &str) -> bool {
         p.rect_filled(r, 2.0, th.primary.gamma_multiply(0.08));
     }
     p.line_segment([r.left_top(), r.right_top()], Stroke::new(1.0, th.primary.gamma_multiply(0.3)));
-    text_in(p, r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, 16.0, r.width() - 60.0, FontId::proportional, quiet(th, 0.8));
+    text_in(p, r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, 16.0, r.width() - 60.0, crate::paint::font, quiet(th, 0.8));
     // points down, and up once open
     let (c, tip) = (pos2(r.right() - 25.0, r.center().y), egui::lerp(4.0..=-4.0, t));
     p.add(Shape::line(vec![c + vec2(-8.0, -tip), c + vec2(0.0, tip), c + vec2(8.0, -tip)], Stroke::new(2.0, th.accent)));
@@ -192,7 +192,7 @@ pub fn choices_of<T: PartialEq + Clone>(ui: &mut Ui, th: &Theme, value: &mut T, 
             p.line_segment([pos2(cell.left() + 12.0, y), pos2(cell.right() - 12.0, y)], Stroke::new(2.0, th.accent.gamma_multiply(t)));
         }
         // long names (makers) shrink instead of running into the next cell
-        text_in(p, cell.center(), Align2::CENTER_CENTER, label, 16.0, cw - 16.0, FontId::proportional, quiet(th, 0.55 + 0.45 * t));
+        text_in(p, cell.center(), Align2::CENTER_CENTER, label, 16.0, cw - 16.0, crate::paint::font, quiet(th, 0.55 + 0.45 * t));
     }
     changed
 }

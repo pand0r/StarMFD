@@ -287,7 +287,7 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
                     let icon_rect = icon_rect.round_to_pixels(p.ctx().pixels_per_point());
                     let at = Rect::from_center_size(icon_rect.center(), icon_rect.size() * (1.0 - 0.08 * t.press));
                     let col = icon_col.lerp_to_gamma(th.accent, t.press);
-                    if t.moves() { t.paint_icon(p, icon_rect, col, th.accent) } else { icon(p, src.clone(), icon_rect.size(), at, col) }
+                    if t.moves() { t.paint_icon(p, icon_rect, 0.0, col, th.accent) } else { icon(p, src.clone(), icon_rect.size(), at, col) }
                     let g = fit(p, label, size, text_rect, fade(text_col), false);
                     p.galley(pos2(inner.center().x - g.size().x / 2.0, text_rect.top()), g, th.text);
                 }
@@ -323,7 +323,7 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
                     mid = inner.center().y;
                 }
                 let r = Rect::from_center_size(pos2(value_rect.right() - side / 2.0, mid), vec2(side, side));
-                t.paint_icon(ui, r, icon_col.gamma_multiply(0.8), th.accent);
+                t.paint_icon(ui, r, 0.0, icon_col.gamma_multiply(0.8), th.accent);
                 value_rect.max.x -= side + 6.0;
             }
             let text_col = fade(if matches!(t.state, Some(Switch::Moving { .. })) { th.warn } else { th.text });
@@ -1102,8 +1102,7 @@ fn pulse(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
         .collect();
     p.add(Shape::line(pts.clone(), Stroke::new(5.0, col.gamma_multiply(0.15))));
     p.add(Shape::line(pts, Stroke::new(2.0, col)));
-    // smooth scrolling needs more than the 20 Hz the rest of the UI repaints at, but not the monitor's full rate
-    p.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    crate::paint::scrolling(p);
     let num = if pulse.high { th.alert } else { th.text };
     p.text(pos2(body.right(), body.center().y), Align2::RIGHT_CENTER, format!("{:.0}", pulse.bpm), display(s.big * 1.2), num);
     p.text(pos2(body.right(), body.center().y + s.big * 0.8), Align2::RIGHT_TOP, "bpm", font(s.small), th.primary);

@@ -215,7 +215,8 @@ impl Catalogue {
                     chance: chance.parse().unwrap_or(0),
                     offered: offered == "1",
                     gives: gives.split(',').filter_map(|n| n.parse().ok()).collect(),
-                    ids: ids.split(',').collect(),
+                    // none is none: an empty one would be that of every contract the game tells no id of
+                    ids: ids.split(',').filter(|id| !id.is_empty()).collect(),
                 }),
                 _ => {}
             }

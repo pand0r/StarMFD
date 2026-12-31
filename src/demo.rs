@@ -82,6 +82,8 @@ pub struct Sim {
     esp: bool,
     gsafe: bool,
     qt: QuantumTravelState,
+    /// When the quantum drive last changed its state.
+    qt_at: u64,
     gimbals: bool,
     doors_open: bool,
     helmet: bool,
@@ -123,6 +125,7 @@ impl Sim {
             esp: true,
             gsafe: true,
             qt: QuantumTravelState::Idle,
+            qt_at: 0,
             gimbals: false,
             doors_open: false,
             helmet: true,
@@ -164,7 +167,8 @@ impl Sim {
                     QuantumTravelState::Cooldown
                 } else {
                     QuantumTravelState::Traveling
-                }
+                };
+                self.qt_at = self.seq;
             }
             _ => {
                 if !self.toggled.remove(action) {
@@ -235,6 +239,12 @@ impl Sim {
         }
     }
 
+    /// A new session takes over: the event of the situation comes once more. Without it a "Dead" from before
+    /// was none for the session, which counts by the event.
+    pub fn restart(&mut self) {
+        self.last_scenario = None;
+    }
+
     pub fn frame(&mut self) -> TelemetryStreamResponse {
         self.seq += 1;
         // the reactor needs 2.5 s to come up and 1 s to go down
@@ -249,6 +259,10 @@ impl Sim {
         let s = self.scenario;
         let space = s == Scenario::Space;
 
+        // five seconds after a jump the drive is ready again; it stayed cooling down until the next one
+        if self.qt == QuantumTravelState::Cooldown && self.seq - self.qt_at > 100 {
+            self.qt = QuantumTravelState::Idle;
+        }
         let mut events = vec![];
         if self.last_scenario != Some(s) {
             let kind = match s {
@@ -504,6 +518,26 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::context::{context, Context};
+
+    #[test]
+    fn a_new_session_finds_the_demo_as_it_is() {
+        use game_event::GameEventType::ActorDead;
+        let mut sim = Sim::new();
+        sim.scenario = Scenario::Dead;
+        let dies = |sim: &mut Sim| sim.frame().events.iter().flat_map(|e| &e.events).any(|e| e.r#type() == ActorDead);
+        assert!(dies(&mut sim) && !dies(&mut sim), "told once");
+        // a session counts by the event: the next one gets it again, or the dead player would be up for it
+        sim.restart();
+        assert!(dies(&mut sim));
+
+        // the quantum drive cools down after a jump and is ready again
+        sim.scenario = Scenario::Space;
+        let drive = |sim: &mut Sim| crate::pages::veh(&sim.frame()).and_then(|v| v.quantum_travel.as_ref()).map(|q| q.state());
+        (0..2).for_each(|_| sim.apply("v_toggle_qdrive_engagement"));
+        assert_eq!(drive(&mut sim), Some(QuantumTravelState::Cooldown));
+        (0..110).for_each(|_| drop(sim.frame()));
+        assert_eq!(drive(&mut sim), Some(QuantumTravelState::Idle));
+    }
 
     #[test]
     fn a_tap_hangs_the_helmet_on_the_hip_and_a_long_press_keeps_it_in_the_hand() {

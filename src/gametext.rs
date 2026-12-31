@@ -491,6 +491,7 @@ impl Place {
 
     /// Writes the texts. The player's own file is put aside first; ours takes its place in one step.
     pub fn write(&self, c: &Catalogue, o: Options, marks: &[bool]) -> Result<(), String> {
+        hands_off()?;
         let (_, language) = self.language()?;
         if let Some(other) = language.as_deref().filter(|l| !l.eq_ignore_ascii_case("english")) {
             return Err(format!("{} (g_language = {other})", tr("Only the English texts of the game can be changed")));
@@ -555,6 +556,7 @@ impl Place {
 
     /// Brings back what was there before StarMFD: the player's file, or none.
     pub fn restore(&self) -> Result<(), String> {
+        hands_off()?;
         let io = |e: std::io::Error| format!("{}: {e}", tr("The game's folder cannot be written"));
         if self.status() == Status::Untouched {
             return Err(tr("Another program has changed the file since, so it stays as it is").into());
@@ -643,7 +645,7 @@ impl Texts {
             let result = match (job, &place) {
                 (Job::Look, _) => None,
                 (_, None) => Some(Err(tr("No game found").to_string())),
-                (_, Some(_)) if let Err(e) = hands_off() => Some(Err(e)),
+                // both refuse by themselves while the game runs (`hands_off`)
                 (Job::Write(o), Some(p)) => Some(p.write(c, o, &marks).map(|()| "Written. The game shows it after its next start.")),
                 (Job::Restore, Some(p)) => Some(p.restore().map(|()| "Restored. The game shows it after its next start.")),
             };
@@ -818,6 +820,25 @@ mod tests {
         fs::create_dir_all(&p.game).unwrap();
         fs::write(p.archive(), archive(&stock())).unwrap();
         p
+    }
+
+    /// While the game runs its archive is not read, and its texts are neither written nor put back: its
+    /// anti-cheat is to have nothing to take for tampering. Asked where the files are touched, whoever calls.
+    #[test]
+    fn the_games_files_are_left_alone_while_it_runs() {
+        use crate::gamedata::tests::GAME_RUNS;
+        let p = place("runs");
+        let write = || p.write(sample(), Options::default(), &marks(&[]));
+        write().unwrap();
+        let (ours, cfg) = (fs::read(p.target()).unwrap(), fs::read(p.game.join("user.cfg")).unwrap());
+        GAME_RUNS.set(true);
+        assert!(write().is_err() && p.restore().is_err() && unpack(&p.archive(), TEXTS).is_err());
+        assert!(crate::gamedata::Archive::open(&p.archive(), |_| true).is_err());
+        assert_eq!((fs::read(p.target()).unwrap(), fs::read(p.game.join("user.cfg")).unwrap()), (ours, cfg), "nothing was touched");
+        GAME_RUNS.set(false);
+        p.restore().unwrap();
+        assert!(!p.target().exists());
+        fs::remove_dir_all(p.game.parent().unwrap()).unwrap();
     }
 
     #[test]

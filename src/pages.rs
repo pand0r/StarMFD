@@ -648,12 +648,13 @@ fn self_page() -> Vec<Tile> {
         text("Pressure", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} atm", v.pressure))),
         // only while intoxicated
         text("Intoxication", |f| {
-            Some(match actor(f)?.vitals.as_ref()?.intoxication_level {
+            // the only text tile with words of ours: the tile itself translates nothing
+            Some(crate::i18n::tr(match actor(f)?.vitals.as_ref()?.intoxication_level {
                 1 => "MILD",
                 2 => "INTOXICATED",
                 3.. => "OVERDOSE",
                 _ => return None,
-            }
+            })
             .into())
         }),
         wide("Location", |f| {

@@ -101,6 +101,7 @@ impl Session {
     }
 
     pub fn demo(rt: &Handle, sim: Arc<Mutex<Sim>>) -> Self {
+        sim.lock().unwrap().restart();
         let (senders, rx) = stream::channels();
         let actions: Arc<[TriggerableAction]> = crate::pages::all_actions()
             .iter()

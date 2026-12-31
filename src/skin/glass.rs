@@ -565,7 +565,9 @@ fn tape(p: &Painter, r: Rect, v: Option<f32>, text: &str, minor: f32, major: f32
     p.rect_filled(r, 6.0, smoke(th, 0.5));
     let cy = r.center().y;
     let half = 24.0 * s.max(0.75);
-    if let Some(v) = v {
+    // a value beyond any scale has no ticks: the game's mark for "none" is f32::MAX (seen for RADAR), and the
+    // loop below would count up to it without an end
+    if let Some(v) = v.filter(|v| v.abs() < 1e9) {
         // five steps are about 60 points
         let px = 12.0 * s.max(0.8) / minor;
         let mut n = ((v - r.height() / 2.0 / px) / minor).ceil() as i64;
@@ -775,7 +777,7 @@ fn body(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let last = pts[n];
         parts::trace(p, pts, 2.5, col);
         p.circle_filled(last, 4.0, th.text);
-        p.ctx().request_repaint();
+        crate::paint::scrolling(p);
     }
     let vitals = d.vitals();
     let cell = inner.width() / vitals.len().max(1) as f32;

@@ -15,6 +15,22 @@ const LIFT: f32 = 0.16;
 /// The print shines through to the back of the leaf.
 const GHOST: f32 = 0.09;
 
+/// What stood on a page, and its triangles once it turns. They are made once for the whole turn: the page does
+/// not change while it turns, and to make them anew for every picture took most of the time of each (4.8 ms
+/// instead of 0.6 for two panels, measured on 2026-12-30).
+pub struct Leaf {
+    page: Vec<ClippedShape>,
+    meshes: Vec<(Rect, Mesh)>,
+    /// The size of the font texture they were made for: where a letter lies in it is told as a part of that size.
+    made_for: Option<[usize; 2]>,
+}
+
+impl From<Vec<ClippedShape>> for Leaf {
+    fn from(page: Vec<ClippedShape>) -> Self {
+        Self { page, meshes: Vec::new(), made_for: None }
+    }
+}
+
 /// Paints the page flat, as it was.
 pub fn lay(p: &Painter, r: Rect, page: &[ClippedShape], paper: Color32) {
     let r = r.intersect(p.clip_rect());
@@ -25,13 +41,13 @@ pub fn lay(p: &Painter, r: Rect, page: &[ClippedShape], paper: Color32) {
 }
 
 /// Paints the page while it turns; `k` runs from 0 (flat) to 1 (gone).
-pub fn turn(p: &Painter, r: Rect, page: &[ClippedShape], k: f32, paper: Color32, ink: Color32) {
+pub fn turn(p: &Painter, r: Rect, leaf: &mut Leaf, k: f32, paper: Color32, ink: Color32) {
     if k >= 1.0 {
         return;
     }
     // also keeps the first frame, which may still add letters to the font texture, from being bent
     if k <= 0.0 {
-        return lay(p, r, page, paper);
+        return lay(p, r, &leaf.page, paper);
     }
     let p = &p.with_clip_rect(r.intersect(p.clip_rect()));
     // off at once under the finger, then slower
@@ -45,16 +61,22 @@ pub fn turn(p: &Painter, r: Rect, page: &[ClippedShape], k: f32, paper: Color32,
     let (front, back) = bend.fold(&sheet, r);
 
     let ppp = p.ctx().pixels_per_point();
+    let meshes = |shapes: Vec<ClippedShape>| -> Vec<(Rect, Mesh)> {
+        let all = p.ctx().tessellate(shapes, ppp).into_iter();
+        all.filter_map(|c| if let Primitive::Mesh(m) = c.primitive { Some((c.clip_rect, m)) } else { None }).collect()
+    };
+    let atlas = Some(p.ctx().fonts(|f| f.font_image_resolution()));
+    if leaf.made_for != atlas {
+        (leaf.meshes, leaf.made_for) = (meshes(leaf.page.clone()), atlas);
+    }
     let mut prints = Vec::new();
+    // the edge comes up as the leaf does, so it is another one in every picture
     let edge = Shape::rect_stroke(r, 0.0, Stroke::new(1.5, ink.gamma_multiply((k * 8.0).min(0.7))), StrokeKind::Inside);
-    for (shapes, through) in [(page.to_vec(), GHOST), (vec![ClippedShape::new(r, edge)], 1.0)] {
-        for c in p.ctx().tessellate(shapes, ppp) {
-            if let Primitive::Mesh(m) = c.primitive {
-                let (front, mut back) = bend.fold(&m, c.clip_rect.intersect(r));
-                back.vertices.iter_mut().for_each(|v| v.color = v.color.gamma_multiply(through));
-                prints.push((front, back));
-            }
-        }
+    let edge = meshes(vec![ClippedShape::new(r, edge)]);
+    for ((clip, m), through) in leaf.meshes.iter().map(|m| (m, GHOST)).chain(edge.iter().map(|m| (m, 1.0))) {
+        let (front, mut back) = bend.fold(m, clip.intersect(r));
+        back.vertices.iter_mut().for_each(|v| v.color = v.color.gamma_multiply(through));
+        prints.push((front, back));
     }
 
     // soft shadows: the same outline again and again, a little further out each time
@@ -128,8 +150,9 @@ impl Bend {
         let mut out = [Mesh::with_texture(m.texture_id), Mesh::with_texture(m.texture_id)];
         let band = PI * self.rad / BANDS as f32;
         for tri in m.indices.chunks_exact(3) {
-            let mut piece: Vec<Vertex> = tri.iter().map(|i| m.vertices[*i as usize]).collect();
-            if !piece.iter().all(|v| clip.contains(v.pos)) {
+            let mut piece = Piece::default();
+            tri.iter().for_each(|i| piece.push(m.vertices[*i as usize]));
+            if !piece.corners().iter().all(|v| clip.contains(v.pos)) {
                 piece = keep(&piece, |p| p.x - clip.left());
                 piece = keep(&piece, |p| clip.right() - p.x);
                 piece = keep(&piece, |p| p.y - clip.top());
@@ -137,9 +160,9 @@ impl Bend {
             }
             // 0 is flat, 1..=BANDS on the cylinder, then upside down
             let nr = |v: &Vertex| (((self.along(v.pos) - self.fold) / band).floor() + 1.0).clamp(0.0, BANDS as f32 + 1.0) as usize;
-            let (Some(lo), Some(hi)) = (piece.iter().map(nr).min(), piece.iter().map(nr).max()) else { continue };
+            let (Some(lo), Some(hi)) = (piece.corners().iter().map(nr).min(), piece.corners().iter().map(nr).max()) else { continue };
             for n in lo..=hi {
-                let mut part = piece.clone();
+                let mut part = piece;
                 if n > lo {
                     part = keep(&part, |p| self.along(p) - self.fold - band * (n - 1) as f32);
                 }
@@ -149,8 +172,8 @@ impl Bend {
                 let back = n > BANDS / 2;
                 let to = &mut out[back as usize];
                 let first = to.vertices.len() as u32;
-                to.vertices.extend(part.iter().map(|v| Vertex { pos: self.place(v.pos), uv: v.uv, color: self.lit(v.color, v.pos, back) }));
-                for i in 2..part.len() as u32 {
+                to.vertices.extend(part.corners().iter().map(|v| Vertex { pos: self.place(v.pos), uv: v.uv, color: self.lit(v.color, v.pos, back) }));
+                for i in 2..part.n as u32 {
                     to.add_triangle(first, first + i - 1, first + i);
                 }
             }
@@ -160,9 +183,32 @@ impl Bend {
     }
 }
 
+/// A triangle and what the cuts leave of it, a convex polygon: every cut adds one corner at most, and there are
+/// six of them (the clip's four sides, a band's two). On the stack: a page has some ten thousand triangles, and
+/// a list from the heap for each piece of each took most of the time of a turning page.
+#[derive(Clone, Copy, Default)]
+struct Piece {
+    n: usize,
+    v: [Vertex; 9],
+}
+
+impl Piece {
+    fn corners(&self) -> &[Vertex] {
+        &self.v[..self.n]
+    }
+
+    fn push(&mut self, v: Vertex) {
+        // one more than any cut can leave would be an error of the numbers: left out, never beyond the end
+        if self.n < self.v.len() {
+            self.v[self.n] = v;
+            self.n += 1;
+        }
+    }
+}
+
 /// The part of a convex polygon where `inside` is not negative.
-fn keep(poly: &[Vertex], inside: impl Fn(Pos2) -> f32) -> Vec<Vertex> {
-    let mut out = Vec::with_capacity(poly.len() + 1);
+fn keep(poly: &Piece, inside: impl Fn(Pos2) -> f32) -> Piece {
+    let (mut out, poly) = (Piece::default(), poly.corners());
     for (i, a) in poly.iter().enumerate() {
         let b = &poly[(i + 1) % poly.len()];
         let (da, db) = (inside(a.pos), inside(b.pos));
@@ -183,15 +229,16 @@ mod tests {
 
     use super::*;
 
+    fn area(m: &Mesh) -> f32 {
+        let at = |i: u32| m.vertices[i as usize].pos;
+        m.indices.chunks_exact(3).map(|t| (at(t[1]) - at(t[0])).rot90().dot(at(t[2]) - at(t[0])).abs() / 2.0).sum::<f32>()
+    }
+
     #[test]
     fn a_leaf_lies_flat_then_bends_then_is_gone() {
         let r = Rect::from_min_size(pos2(20.0, 50.0), vec2(600.0, 700.0));
         let mut sheet = Mesh::default();
         sheet.add_colored_rect(r, Color32::WHITE);
-        let area = |m: &Mesh| {
-            let at = |i: u32| m.vertices[i as usize].pos;
-            m.indices.chunks_exact(3).map(|t| (at(t[1]) - at(t[0])).rot90().dot(at(t[2]) - at(t[0])).abs() / 2.0).sum::<f32>()
-        };
         let (front, back) = Bend::new(r, 0.001).fold(&sheet, r);
         assert!((area(&front) - r.area()).abs() < 5.0 && back.is_empty());
         // half way it shows both sides, and nothing sticks out to the right
@@ -200,5 +247,25 @@ mod tests {
         assert!(front.calc_bounds().union(back.calc_bounds()).right() < r.right());
         let (front, back) = Bend::new(r, 1.0).fold(&sheet, r);
         assert!(front.calc_bounds().union(back.calc_bounds()).right() < r.left() + 0.1);
+    }
+
+    /// A triangle far larger than the page is cut on all four sides and by the bands: nothing of it is lost,
+    /// and no piece has more corners than there is room for.
+    #[test]
+    fn a_triangle_cut_on_every_side_keeps_what_is_on_the_page() {
+        let r = Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 200.0));
+        let mut large = Mesh::default();
+        for corner in [pos2(-1000.0, 0.0), pos2(1500.0, 0.0), pos2(200.0, 2000.0)] {
+            large.colored_vertex(corner, Color32::WHITE);
+        }
+        large.add_triangle(0, 1, 2);
+        let mut sheet = Mesh::default();
+        sheet.add_colored_rect(r, Color32::WHITE);
+        for k in [0.001, 0.3, 0.5, 0.8] {
+            let bend = Bend::new(r, k);
+            // it covers the page, so it bends like the page itself
+            let (cut, whole) = (bend.fold(&large, r), bend.fold(&sheet, r));
+            assert!((area(&cut.0) - area(&whole.0)).abs() < 1.0 && (area(&cut.1) - area(&whole.1)).abs() < 1.0, "{k}");
+        }
     }
 }

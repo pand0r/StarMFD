@@ -187,7 +187,7 @@ struct Shown {
 struct Turn {
     at: f64,
     rect: Rect,
-    leaf: Vec<ClippedShape>,
+    leaf: skin::leaf::Leaf,
     /// Turning back: the old page, which the leaf comes down on.
     under: Option<Vec<ClippedShape>>,
 }
@@ -236,6 +236,8 @@ pub struct App {
     seq: (Option<u64>, f64),
     show_debug: bool,
     monitor: Monitor,
+    /// Sequence number of the frame the monitor got last (`watch`).
+    watched: Option<u64>,
     /// egui's time, also while the window is minimized: `ctx.input` keeps that of the last `ui()` then.
     clock: f64,
     /// Current context, front page and when they began, for the panels' reboot animation.
@@ -680,8 +682,10 @@ impl Host {
         let catalogue = self.reading.is_some() && self.making.is_none();
         let ships = game.filter(|g| self.ships_due(g)).zip(eframe::storage_dir("StarMFD"));
         self.waits = (catalogue || ships.is_some()) && (self.playing)();
-        if catalogue && self.catalogue.is_err() {
-            self.catalogue = Err(if self.waits { Catalogue::WAITS } else { Catalogue::READING }.into());
+        // only when it says something else: every empty catalogue stays in memory for good and goes to every tablet
+        let note = if self.waits { Catalogue::WAITS } else { Catalogue::READING };
+        if catalogue && self.catalogue.as_ref().is_err_and(|e| e.as_str() != note) {
+            self.catalogue = Err(note.into());
             self.show_catalogue();
         }
         if self.waits {
@@ -910,6 +914,7 @@ impl App {
                 m.smooth = prefs.smooth;
                 m
             },
+            watched: None,
             clock: 0.0,
             switch: (Context::Offline, PageId::Status, f64::NEG_INFINITY),
             deck: Deck { favs: prefs.favs.clone().into(), flick_at: f64::NEG_INFINITY, helmet_key: prefs.helmet_key },
@@ -1133,7 +1138,7 @@ impl eframe::App for App {
             // what the game's log says the player received
             self.host.track.store(!self.no_tracker, Ordering::Relaxed);
             if !self.no_tracker {
-                let finds = self.session.finds.borrow().clone();
+                let finds = self.session.finds.borrow();
                 self.host.blueprints.send_if_modified(|b| b.absorb(&finds));
             }
             let ship = self.session.frame().and_then(|f| pages::veh(&f).map(|v| v.class_name.clone()));
@@ -1167,8 +1172,15 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Feeds the crash monitor and its curves.
+    /// Feeds the crash monitor and its curves, with every frame once. `logic` comes with the last frame again
+    /// and again: fed each time, a stream that stalled passed for fresh values that do not change, which is
+    /// how a server looks that hangs.
     fn watch(&mut self, frame: Option<&Frame>, now: f64) {
+        let seq = frame.and_then(|f| f.header.as_ref()).map(|h| h.sequence);
+        if seq.is_some() && seq == self.watched {
+            return;
+        }
+        self.watched = seq;
         let game = frame.and_then(|f| f.game.as_ref());
         let in_game = game.is_some_and(|g| g.state() == GameState::InGame);
         self.monitor.update(game.and_then(|g| g.debug.as_ref()), in_game, now);
@@ -1650,11 +1662,11 @@ impl App {
         if let Some(mut old) = state.shown.take().filter(|o| switched || o.page != page) {
             let nr = |p: PageId| pages.iter().position(|x| *x == p);
             state.turn = Some(if switched {
-                Turn { at: now + (i as f32 * REBOOT_STAGGER) as f64, rect, leaf: old.shapes, under: None }
+                Turn { at: now + (i as f32 * REBOOT_STAGGER) as f64, rect, leaf: old.shapes.into(), under: None }
             } else if nr(page) < nr(old.page) {
-                Turn { at: now, rect: area, leaf: new.shapes[new.body..].to_vec(), under: Some(old.shapes.split_off(old.body)) }
+                Turn { at: now, rect: area, leaf: new.shapes[new.body..].to_vec().into(), under: Some(old.shapes.split_off(old.body)) }
             } else {
-                Turn { at: now, rect: area, leaf: old.shapes.split_off(old.body), under: None }
+                Turn { at: now, rect: area, leaf: old.shapes.split_off(old.body).into(), under: None }
             });
         }
         state.shown = Some(new);
@@ -1662,8 +1674,9 @@ impl App {
 
     /// The leaf over panel `i` while its page turns. The new page below already takes presses.
     fn turn_page(&mut self, ui: &Ui, i: usize, th: &Theme, now: f64) {
-        let Some(t) = &self.panels[i].turn else { return };
-        let k = ((now - t.at) / self.skin.turn_time()) as f32;
+        let time = self.skin.turn_time();
+        let Some(t) = &mut self.panels[i].turn else { return };
+        let k = ((now - t.at) / time) as f32;
         if k >= 1.0 {
             self.panels[i].turn = None;
             return;
@@ -1673,7 +1686,7 @@ impl App {
             skin::leaf::lay(ui.painter(), t.rect, old, th.bg);
             k = 1.0 - k;
         }
-        skin::leaf::turn(ui.painter(), t.rect, &t.leaf, k, th.bg, th.text);
+        skin::leaf::turn(ui.painter(), t.rect, &mut t.leaf, k, th.bg, th.text);
         ui.ctx().request_repaint();
     }
 
@@ -2105,6 +2118,27 @@ mod tests {
         let _ = rig.ctx.run_logic(&input, |ctx| rig.app.logic(ctx, &mut eframe::Frame::_new_kittest()));
         assert!(rig.app.monitor.health(100.0).is_some(), "the monitor saw nothing");
         assert!(wakes.try_iter().any(|d| d.as_secs_f32() <= 0.5), "nothing runs `logic` again");
+    }
+
+    /// A stream that stalls leaves its last frame behind. Its values are old, not those of a server that hangs:
+    /// fed to the monitor again with every run of `logic`, they passed for fresh ones that do not change.
+    #[test]
+    fn a_stream_that_stalls_is_no_server_crash() {
+        let mut rig = looks::Rig::new(vec2(400.0, 600.0));
+        let mut frame = rig.sim.frame();
+        let health = |app: &App, at: f64| app.monitor.health(at).map(|h| h.level);
+        // `logic` comes with the last frame twice a second
+        for half in 0..80 {
+            rig.app.watch(Some(&frame), half as f64 * 0.5);
+        }
+        assert!(health(&rig.app, 0.5).is_some(), "the demo tells its server's values");
+        assert_eq!(health(&rig.app, 40.0), None, "old values are nothing to judge");
+        // the stream runs on and the server's values stand still: that one hangs
+        for half in 80..130 {
+            frame.header.as_mut().unwrap().sequence += 1;
+            rig.app.watch(Some(&frame), half as f64 * 0.5);
+        }
+        assert_eq!(health(&rig.app, 65.0), Some(Level::Critical));
     }
 
     #[test]

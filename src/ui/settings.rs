@@ -74,7 +74,7 @@ fn action(ui: &mut Ui, th: &Theme, text: &str, w: f32, strong: bool, danger: boo
     let lift = if resp.hovered() { 0.1 } else { 0.0 } + 0.2 * press;
     let edge = Stroke::new(1.0, if danger { fill } else { th.primary.gamma_multiply(if ui.is_enabled() { 1.0 } else { 0.3 }) });
     ui.painter().add(Shape::convex_polygon(outline(r, th.corner), fill.lerp_to_gamma(th.primary, lift), edge));
-    text_in(ui.painter(), r.center(), egui::Align2::CENTER_CENTER, &text, 17.0, w - 20.0, FontId::proportional, ink);
+    text_in(ui.painter(), r.center(), egui::Align2::CENTER_CENTER, &text, 17.0, w - 20.0, crate::paint::font, ink);
     resp
 }
 

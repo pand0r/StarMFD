@@ -32,9 +32,15 @@ const RETRY_AFTER: Duration = Duration::from_secs(1);
 /// The desktop app sends at least every 250 ms; silence means the socket died unnoticed
 /// (an iPad waking from standby keeps a dead socket open). Counts from the dial too, so one that never opens is retried.
 const SILENT_AFTER: Duration = Duration::from_secs(3);
+/// ... but the first update after the socket opened brings the catalogue and the ship's model, up to a megabyte.
+/// A weak Wi-Fi needs longer for it, and nothing tells that it is on its way: the socket was given up and dialled
+/// anew, without an end (up to 0.5.2; the desktop app gives it the same time, `web::PER_BYTE`).
+const FIRST_AFTER: Duration = Duration::from_secs(15);
 
 struct State {
     ws: Option<(WsSender, WsReceiver)>,
+    /// The socket is open; until then silence means that it never will be.
+    open: bool,
     last_msg: Instant,
     /// When the socket went down, for the retry.
     down_since: Option<Instant>,
@@ -90,6 +96,7 @@ impl Session {
             ctx: ctx.clone(),
             state: RefCell::new(State {
                 ws: None,
+                open: false,
                 last_msg: Instant::now(),
                 down_since: None,
                 update: None,
@@ -104,7 +111,7 @@ impl Session {
     fn dial(&self) {
         let ctx = self.ctx.clone();
         let mut st = self.state.borrow_mut();
-        st.last_msg = Instant::now();
+        (st.open, st.last_msg) = (false, Instant::now());
         st.ws = ewebsock::connect_with_wakeup(ws_url(), ewebsock::Options::default(), move || ctx.request_repaint()).ok();
         st.down_since = st.ws.is_none().then(Instant::now);
     }
@@ -116,7 +123,7 @@ impl Session {
             let mut st = self.state.borrow_mut();
             while let Some(event) = st.ws.as_ref().and_then(|(_, rx)| rx.try_recv()) {
                 match event {
-                    WsEvent::Opened => {}
+                    WsEvent::Opened => (st.open, st.last_msg) = (true, Instant::now()),
                     WsEvent::Message(WsMessage::Binary(bytes)) => {
                         if let Ok(mut u) = Update::decode(bytes.as_slice()) {
                             st.last_msg = Instant::now();
@@ -146,7 +153,8 @@ impl Session {
                     WsEvent::Error(_) | WsEvent::Closed => st.ws = None,
                 }
             }
-            if st.ws.is_some() && st.last_msg.elapsed() > SILENT_AFTER {
+            let patience = if st.open && st.update.is_none() { FIRST_AFTER } else { SILENT_AFTER };
+            if st.ws.is_some() && st.last_msg.elapsed() > patience {
                 st.ws = None;
             }
             if st.ws.is_none() {

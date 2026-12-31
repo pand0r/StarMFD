@@ -10,6 +10,9 @@ use crate::demo::Sim;
 use crate::proto::v1::{ActorCrewRole, ActorOperatorMode};
 use crate::skin::SKINS;
 
+/// Changes every frame before the app gets it.
+type Tweak = Box<dyn Fn(&mut Frame)>;
+
 /// The app without a window: feeds it frames of a simulator of its own at a fixed clock.
 pub struct Rig {
     pub app: App,
@@ -29,6 +32,9 @@ pub struct Rig {
     pad: Option<bool>,
     /// The start page in this state of the connection instead of the app.
     wait: Option<ConnectionStatus>,
+    tweak: Option<Tweak>,
+    /// The largest texture the graphics card takes, else egui's guess (2048).
+    side: Option<usize>,
     stats: stats::Stats,
     textures: HashMap<TextureId, ([usize; 2], Vec<Color32>)>,
 }
@@ -38,7 +44,7 @@ impl Rig {
         let ctx = egui::Context::default();
         let opts = Options { app_name: "test".into(), demo: true, fullscreen: false, headless: false };
         let app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), opts);
-        Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, helmet: None, pad: None, wait: None, stats: Default::default(), textures: HashMap::new() }
+        Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, helmet: None, pad: None, wait: None, tweak: None, side: None, stats: Default::default(), textures: HashMap::new() }
     }
 
     fn dressed(size: Vec2, skin: &'static dyn Skin, scenario: Scenario, maker: &str) -> Self {
@@ -85,18 +91,25 @@ impl Rig {
         if self.stall {
             f.force_feedback.get_or_insert_default().stick_shaker = 0.5;
         }
+        if let Some(tweak) = &self.tweak {
+            tweak(&mut f);
+        }
         f
     }
 
     /// One frame, 50 ms after the last one; returns what it painted.
     pub fn step(&mut self, events: Vec<egui::Event>) -> Vec<ClippedShape> {
         self.t += 0.05;
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             time: Some(self.t),
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), self.size)),
+            max_texture_side: self.side,
             events,
             ..Default::default()
         };
+        // a real window tells that it is none: without it the app would ask for one in every frame, and with
+        // that for the next picture at once
+        input.viewports.entry(input.viewport_id).or_default().fullscreen = Some(false);
         let mut out = self.ctx.clone().run_ui(input, |ui| {
             let frame = self.frame();
             self.app.watch(Some(&frame), self.t);
@@ -1115,6 +1128,200 @@ fn a_tap_within_one_frame_counts() {
     rig.step(vec![]);
     let sent = tap(&mut rig, Primary);
     assert_eq!(sent, Some(rig.t));
+}
+
+/// A press whose tile vanished under the finger is gone for good. It fired when the tile came back in a frame
+/// with any release in it, like the tap that closes the settings: cargo was thrown away without a press.
+#[test]
+fn a_press_left_on_a_tile_that_vanished_never_fires() {
+    let mut rig = Rig::dressed(vec2(600.0, 900.0), SKINS[0], Scenario::Mining, "");
+    rig.settle();
+    let sent = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<(f64, Option<String>)>(crate::tiles::ack_id(pages::HOLD_TO_SEND[0]))).filter(|s| s.1.is_none()).map(|s| s.0);
+    let gear = |rig: &mut Rig| {
+        let at = rig.find("⚙");
+        rig.press(at, true);
+        rig.press(at, false);
+    };
+    // the finger is down when the situation changes, and goes up where the tile no longer is
+    let at = rig.find("Jettison volatile cargo");
+    rig.press(at, true);
+    rig.step(vec![]);
+    rig.sim.scenario = Scenario::OnFoot;
+    rig.settle();
+    rig.press(at, false);
+    // the settings open, the player sits down to mine again meanwhile, and the same button closes them:
+    // that frame draws the tile again and has a release in it
+    gear(&mut rig);
+    rig.step(vec![]);
+    assert!(rig.app.show_settings);
+    rig.sim.scenario = Scenario::Mining;
+    rig.settle();
+    gear(&mut rig);
+    assert!(!rig.app.show_settings);
+    assert_eq!(sent(&rig), None, "the old press fired");
+    // held in place for a second it still fires, on the release
+    rig.settle();
+    let at = rig.find("Jettison volatile cargo");
+    rig.press(at, true);
+    (0..22).for_each(|_| drop(rig.step(vec![])));
+    assert_eq!(sent(&rig), None, "not before the finger is up");
+    rig.press(at, false);
+    assert_eq!(sent(&rig), Some(rig.t));
+}
+
+/// A press makes the icon of its tile sink, which must be no new picture of it for every step: egui renders
+/// each size from the SVG, and the newer skins went through a handful of them for one tap.
+#[test]
+fn a_press_renders_no_icon_anew() {
+    in_every_skin(|_, skin| {
+        let mut rig = Rig::dressed(vec2(600.0, 900.0), skin, Scenario::OnFoot, "");
+        rig.settle();
+        let at = rig.find("mobiglas");
+        // every texture that was ever made is in here
+        let before = rig.textures.len();
+        rig.press(at, true);
+        (0..6).for_each(|_| drop(rig.step(vec![])));
+        rig.press(at, false);
+        (0..6).for_each(|_| drop(rig.step(vec![])));
+        let new = rig.textures.len() - before;
+        if new > 0 { vec![format!("{}: {new} new pictures for one press", skin.id())] } else { Vec::new() }
+    });
+}
+
+/// While the gear moves every picture of the ship is a new one, in a texture one before it had. One of its own
+/// size: two pictures of different sizes took each other's, and both were made anew in every frame.
+#[test]
+fn ship_pictures_keep_their_textures_while_the_gear_moves() {
+    in_every_skin(|_, skin| {
+        let mut bad = Vec::new();
+        for size in [vec2(1600.0, 760.0), vec2(1024.0, 768.0), vec2(768.0, 1024.0)] {
+            let mut rig = Rig::dressed(size, skin, Scenario::Pilot, "Aegis");
+            rig.settle();
+            rig.sim.apply("v_toggle_landing_system");
+            // without the font atlas, which grows
+            let sizes = |rig: &Rig| rig.textures.iter().filter(|t| *t.0 != TextureId::default()).map(|(id, t)| (*id, t.0)).collect::<HashMap<_, _>>();
+            let mut before = sizes(&rig);
+            for _ in 0..40 {
+                rig.step(vec![]);
+                let now = sizes(&rig);
+                let other = now.iter().filter(|(id, size)| before.get(*id).is_some_and(|b| b != *size)).count();
+                if other > 0 {
+                    bad.push(format!("{} {size:?}: {other} pictures took a texture of another size", skin.id()));
+                    break;
+                }
+                before = now;
+            }
+        }
+        bad
+    });
+}
+
+/// At rest no skin asks for more pictures than the pulse curve needs, 30 a second. Four of them asked for the
+/// next one at once: the whole window was drawn as often as the screen could.
+#[test]
+fn a_page_at_rest_is_not_drawn_at_the_screens_rate() {
+    in_every_skin(|_, skin| {
+        let mut bad = Vec::new();
+        for scenario in [Scenario::OnFoot, Scenario::Eva, Scenario::Pilot] {
+            let mut rig = Rig::dressed(vec2(1024.0, 768.0), skin, scenario, "Aegis");
+            rig.settle();
+            rig.settle();
+            let (tx, asked) = std::sync::mpsc::channel();
+            rig.ctx.set_request_repaint_callback(move |i| {
+                let _ = tx.send(i.delay);
+            });
+            rig.step(vec![]);
+            let soonest = asked.try_iter().min();
+            if soonest.is_some_and(|d| d < std::time::Duration::from_millis(30)) {
+                bad.push(format!("{} {}: asks for the next picture after {soonest:?}", skin.id(), scenario.label()));
+            }
+        }
+        bad
+    });
+}
+
+/// Names from the game are no words of ours: in German a ship called "Pulse" read "Puls", like the curve of the
+/// heart. What the game calls its ships, places and contracts stays as it is.
+#[test]
+fn names_from_the_game_are_not_translated() {
+    let mut rig = Rig::dressed(vec2(1600.0, 760.0), SKINS[0], Scenario::Pilot, "Mirai");
+    i18n::set_german(true);
+    rig.tweak = Some(Box::new(|f| {
+        if let Some(v) = f.vehicle.as_mut().and_then(|v| v.state.as_mut()) {
+            (v.name, v.manufacturer) = ("Mirai Pulse".into(), "Mirai".into());
+        }
+    }));
+    let shapes = rig.settle();
+    let words: Vec<String> = texts(&shapes).iter().map(|t| t.1.galley.text().to_lowercase()).collect();
+    assert!(words.iter().any(|w| w == "pulse") && !words.iter().any(|w| w == "puls"), "{words:?}");
+    i18n::set_german(false);
+}
+
+/// A key that waits or starts up has stripes that run, also the first time: `since` is endless for a value that
+/// never changed and for a plain key, and the stripes that went by it were none at all.
+#[test]
+fn a_busy_key_has_its_stripes_from_the_first_time() {
+    fn filled(s: &Shape, ink: Color32) -> usize {
+        match s {
+            Shape::Vec(v) => v.iter().map(|s| filled(s, ink)).sum(),
+            Shape::Path(p) => (p.fill == ink) as usize,
+            _ => 0,
+        }
+    }
+    for (id, ink) in [("manual", Color32::WHITE.gamma_multiply(0.35)), ("livery", Color32::BLACK.gamma_multiply(0.1))] {
+        let mut rig = Rig::dressed(vec2(600.0, 900.0), skin::by_id(id), Scenario::Pilot, "Aegis");
+        rig.settle();
+        // the ship runs: the start button shuts it down, which takes a moment
+        let at = rig.find("Power off");
+        rig.press(at, true);
+        let shapes = rig.press(at, false);
+        let stripes: usize = shapes.iter().map(|s| filled(&s.shape, ink)).sum();
+        assert!(stripes > 3, "{id}: {stripes} stripes on the key that shuts down");
+    }
+}
+
+/// A window that changes its size must not fill the font texture: egui keeps the glyphs of every size it ever
+/// laid out. With type sizes in steps there are only so many (`paint::step`). Before, one drag of the window's
+/// corner left 34 to 268 MB behind, and as much again on the graphics card.
+#[test]
+fn dragging_the_window_does_not_fill_the_font_texture() {
+    in_every_skin(|_, skin| {
+        let mut rig = Rig::dressed(vec2(1000.0, 600.0), skin, Scenario::Pilot, "Aegis");
+        // as wide as a graphics card takes it: what grows is the height
+        rig.side = Some(8192);
+        rig.settle();
+        // the corner out and back, two seconds each way and no size twice
+        for (i, back) in (0..120).map(|i| (i, 0.0)).chain((0..120).rev().map(|i| (i, 1.0))) {
+            rig.size = vec2(1000.0 + 5.0 * i as f32 + 2.0 * back, 600.0 + 3.0 * i as f32 + back);
+            rig.step(vec![]);
+        }
+        let rows = rig.textures[&TextureId::default()].0[1];
+        // the Livery sets type of some hundred points
+        let most = if skin.id() == "livery" { 4096 } else { 1024 };
+        let mb = rows * 8192 * 4 / 1_000_000;
+        if rows > most { vec![format!("{}: the font texture has {rows} rows of 8192 pixels, {mb} MB", skin.id())] } else { Vec::new() }
+    });
+}
+
+/// The game's mark for "none" is f32::MAX (seen for RADAR). A reading of that kind must hang no skin: the tape
+/// of the Glass cockpit counted its ticks up to it, which a release build never finishes.
+#[test]
+fn a_reading_beyond_any_scale_hangs_nothing() {
+    in_every_skin(|_, skin| {
+        for value in [f32::MAX, f32::INFINITY, f32::MIN, f32::NAN, 1e12] {
+            for scenario in [Scenario::Pilot, Scenario::Space, Scenario::Ground] {
+                let mut rig = Rig::dressed(vec2(1024.0, 768.0), skin, scenario, "Aegis");
+                rig.tweak = Some(Box::new(move |f| {
+                    let flight = f.vehicle.as_mut().and_then(|v| v.state.as_mut()).and_then(|s| s.flight.as_mut());
+                    if let Some(i) = flight.and_then(|f| f.instruments.as_mut()) {
+                        (i.speed, i.altitude, i.radar_altitude, i.vertical_speed_indicator) = (value, Some(value), value, value);
+                    }
+                }));
+                rig.settle();
+            }
+        }
+        Vec::new()
+    });
 }
 
 /// Takes away the texts below the last `word`: a warning covers them.

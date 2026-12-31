@@ -808,7 +808,8 @@ fn push_button(p: &Painter, t: &TileView, th: &Theme) {
     let face = rad * (0.76 - 0.02 * t.press);
     p.circle_filled(c, face, rgb(if t.hovered { 0x2A3033 } else { 0x23292B }));
     arc(p, c, face * 0.97, 190.0, 350.0, Stroke::new(2.0, Color32::WHITE.gamma_multiply(0.2 * (1.0 - t.press))));
-    t.paint_icon(p, Rect::from_center_size(c, Vec2::splat((face * 0.95).round())), th.accent, Color32::WHITE);
+    // of the cap at rest: the icon sinks with it by itself
+    t.paint_icon(p, Rect::from_center_size(c, Vec2::splat((rad * 0.76 * 0.95).round())), 0.02 / 0.76, th.accent, Color32::WHITE);
     let ink = Ink { label: th.text, value: th.text, icon: th.accent, glow: th.accent };
     let (label, col) = button_text(t, &ink, th);
     text_in(p, pos2(r.center().x, r.bottom() - 18.0), Align2::CENTER_CENTER, &label, 24.0, r.width() - 12.0, display, col);
@@ -881,7 +882,7 @@ fn quantum(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
     let top = cap(p, Rect::from_min_max(pos2(r.right() - side, r.top()), r.max), t.press, t.hovered);
     let at = Rect::from_center_size(top.center() - vec2(0.0, 7.0), Vec2::splat((top.height() * 0.46).round()));
     if t.icon.is_some() {
-        t.paint_icon(p, at, th.accent, Color32::WHITE);
+        t.paint_icon(p, at, 0.0, th.accent, Color32::WHITE);
     }
     text_in(p, pos2(top.center().x, top.bottom() - 10.0), Align2::CENTER_CENTER, tr("Quantum"), 13.0, top.width() - 8.0, font, LETTER);
 
@@ -1294,7 +1295,7 @@ fn scope(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         p.circle_filled(last, 3.2, Color32::WHITE);
         dots(p, w.min + vec2(14.0, 6.0 + size * 0.5), Align2::LEFT_CENTER, &format!("{:.0}", pulse.bpm), size, w.width() * 0.4, col);
         p.text(pos2(w.right() - 14.0, w.top() + 16.0), Align2::RIGHT_CENTER, tr("Pulse, bpm"), font(13.5), LETTER);
-        p.ctx().request_repaint();
+        crate::paint::scrolling(p);
     }
     if low && !vitals.is_empty() {
         let w = glass(p, Rect::from_min_max(pos2(split + 8.0, r.top() + 5.0), r.max - vec2(5.0, 5.0)), 10.0).shrink2(vec2(11.0, 6.0));

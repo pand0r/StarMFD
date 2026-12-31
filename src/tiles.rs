@@ -185,10 +185,15 @@ impl TileView {
         self.icon = Some(icons::helmet());
     }
 
-    /// The icon in its current state (`Motion`).
-    pub fn paint_icon(&self, p: &Painter, r: Rect, tint: Color32, glow: Color32) {
+    /// The icon in its current state (`Motion`), smaller by `sink` of its size while the tile is pressed. It is
+    /// rasterised for `r` whatever the press: every size is a picture of its own that egui renders from the
+    /// SVG, and a tap in the newer skins went through a handful of them, down and up again.
+    pub fn paint_icon(&self, p: &Painter, r: Rect, sink: f32, tint: Color32, glow: Color32) {
         // whole pixels keep a resting icon sharp
-        let sharp = r.round_to_pixels(p.ctx().pixels_per_point());
+        let rest = r.round_to_pixels(p.ctx().pixels_per_point());
+        let (size, whole, k) = (rest.size(), r.size(), 1.0 - sink * self.press);
+        let sunk = |r: Rect| if k == 1.0 { r } else { Rect::from_center_size(r.center(), r.size() * k) };
+        let (r, sharp) = (sunk(r), sunk(rest));
         if let Some(v) = self.ring {
             let width = r.width() * 0.13;
             let rad = (r.width().min(r.height()) - width) / 2.0;
@@ -199,17 +204,17 @@ impl TileView {
         match self.motion {
             Some((Motion::Gear, up)) => {
                 let (wheel, arrow) = icons::landing_gear();
-                icon(p, wheel, sharp.size(), sharp, tint);
+                icon(p, wheel, size, sharp, tint);
                 // the arrow's centre in the 64 × 64 icon grid
                 let pivot = r.min + r.size() * vec2(53.1 / 64.0, 38.55 / 64.0);
-                icon_turned(p, arrow, r, tint, std::f32::consts::PI * ease(up), pivot);
+                icon_turned(p, arrow, whole, r, tint, std::f32::consts::PI * ease(up), pivot);
             }
             Some((Motion::Doors, open)) => {
                 let [frame, left, right] = icons::doors();
-                icon(p, frame, sharp.size(), sharp, tint);
+                icon(p, frame, size, sharp, tint);
                 let slide = vec2(sharp.width() * 3.0 / 32.0 * ease(open), 0.0);
-                icon(p, left, sharp.size(), sharp.translate(-slide), tint);
-                icon(p, right, sharp.size(), sharp.translate(slide), tint);
+                icon(p, left, size, sharp.translate(-slide), tint);
+                icon(p, right, size, sharp.translate(slide), tint);
             }
             Some((Motion::Lamp, lit)) => {
                 let (glass, light) = icons::lamp();
@@ -217,28 +222,28 @@ impl TileView {
                 if luminance(glow) > 0.2 {
                     shine(p, r.min + r.size() * vec2(0.5, 0.38), r.width() * 0.75, glow.gamma_multiply(0.4 * lit));
                 }
-                icon(p, glass, sharp.size(), sharp, tint);
-                icon(p, light, sharp.size(), sharp, tint.gamma_multiply(lit));
+                icon(p, glass, size, sharp, tint);
+                icon(p, light, size, sharp, tint.gamma_multiply(lit));
             }
             Some((Motion::Ports, off)) => {
                 let [ship, left, right] = icons::ports();
                 let by = sharp.size() * vec2(6.0, 7.0) / 64.0 * ease(off);
-                icon(p, ship, sharp.size(), sharp, tint);
-                icon(p, left, sharp.size(), sharp.translate(vec2(-by.x, by.y)), tint);
-                icon(p, right, sharp.size(), sharp.translate(by), tint);
+                icon(p, ship, size, sharp, tint);
+                icon(p, left, size, sharp.translate(vec2(-by.x, by.y)), tint);
+                icon(p, right, size, sharp.translate(by), tint);
             }
             Some((Motion::Wipe, way)) => {
                 let step = (way * (icons::WIPES - 1) as f32).round() as usize;
-                icon(p, icons::wipe(step), sharp.size(), sharp, tint);
+                icon(p, icons::wipe(step), size, sharp, tint);
             }
             Some((Motion::Lock, shut)) => {
                 let (body, shackle) = icons::lock();
-                icon(p, body, sharp.size(), sharp, tint);
-                icon(p, shackle, sharp.size(), sharp.translate(vec2(0.0, sharp.height() * 5.0 / 64.0 * ease(shut))), tint);
+                icon(p, body, size, sharp, tint);
+                icon(p, shackle, size, sharp.translate(vec2(0.0, sharp.height() * 5.0 / 64.0 * ease(shut))), tint);
             }
             None => {
                 if let Some(src) = &self.icon {
-                    icon(p, src.clone(), sharp.size(), sharp, tint);
+                    icon(p, src.clone(), size, sharp, tint);
                 }
             }
         }
@@ -279,30 +284,26 @@ fn wiped(secs: f32) -> f32 {
 /// How long a hold-to-send tile (`pages::HOLD_TO_SEND`) must be held.
 const CONFIRM_MS: u32 = 1_000;
 
-/// What a released press sends: `None` nothing, else the trigger with its hold. A tap on a holdable
-/// action is a short hold, not a zero-length press: the game steps e.g. the speed limiter only while
-/// the action is held, so a bare tap did nothing on touch. `confirm` actions need `CONFIRM_MS`.
-fn press(holdable: bool, confirm: bool, held_ms: u32, clicked: bool) -> Option<Option<u32>> {
+/// What a press released on its tile sends: `None` nothing, else the trigger with its hold. A tap on a
+/// holdable action is a short hold, not a zero-length press: the game steps e.g. the speed limiter only
+/// while the action is held, so a bare tap did nothing on touch. `confirm` actions need `CONFIRM_MS`.
+fn press(holdable: bool, confirm: bool, held_ms: u32) -> Option<Option<u32>> {
     let hold = holdable.then_some(held_ms.clamp(TAP_MS, 10_000));
-    if confirm {
-        return (held_ms >= CONFIRM_MS).then_some(hold);
-    }
-    (clicked || hold.is_some_and(|ms| ms >= 250)).then_some(hold)
+    (!confirm || held_ms >= CONFIRM_MS).then_some(hold)
 }
 
 pub fn is_emote(action: &str) -> bool {
     action.starts_with("emote_")
 }
 
-/// A long press on an emote stars it instead of sending it. Only a press that stayed in place
-/// counts (`clicked`): a drag that scrolls the page must not star the tile it began on.
-fn stars(action: &str, held_ms: u32, clicked: bool) -> bool {
-    is_emote(action) && clicked && held_ms >= CONFIRM_MS
+/// A long press on an emote stars it instead of sending it.
+fn stars(action: &str, held_ms: u32) -> bool {
+    is_emote(action) && held_ms >= CONFIRM_MS
 }
 
 /// A long press on the helmet takes it into the hand, a tap hangs it on the armour. Told apart by the hold.
-fn in_hand(action: &str, held_ms: u32, clicked: bool) -> bool {
-    action == pages::HELMET && clicked && held_ms >= CONFIRM_MS
+fn in_hand(action: &str, held_ms: u32) -> bool {
+    action == pages::HELMET && held_ms >= CONFIRM_MS
 }
 
 /// Favourites first, in the order they were starred; the rest keeps its order.
@@ -432,28 +433,28 @@ impl Deck {
         }
         if let Some(started) = started.filter(|_| !pressed) {
             ui.data_mut(|d| d.remove::<f64>(key));
-            // Only a release now counts. A press left over from when the tile vanished mid-press
-            // (page switch, iPad offline) would otherwise fire on its own when the tile returns.
+            // Only the release of this very press counts, which egui tells as a click of the tile: it stayed in
+            // place, and it is no right click (that opens the favourites menu of an emote). That some button
+            // went up is not enough: a press left over from when the tile vanished mid-press (page switch, iPad
+            // offline) fired when the tile came back in a frame with any release in it, like the tap that
+            // closes the settings (found on 2026-12-30).
             // ... and not the one that ends a flick to the next page.
-            // ... and not a right click: that opens the favourites menu of an emote.
-            let right = ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
-            if ui.input(|i| i.pointer.any_released()) && self.flick_at != now && !right {
+            if resp.clicked() && self.flick_at != now {
                 let held_ms = ((now - started) * 1000.0) as u32;
-                if stars(name, held_ms, resp.clicked()) {
+                if stars(name, held_ms) {
                     self.toggle_fav(ui, name, now);
                     return false;
                 }
                 let confirm = pages::HOLD_TO_SEND.contains(&name);
-                let holdable = holdable || self.helmet_key && in_hand(name, held_ms, resp.clicked());
-                match press(holdable, confirm, held_ms, resp.clicked()) {
+                let holdable = holdable || self.helmet_key && in_hand(name, held_ms);
+                match press(holdable, confirm, held_ms) {
                     Some(hold) => {
                         session.trigger(name, hold);
                         ui.data_mut(|d| d.insert_temp(ack_id(name), (now, None::<String>)));
                         return true;
                     }
                     // a tap on a hold-to-send tile says how to use it
-                    None if confirm && resp.clicked() => answered(ui.ctx(), name, "HOLD", now),
-                    None => {}
+                    None => answered(ui.ctx(), name, "HOLD", now),
                 }
             }
         }
@@ -520,7 +521,8 @@ impl Deck {
         let ctx = ui.ctx().clone();
         // switch state (with in-between), "game still switching" flag, value text
         let (state, moving, value): (Option<Switch>, bool, String) = match t.kind {
-            Kind::Text(read) => (None, false, read(f).map_or_else(|| "—".into(), |v| tr(&v).to_string())),
+            // as it comes: readings, and names from the game, which are no words of ours ("Pulse" is a ship too)
+            Kind::Text(read) => (None, false, read(f).unwrap_or_else(|| "—".into())),
             Kind::Flag(read) => {
                 let s = read(f).map(Switch::from);
                 (s, false, switch_text(s, t.words))
@@ -585,16 +587,23 @@ impl Deck {
         // value change: remember the old text for the cross-fade and the light pulse
         let discrete = switchy || matches!(t.kind, Kind::Mode(_) | Kind::Ignition(_));
         let key = id.with("value");
-        let (old, changed) = ctx.data_mut(|d| {
-            let (prev, cur, at) = d.get_temp::<(String, String, f64)>(key).unwrap_or((String::new(), value.clone(), f64::NEG_INFINITY));
-            if cur != value {
-                d.insert_temp(key, (cur.clone(), value.clone(), now));
-                (cur, now)
-            } else {
-                d.insert_temp(key, (prev.clone(), cur, at));
-                (prev, at)
-            }
-        });
+        // ... of discrete values only: a reading is another one in every frame and has neither
+        let (old, changed) = if discrete {
+            ctx.data_mut(|d| match d.get_temp::<(String, String, f64)>(key) {
+                Some((prev, cur, at)) if cur == value => (prev, at),
+                Some((_, cur, _)) => {
+                    d.insert_temp(key, (cur.clone(), value.clone(), now));
+                    (cur, now)
+                }
+                // seen for the first time: nothing has changed yet
+                None => {
+                    d.insert_temp(key, (String::new(), value.clone(), f64::NEG_INFINITY));
+                    (String::new(), f64::NEG_INFINITY)
+                }
+            })
+        } else {
+            (String::new(), f64::NEG_INFINITY)
+        };
         let since = if discrete { (now - changed) as f32 } else { f32::INFINITY };
         // touch ripple from where the tile was pressed
         let ripple = ui
@@ -686,13 +695,10 @@ mod tests {
 
     #[test]
     fn tap_on_holdable_action_is_a_short_hold() {
-        assert_eq!(press(true, false, 30, true), Some(Some(TAP_MS)));
-        assert_eq!(press(true, false, 600, false), Some(Some(600)));
-        assert_eq!(press(true, false, 60_000, false), Some(Some(10_000)));
-        assert_eq!(press(false, false, 30, true), Some(None));
-        // finger slid off the tile before release
-        assert_eq!(press(true, false, 30, false), None);
-        assert_eq!(press(false, false, 600, false), None);
+        assert_eq!(press(true, false, 30), Some(Some(TAP_MS)));
+        assert_eq!(press(true, false, 600), Some(Some(600)));
+        assert_eq!(press(true, false, 60_000), Some(Some(10_000)));
+        assert_eq!(press(false, false, 30), Some(None));
     }
 
     #[test]
@@ -722,14 +728,13 @@ mod tests {
 
     #[test]
     fn a_long_press_stars_an_emote_and_favourites_lead() {
-        assert!(stars("emote_wave", CONFIRM_MS, true));
-        assert!(!stars("emote_wave", CONFIRM_MS - 1, true));
-        assert!(!stars("emote_wave", 3_000, false), "a scroll drag");
-        assert!(!stars("mobiglas", 3_000, true));
+        assert!(stars("emote_wave", CONFIRM_MS));
+        assert!(!stars("emote_wave", CONFIRM_MS - 1));
+        assert!(!stars("mobiglas", 3_000));
         assert_eq!(ack_label("FAV"), ("Favourite", true));
         // the helmet has a second action there too
-        assert!(in_hand(pages::HELMET, CONFIRM_MS, true) && !in_hand(pages::HELMET, CONFIRM_MS - 1, true));
-        assert!(!in_hand(pages::HELMET, 3_000, false) && !in_hand("mobiglas", 3_000, true));
+        assert!(in_hand(pages::HELMET, CONFIRM_MS) && !in_hand(pages::HELMET, CONFIRM_MS - 1));
+        assert!(!in_hand("mobiglas", 3_000));
 
         let mut tiles = pages::tiles(PageId::Social);
         let first = tiles[0].action;
@@ -751,10 +756,10 @@ mod tests {
 
     #[test]
     fn hold_to_send_ignores_taps() {
-        assert_eq!(press(false, true, 300, true), None);
-        assert_eq!(press(false, true, CONFIRM_MS - 1, false), None);
-        assert_eq!(press(false, true, CONFIRM_MS, false), Some(None));
-        assert_eq!(press(true, true, 1_500, false), Some(Some(1_500)));
+        assert_eq!(press(false, true, 300), None);
+        assert_eq!(press(false, true, CONFIRM_MS - 1), None);
+        assert_eq!(press(false, true, CONFIRM_MS), Some(None));
+        assert_eq!(press(true, true, 1_500), Some(Some(1_500)));
         assert_eq!(ack_label("HOLD"), ("Hold 1 s", false));
     }
 }

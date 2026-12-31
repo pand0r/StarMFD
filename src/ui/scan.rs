@@ -249,7 +249,7 @@ impl App {
         for (k, (tool, label)) in [(Tool::Signature, "Signature scanner"), (Tool::Finder, "Find materials")].into_iter().enumerate() {
             let r = Rect::from_min_size(row.min + vec2(k as f32 * (w + gap), 0.0), vec2(w, ROW_H));
             let (tapped, ink) = self.scan_plate(ui, th, r, ui.scope_id().with(label), false, tr(label));
-            text_in(ui.painter(), r.center(), Align2::CENTER_CENTER, &th.word(tr(label)), self.skin.type_size() + 4.0, w - 20.0, FontId::proportional, ink);
+            text_in(ui.painter(), r.center(), Align2::CENTER_CENTER, &th.word(tr(label)), self.skin.type_size() + 4.0, w - 20.0, crate::paint::font, ink);
             if tapped {
                 acts.push(Act::Show(Some(tool)));
             }
@@ -282,12 +282,12 @@ impl App {
             off.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}: {}", tr("Unpin"), tr(what))));
             cross(ui.painter(), off_r.center(), 5.5, ink);
             let left = body.left() + 10.0;
-            text_in(ui.painter(), pos2(left, r.top() + ROW_H * 0.32), Align2::LEFT_CENTER, tr(what), size, body.width() - 12.0, FontId::proportional, ink);
+            text_in(ui.painter(), pos2(left, r.top() + ROW_H * 0.32), Align2::LEFT_CENTER, tr(what), size, body.width() - 12.0, crate::paint::font, ink);
             let numbers = match s {
                 Some(s) => ladder(s, what, if w < 170.0 { 2 } else { 3 }).iter().map(u32::to_string).collect::<Vec<_>>().join(" · "),
                 None => source(what),
             };
-            text_in(ui.painter(), pos2(left, r.top() + ROW_H * 0.7), Align2::LEFT_CENTER, &numbers, size, body.width() - 12.0, FontId::proportional, ink);
+            text_in(ui.painter(), pos2(left, r.top() + ROW_H * 0.7), Align2::LEFT_CENTER, &numbers, size, body.width() - 12.0, crate::paint::font, ink);
             if off.clicked() {
                 acts.push(Act::Pin(what));
             } else if tapped {
@@ -449,7 +449,7 @@ impl App {
                 "By hand" => "Hand",
                 m => m,
             });
-            text_in(ui.painter(), r.center(), Align2::CENTER_CENTER, short, size, w - 12.0, FontId::proportional, ink);
+            text_in(ui.painter(), r.center(), Align2::CENTER_CENTER, short, size, w - 12.0, crate::paint::font, ink);
             if tapped {
                 acts.push(Act::Method((!on).then_some(m)));
             }
@@ -462,7 +462,7 @@ impl App {
             self.scan_places(ui, th, data, f, None, acts);
             let typed = self.scan.typed.to_lowercase();
             let mut found: Vec<&Material> = c.materials.iter().filter(|m| self.scan.method.is_none_or(|x| is(m, x)) && tr(m.name).to_lowercase().contains(&typed)).collect();
-            found.sort_by_key(|m| tr(m.name));
+            found.sort_by_cached_key(|m| tr(m.name));
             if !typed.is_empty() {
                 self.scan_line(ui, th, &format!("“{typed}”"), &found.len().to_string());
             }
@@ -506,7 +506,7 @@ impl App {
         if typed.is_empty() {
             self.scan_line(ui, th, tr("Type a number or pin a material"), "");
             let mut all: Vec<(&'static str, &Signal)> = signals.iter().flat_map(|s| s.names.iter().map(move |n| (*n, s))).collect();
-            all.sort_by_key(|x| tr(x.0));
+            all.sort_by_cached_key(|x| tr(x.0));
             for (n, s) in all {
                 let sub = tr(if s.method.is_empty() { "Salvage" } else { s.method }).into();
                 self.scan_row(ui, th, &Row { title: tr(n).into(), sub, number: s.one.to_string(), typed: 0, strong: false, pin: Some((n, pinned(n))), open: Open::One(n) }, acts);
@@ -549,7 +549,7 @@ impl App {
             }
         }
         let (tapped, ink) = self.scan_plate(ui, th, r, ui.scope_id().with("back"), false, tr("Back to the list"));
-        text_in(ui.painter(), r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &format!("‹ {}", tr("Back to the list")), size, r.width() - 24.0, FontId::proportional, ink);
+        text_in(ui.painter(), r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &format!("‹ {}", tr("Back to the list")), size, r.width() - 24.0, crate::paint::font, ink);
         if tapped {
             acts.push(Act::Close);
         }
@@ -584,7 +584,7 @@ impl App {
         for (k, n) in ns.iter().enumerate() {
             let at = r.min + vec2((k % cols) as f32 * w + 4.0, (k / cols) as f32 * 24.0 + 12.0);
             let sum = (n * s.one).to_string();
-            text_in(ui.painter(), at, Align2::LEFT_CENTER, &format!("{n}× {sum}"), size, w - 10.0, FontId::proportional, th.ink);
+            text_in(ui.painter(), at, Align2::LEFT_CENTER, &format!("{n}× {sum}"), size, w - 10.0, crate::paint::font, th.ink);
             if sum == self.scan.typed {
                 ui.painter().hline(at.x..=at.x + w * 0.6, at.y + 11.0, Stroke::new(2.0, th.ink));
             }
@@ -620,7 +620,7 @@ impl App {
             w = g.size().x + 12.0;
             ui.painter().galley(pos2(r.right() - g.size().x - 4.0, r.center().y - g.size().y / 2.0), g, th.ink);
         }
-        text_in(ui.painter(), pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, &th.word(text), size, r.width() - w - 8.0, FontId::proportional, th.ink);
+        text_in(ui.painter(), pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, &th.word(text), size, r.width() - w - 8.0, crate::paint::font, th.ink);
     }
 
     fn scan_note(&self, ui: &mut Ui, th: &Theme, text: &str) {
@@ -654,8 +654,8 @@ impl App {
         p.galley(at, g, ink);
         let left = r.left() + 10.0;
         let w = right - number_w - 8.0 - left;
-        text_in(p, pos2(left, r.top() + ROW_H * 0.33), Align2::LEFT_CENTER, &row.title, size, w, FontId::proportional, ink);
-        text_in(p, pos2(left, r.top() + ROW_H * 0.7), Align2::LEFT_CENTER, &row.sub, size - 2.0, w, FontId::proportional, ink);
+        text_in(p, pos2(left, r.top() + ROW_H * 0.33), Align2::LEFT_CENTER, &row.title, size, w, crate::paint::font, ink);
+        text_in(p, pos2(left, r.top() + ROW_H * 0.7), Align2::LEFT_CENTER, &row.sub, size - 2.0, w, crate::paint::font, ink);
         let mut pinned = false;
         if let Some((name, on)) = row.pin {
             let spot = r.with_min_x(r.right() - 42.0);

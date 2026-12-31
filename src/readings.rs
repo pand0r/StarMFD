@@ -317,8 +317,9 @@ impl<'a> Data<'a> {
             // in quantum travel the game's speed freezes: the derived one takes over
             quantum: v.quantum_travel.as_ref().filter(|_| pages::travelling(self.f)).and_then(|q| self.quantum_speed(q)),
             boost: i.boost.as_ref().map(|b| Boost { reserves: b.reserves, engaged: b.engaged, critical: b.critical }),
-            altitude: i.altitude,
-            // in space the game sends f32::MAX (no terrain below, seen in 5.0.4)
+            // in space the game sends f32::MAX for RADAR (no terrain below, seen in 5.0.4) and no altitude;
+            // an altitude of that kind would be none either
+            altitude: i.altitude.filter(|a| a.abs() < 1e9),
             radar: (i.radar_altitude < 1e9).then_some(i.radar_altitude),
             climb: i.vertical_speed_indicator,
             air: (i.atmospheric_density > 0.0).then_some(i.atmospheric_density),
@@ -466,7 +467,8 @@ impl<'a> Data<'a> {
         let Some(v) = actor(self.f).and_then(|a| a.vitals.as_ref()) else { return Vec::new() };
         [("Health", v.health.as_ref()), ("O2", v.oxygen.as_ref()), ("Hunger", v.hunger.as_ref()), ("Thirst", v.thirst.as_ref())]
             .into_iter()
-            .filter_map(|(name, g)| g.map(|g| Vital { name, level: ratio(g) }))
+            // an unset gauge (max 0) is no reading, as for the alerts: it stood there empty and red
+            .filter_map(|(name, g)| g.filter(|g| g.max > 0.0).map(|g| Vital { name, level: ratio(g) }))
             .collect()
     }
 

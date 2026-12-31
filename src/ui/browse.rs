@@ -269,7 +269,7 @@ fn wall(s: &mut Sheet, f: &Filter, marks: &[bool]) {
     // the sizes, where the group has any; else light, medium, heavy
     let sort = |b: &Blueprint| b.size.map(|n| format!("S{n}")).or_else(|| Some(b.class).filter(|c| !c.is_empty()).map(String::from));
     let mut sorts: Vec<String> = all.iter().filter(|b| of_kind(b)).filter_map(sort).collect();
-    sorts.sort_by_key(|s| (s.len(), s.clone()));
+    sorts.sort_by(|a, b| (a.len(), a).cmp(&(b.len(), b)));
     sorts.dedup();
     if sorts.len() > 1 {
         let chips = sorts.iter().map(|x| {
@@ -459,7 +459,8 @@ fn worthwhile(s: &mut Sheet, tracked: Option<&[usize]>, group: Option<usize>, ma
         .collect();
     s.grid(82.0, chips.len(), 52.0, chips);
     let mut list: Vec<usize> = (0..c.contracts.len()).filter(|k| lacks(&c.contracts[*k], group)).collect();
-    list.sort_by_key(|k| std::cmp::Reverse(missing(&c.contracts[*k], marks)));
+    // the key once for each: this page is built anew for every picture
+    list.sort_by_cached_key(|k| std::cmp::Reverse(missing(&c.contracts[*k], marks)));
     s.grid(400.0, 3, 64.0, list.into_iter().map(|k| contract_card(k, marks)).collect());
 }
 
@@ -471,7 +472,9 @@ impl Browse {
 
     /// Keeps the scroll positions of the views apart.
     pub fn key(&self) -> impl std::hash::Hash + std::fmt::Debug + use<> {
-        (self.path.len(), self.path.last().cloned())
+        // a material narrowed to a group is the same view: the list it narrows is below the fold
+        let view = self.path.last().cloned().map(|v| if let View::Material(k, _) = v { View::Material(k, None) } else { v });
+        (self.path.len(), view)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -566,7 +569,7 @@ impl App {
         let ctx = ui.ctx().clone();
         let size = self.skin.type_size() + 2.0;
         for (y, text) in &s.heads {
-            text_in(ui.painter(), pos2(area.left() + 4.0, y + at.y), egui::Align2::LEFT_CENTER, &th.word(text), size, s.w - 8.0, FontId::proportional, th.ink);
+            text_in(ui.painter(), pos2(area.left() + 4.0, y + at.y), egui::Align2::LEFT_CENTER, &th.word(text), size, s.w - 8.0, crate::paint::font, th.ink);
         }
         let mut tapped = None;
         for (k, (r, card)) in s.cards.into_iter().enumerate() {
@@ -603,6 +606,14 @@ mod tests {
     use super::*;
 
     const SHIELD: &str = "Larkspur Bulwark";
+
+    /// The scroll area goes by the key: narrowed to a group, a material's list began at its top again.
+    #[test]
+    fn a_material_keeps_its_place_when_it_is_narrowed_to_a_group() {
+        let key = |view| format!("{:?}", Browse { path: vec![View::Materials, view], ..Default::default() }.key());
+        assert_eq!(key(View::Material(3, None)), key(View::Material(3, Some(1))));
+        assert_ne!(key(View::Material(3, None)), key(View::Material(4, None)), "another material is another view");
+    }
 
     #[test]
     fn every_view_leads_back() {

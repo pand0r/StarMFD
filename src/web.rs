@@ -33,6 +33,11 @@ const SILENCE: Duration = Duration::from_secs(5);
 /// A send stuck for this long ends the client: a sleeping iPad reads nothing, and a waiting send would
 /// also hold up the check for `SILENCE`. The client gives up and redials after the same 3 s.
 const STUCK: Duration = Duration::from_secs(3);
+/// What a send gets on top of `STUCK` for every byte that is on its way. The first update brings the catalogue
+/// and the ship's model, up to a megabyte, which a weak Wi-Fi does not take in three seconds: the client was
+/// dropped, redialled and got the same again, without an end (up to 0.5.2).
+// shortcut: 100 KB a second (0.8 Mbit/s) is a guess; give more time if tablets on slow links still fall out.
+const PER_BYTE: Duration = Duration::from_micros(10);
 /// How long a start waits for the port: the server before it (new address) or the exe before it
 /// (restart after an update) frees it a moment later.
 const PORT_WAIT: Duration = Duration::from_secs(2);
@@ -179,9 +184,18 @@ async fn ws(State(s): State<Shared>, up: WebSocketUpgrade) -> Response {
     up.on_upgrade(move |socket| client(socket, s))
 }
 
-/// False when the client is gone or takes nothing any more.
-async fn send(socket: &mut WebSocket, msg: Message) -> bool {
-    matches!(tokio::time::timeout(STUCK, socket.send(msg)).await, Ok(Ok(())))
+/// False when the client is gone or takes nothing any more. `through`: when all that was sent so far has
+/// arrived over the slowest link we put up with; a send may wait that long. `heard`: when the client last
+/// said something; a send that had to wait kept the loop from listening, which is no silence of the client.
+async fn send(socket: &mut WebSocket, msg: Message, through: &mut Instant, heard: &mut Instant) -> bool {
+    let len = if let Message::Binary(bytes) = &msg { bytes.len() } else { 0 };
+    let now = Instant::now();
+    *through = (*through).max(now) + PER_BYTE * len as u32;
+    let sent = matches!(tokio::time::timeout(STUCK + (*through - now), socket.send(msg)).await, Ok(Ok(())));
+    if now.elapsed() > Duration::from_secs(1) {
+        *heard = Instant::now();
+    }
+    sent
 }
 
 /// One iPad: an update with every new frame (and at least every 250 ms), commands in.
@@ -197,6 +211,7 @@ async fn client(mut socket: WebSocket, s: Shared) {
     let _counted = Counted(Arc::clone(&s.clients));
     let mut ping = tokio::time::interval(Duration::from_secs(1));
     let mut heard = Instant::now();
+    let mut through = Instant::now();
     let mut links = s.link.clone();
     let mut link = links.borrow_and_update().clone();
     let mut frames = link.rx.frames.clone();
@@ -236,7 +251,7 @@ async fn client(mut socket: WebSocket, s: Shared) {
             Some(r) = results.recv() => result = Some(r),
             // a sleeping iPad sends no close; browsers answer pings by themselves
             _ = ping.tick() => {
-                if heard.elapsed() > SILENCE || !send(&mut socket, Message::Ping(Default::default())).await {
+                if heard.elapsed() > SILENCE || !send(&mut socket, Message::Ping(Default::default()), &mut through, &mut heard).await {
                     return;
                 }
                 continue;
@@ -276,7 +291,7 @@ async fn client(mut socket: WebSocket, s: Shared) {
         if craft.has_changed().unwrap_or(false) {
             update.craft = Some(craft.borrow_and_update().clone());
         }
-        if !send(&mut socket, Message::Binary(update.encode_to_vec().into())).await {
+        if !send(&mut socket, Message::Binary(update.encode_to_vec().into()), &mut through, &mut heard).await {
             return;
         }
     }
@@ -362,14 +377,14 @@ mod tests {
 
     /// The router on a free loopback port with token "tok", fed by a demo session.
     async fn serve() -> (SocketAddr, watch::Sender<Link>, Session) {
-        serve_with(Default::default()).await
+        serve_with(Default::default(), Craft::sample()).await
     }
 
-    async fn serve_with(ring: watch::Sender<()>) -> (SocketAddr, watch::Sender<Link>, Session) {
+    async fn serve_with(ring: watch::Sender<()>, craft: Craft) -> (SocketAddr, watch::Sender<Link>, Session) {
         let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
         let (link_tx, link_rx) = watch::channel(session.link());
         // it lives as long as the app
-        let craft = Box::leak(Box::new(watch::Sender::new(Craft::sample()))).subscribe();
+        let craft = Box::leak(Box::new(watch::Sender::new(craft))).subscribe();
         let shared = Shared { token: "tok".into(), link: link_rx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), craft, ring, ctx: egui::Context::default(), clients: Default::default() };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -417,6 +432,42 @@ mod tests {
         // depends on the machine, so the limit is only there to end a test that would hang
         let dropped = tokio::time::timeout(Duration::from_secs(60), async { while tcp.write_all(&ws_frame).await.is_ok() {} });
         assert!(dropped.await.is_ok(), "still served");
+    }
+
+    /// A client on a weak Wi-Fi reads slowly, and the first update brings the ship's model: it gets the time
+    /// that takes. It was dropped after `STUCK`, with most of the update still on its way.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_client_gets_a_large_update() {
+        // a megabyte at 200 KB a second: longer than `STUCK`, and less than half of what its size is given
+        let (size, rate) = (1_000_000, 200_000.0);
+        let (addr, _link, _session) = serve_with(Default::default(), Craft { class: "large".into(), ship: vec![7; size] }).await;
+        // a small buffer at this end, or the loopback takes all of it at once
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(65_536).unwrap();
+        let mut tcp = socket.connect(addr).await.unwrap();
+        tcp.write_all(format!("GET /tok/ws HTTP/1.1\r\nHost: x\r\n{UPGRADE}\r\n").as_bytes()).await.unwrap();
+        let (mut got, mut buf, start) = (0, vec![0u8; 65_536], Instant::now());
+        // the update, and what the server goes on sending for a second after it
+        let mut whole = None;
+        while whole.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(1)) {
+            assert!(start.elapsed() < Duration::from_secs(30), "only {got} bytes came");
+            // by the clock, so a pause that took too long is made up for: with a fixed pause after every read
+            // a busy machine read more slowly than the server puts up with, and the test failed beside others
+            let due = (start.elapsed().as_secs_f64() * rate) as usize;
+            if got >= due {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                continue;
+            }
+            let most = buf.len().min(due - got);
+            match tokio::time::timeout(Duration::from_secs(5), tcp.read(&mut buf[..most])).await {
+                Ok(Ok(n)) if n > 0 => got += n,
+                end => panic!("dropped after {got} bytes and {:?}: {end:?}", start.elapsed()),
+            }
+            if got > size && whole.is_none() {
+                assert!(start.elapsed() > STUCK, "too fast to tell anything: {:?}", start.elapsed());
+                whole = Some(Instant::now());
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -533,7 +584,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_test_of_the_alarm_rings_once_on_every_ipad() {
         let ring = watch::Sender::default();
-        let (addr, _link, _session) = serve_with(watch::Sender::clone(&ring)).await;
+        let (addr, _link, _session) = serve_with(watch::Sender::clone(&ring), Craft::sample()).await;
         ring.send_replace(());
         let (_, mut a) = get(addr, "/tok/ws", UPGRADE).await;
         let (_, mut b) = get(addr, "/tok/ws", UPGRADE).await;

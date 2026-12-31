@@ -1,6 +1,6 @@
 //! Drawing primitives shared by the skins: text that fits, arcs, bars, icons.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use eframe::egui::{Align2, Color32, FontFamily, FontId, Galley, ImageSource, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureId, Vec2, pos2, text, vec2};
 
@@ -8,22 +8,38 @@ use crate::i18n::tr;
 use crate::readings::level_tone;
 use crate::theme::{Corner, GaugeStyle, Theme};
 
+/// Type sizes come in steps: half a point up to 32, a point up to 64, 4 % above (large type costs by its area).
+/// egui keeps the glyphs of every size it ever laid out, in a texture that only grows. With sizes that followed
+/// the window by the hair, one drag of its edge left 17 to 268 MB behind, and as much again on the graphics card
+/// (measured on 2026-12-30). Rounded down, so what was fitted still fits; `MIN_TEXT` is a step itself.
+fn step(size: f32) -> f32 {
+    if size < 32.0 {
+        (size * 2.0).floor() / 2.0
+    } else if size < 64.0 {
+        size.floor()
+    } else {
+        64.0 * 1.04f32.powf(((size / 64.0).ln() / 1.04f32.ln() + 1e-3).floor())
+    }
+}
+
 pub fn font(size: f32) -> FontId {
-    FontId::proportional(size)
+    FontId::proportional(step(size))
 }
 
 /// Font family name of the display font (numbers, headlines), registered in `skin::install_fonts`.
 pub const DISPLAY: &str = "display";
 
 pub fn display(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(DISPLAY.into()))
+    static FAMILY: LazyLock<FontFamily> = LazyLock::new(|| FontFamily::Name(DISPLAY.into()));
+    FontId::new(step(size), FAMILY.clone())
 }
 
 /// Font family name of the dot-matrix font.
 pub const MATRIX: &str = "matrix";
 
 pub fn matrix(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(MATRIX.into()))
+    static FAMILY: LazyLock<FontFamily> = LazyLock::new(|| FontFamily::Name(MATRIX.into()));
+    FontId::new(step(size), FAMILY.clone())
 }
 
 /// Smallest type that still reads on a tablet at arm's length. Where a detail would need less,
@@ -37,9 +53,21 @@ pub fn steady(text: &str) -> String {
     text.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect()
 }
 
+/// Above this size type is measured smaller and its width scaled up: what is laid out stays in egui's font
+/// texture, also when it is only measured, and the Livery asks for sizes of some hundred points that it never
+/// paints.
+const MEASURE: f32 = 64.0;
+
+/// How wide `text` is on one line at `size`, its digits as `steady` has them.
+pub fn width(p: &Painter, text: &str, size: f32, font_of: fn(f32) -> FontId) -> f32 {
+    // at a size that is a step, or the width would be that of another size than the one it is scaled from
+    let at = step(size.min(MEASURE)).max(1.0);
+    p.layout_no_wrap(steady(text), font_of(at), Color32::WHITE).size().x * size / at
+}
+
 /// Largest size up to `size` at which `text` fits into `width` on one line.
 pub fn fitted(p: &Painter, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId) -> f32 {
-    let w = p.layout_no_wrap(steady(text), font_of(size), Color32::WHITE).size().x;
+    let w = self::width(p, text, size, font_of);
     if w > width && w > 0.0 { (size * width / w).max(6.0) } else { size }
 }
 
@@ -48,6 +76,13 @@ pub fn fitted(p: &Painter, text: &str, size: f32, width: f32, font_of: fn(f32) -
 pub fn text_in(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId, col: Color32) {
     let size = fitted(p, text, size, width, font_of);
     p.text(pos, align, text, font_of(size), col);
+}
+
+/// Asks for the next picture of a curve that scrolls by itself (the pulse). Smooth scrolling needs more than the
+/// 20 Hz the rest of the UI repaints at, but not the monitor's full rate: asked for at once, as four of the
+/// skins did up to 0.5.2, the whole window was drawn as often as the screen could, all the time on foot.
+pub fn scrolling(p: &Painter) {
+    p.ctx().request_repaint_after(std::time::Duration::from_millis(33));
 }
 
 /// Value arc with a soft glow underneath.
@@ -140,8 +175,8 @@ pub fn icon(p: &Painter, src: ImageSource<'_>, size: Vec2, at: Rect, tint: Color
 }
 
 /// Like `icon`, but turned by `angle` (radians) around `pivot`.
-pub fn icon_turned(p: &Painter, src: ImageSource<'_>, at: Rect, tint: Color32, angle: f32, pivot: Pos2) {
-    if let Some((id, at)) = raster(p, src, at.size(), at) {
+pub fn icon_turned(p: &Painter, src: ImageSource<'_>, size: Vec2, at: Rect, tint: Color32, angle: f32, pivot: Pos2) {
+    if let Some((id, at)) = raster(p, src, size, at) {
         let mut mesh = Mesh::with_texture(id);
         mesh.add_rect_with_uv(at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
         mesh.rotate(eframe::egui::emath::Rot2::from_angle(angle), pivot);
@@ -177,7 +212,7 @@ pub fn sparkline(p: &Painter, r: Rect, values: &[f32], max: f32, col: Color32) {
 /// Lays out text at `size` or smaller, so no word is split and it fits inside `area`.
 /// `big` selects the display font (values), otherwise the body font (labels).
 pub fn fit(p: &Painter, text: String, size: f32, area: Rect, color: Color32, big: bool) -> Arc<Galley> {
-    let font = |s: f32| if big { display(s) } else { FontId::proportional(s) };
+    let font = |s: f32| if big { display(s) } else { self::font(s) };
     // Keep each line whole if that costs at most 60% of the size: wrapped values ("36." / "8 °C") read badly.
     let one_line = p.layout_no_wrap(text.clone(), font(size), color);
     // measured with the widest digits, so a changing number keeps its size (`steady`)

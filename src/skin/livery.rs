@@ -194,7 +194,8 @@ impl Skin for Livery {
     fn search(&self, p: &Painter, r: Rect, _s: &Standby, th: &Theme) {
         p.rect_filled(r, 0.0, th.primary);
         bands(p, r, shade(th));
-        icon_turned(p, icons::ship(false), ship_rect(r.center(), r.width().min(r.height()) / 64.0), over(th), 0.0, r.center());
+        let ship = ship_rect(r.center(), r.width().min(r.height()) / 64.0);
+        icon_turned(p, icons::ship(false), ship.size(), ship, over(th), 0.0, r.center());
     }
 
     /// A painted hull with the words as large as they go; what to do stands below.
@@ -236,7 +237,7 @@ impl Skin for Livery {
         let place = if wide { Rect::from_min_max(pos2(room.left() + area.x + m, top.top() + m), top.max - Vec2::splat(m)) } else { Rect::from_min_max(room.min + vec2(0.0, text_h + 10.0), room.max) };
         let side = place.width().min(place.height()) * if wide { 1.15 } else { 1.0 };
         if side > 60.0 {
-            icon_turned(p, icons::ship(false), Rect::from_center_size(place.center(), Vec2::splat(side)), col, 0.0, place.center());
+            icon_turned(p, icons::ship(false), Vec2::splat(side), Rect::from_center_size(place.center(), Vec2::splat(side)), col, 0.0, place.center());
         }
 
         p.rect_filled(low, 0.0, th.panel);
@@ -351,7 +352,8 @@ fn paint(p: &Painter, t: &TileView, th: &Theme) -> Ink {
     let col = if t.press > 0.5 { th.panel } else { col };
     p.rect_filled(r, 0.0, fill);
     if t.busy.is_some() || t.ignition.is_some() {
-        stripes(p, r, 22.0, Color32::BLACK.gamma_multiply(0.1), (t.since * 0.8).fract());
+        // by the clock: `since` is endless for a plain key and for a value that never changed, which gave no stripes
+        stripes(p, r, 22.0, Color32::BLACK.gamma_multiply(0.1), (p.ctx().input(|i| i.time) * 0.8).fract() as f32);
         if let Some((k, _)) = t.ignition {
             p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - 8.0), pos2(r.left() + r.width() * k, r.bottom())), 0.0, col);
         }
@@ -376,7 +378,7 @@ fn poster(p: &Painter, t: &TileView, ink: &Ink, th: &Theme) {
     if t.icon.is_some() && (t.look == Look::Button || t.figure()) {
         // the star of a favourite sits in the corner
         let right = r.right() - if t.fav { 14.0 } else { 0.0 };
-        t.paint_icon(p, Rect::from_min_size(pos2(right - side, r.top()), vec2(side, side)), ink.icon, ink.glow);
+        t.paint_icon(p, Rect::from_min_size(pos2(right - side, r.top()), vec2(side, side)), 0.0, ink.icon, ink.glow);
     }
     if t.look == Look::Button {
         let (label, col) = button_text(t, ink, th);
@@ -611,7 +613,7 @@ fn ship(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             let view = View { turn: std::f32::consts::FRAC_PI_2, pitch: 0.55 };
             let room = Rect::from_min_max(pos2(top.left() + w * 0.4, top.top() + h * 0.05), pos2(top.right() - w * 0.015, top.bottom() - h * 0.05));
             let paint = Paint { dark: th.primary.lerp_to_gamma(Color32::BLACK, 0.62), light: th.primary.lerp_to_gamma(Color32::WHITE, 0.35), line: th.primary.lerp_to_gamma(Color32::BLACK, 0.8) };
-            parts::craft(&p, room, d, paint, view, || icon_turned(&p, icons::ship(d.industrial()), ship_rect(c, s), th.primary, std::f32::consts::FRAC_PI_2, c));
+            parts::craft(&p, room, d, paint, view, || icon_turned(&p, icons::ship(d.industrial()), ship_rect(c, s).size(), ship_rect(c, s), th.primary, std::f32::consts::FRAC_PI_2, c));
         }
     }
     if let Some((name, maker)) = d.vehicle() {
@@ -731,7 +733,7 @@ fn body(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         }
         p.add(Shape::mesh(mass));
         parts::trace(p, pts, 2.0, col);
-        p.ctx().request_repaint();
+        crate::paint::scrolling(p);
     }
     let bw = (r.width() + 4.0) / vitals.len().max(1) as f32;
     for (k, v) in vitals.iter().enumerate() {

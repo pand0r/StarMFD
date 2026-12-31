@@ -35,8 +35,12 @@ pub fn num(b: &[u8], at: usize, len: usize) -> u64 {
 /// the game runs, so that its anti-cheat has nothing to take for tampering (the user's wish). `Archive::open`
 /// holds to it.
 pub fn hands_off() -> Result<(), String> {
-    // tests have files of their own
-    if !cfg!(test) && playing() { Err(tr("Star Citizen is running. Close it first.").into()) } else { Ok(()) }
+    // tests have files of their own, and say themselves when "the game runs"
+    #[cfg(test)]
+    let playing = tests::GAME_RUNS.get();
+    #[cfg(not(test))]
+    let playing = playing();
+    if playing { Err(tr("Star Citizen is running. Close it first.").into()) } else { Ok(()) }
 }
 
 /// Whether Star Citizen runs, also while it starts (`StarCitizen_Launcher.exe`).
@@ -1355,22 +1359,30 @@ pub fn make(game: &Path, kept: &Path) -> Result<String, String> {
     let archive = Archive::open(&game.join("Data.p4k"), |n| [TEXTS, DATABASE].iter().any(|w| n.eq_ignore_ascii_case(w.as_bytes())))?;
     let words = texts(&archive.get(TEXTS)?);
     let text = catalogue(&Db::read(archive.get(DATABASE)?)?, &words, &stamp)?;
-    keep(kept, text.as_bytes());
+    // it may fail: without the file the next start only takes longer
+    let _ = keep(kept, text.as_bytes());
     Ok(text)
 }
 
-/// Writes a file of ours. In one step, or half a file would count as whole. It may fail: without it the
-/// next start only takes longer.
-pub fn keep(file: &Path, bytes: &[u8]) {
+/// Writes a file of ours. In one step, or half a file would count as whole.
+pub fn keep(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let fresh = file.with_extension(format!("{}.tmp", std::process::id()));
     if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&fresh, bytes)).and_then(|_| std::fs::rename(&fresh, file));
+        std::fs::create_dir_all(dir)?;
     }
+    std::fs::write(&fresh, bytes).and_then(|_| std::fs::rename(&fresh, file)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&fresh);
+    })
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    thread_local! {
+        /// What `hands_off` takes for the game's state, for the thread of one test.
+        pub static GAME_RUNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 
     /// The game on this PC, for the tests that read it.
     pub fn real_game() -> std::path::PathBuf {

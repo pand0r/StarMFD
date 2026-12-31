@@ -442,8 +442,9 @@ impl Skin for Manual {
             Shape::rect_stroke(r.shrink(14.0), 0.0, Stroke::new(1.5, th.text), StrokeKind::Inside),
             Shape::galley(r.center() - g.size() / 2.0, g, th.text),
         ];
-        let title = title.map(|s| ClippedShape::new(r, s));
-        leaf::turn(p, r, &title, ((k - 0.45) / 0.55).max(0.0), th.panel, th.text);
+        // three shapes: made anew for every picture, they cost nothing
+        let mut title = title.map(|s| ClippedShape::new(r, s)).to_vec().into();
+        leaf::turn(p, r, &mut title, ((k - 0.45) / 0.55).max(0.0), th.panel, th.text);
     }
 }
 
@@ -460,7 +461,8 @@ fn paint(p: &Painter, t: &TileView, th: &Theme) -> Ink {
     let r = t.rect;
     if t.busy.is_some() || t.ignition.is_some() {
         p.rect_filled(r, 0.0, YELLOW);
-        stripes(p, r, 7.0, Color32::WHITE.gamma_multiply(0.35), (t.since * 0.9).fract());
+        // by the clock: `since` is endless for a plain key and for a value that never changed, which gave no stripes
+        stripes(p, r, 7.0, Color32::WHITE.gamma_multiply(0.35), (p.ctx().input(|i| i.time) * 0.9).fract() as f32);
         if let Some((k, _)) = t.ignition {
             p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - 6.0), pos2(r.left() + r.width() * k, r.bottom())), 0.0, DARK);
         }
@@ -539,7 +541,7 @@ fn sign(p: &Painter, t: &TileView, ink: &Ink, th: &Theme) {
     let side = (bottom - top - 4.0).min(r.width() * 0.8);
     if side > 12.0 {
         let c = pos2(r.center().x, (top + bottom) / 2.0);
-        t.paint_icon(p, Rect::from_center_size(c, Vec2::splat(side * (1.0 - 0.06 * t.press))), ink.icon, ink.glow);
+        t.paint_icon(p, Rect::from_center_size(c, Vec2::splat(side)), 0.06, ink.icon, ink.glow);
     }
     p.galley(pos2(r.center().x, bottom), g, col);
 }
@@ -1273,7 +1275,7 @@ fn figure(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         .collect();
     parts::trace(p, pts, 2.2, if pulse.high { th.alert } else { th.text });
     p.rect_stroke(paper, 0.0, Stroke::new(1.3, th.text), StrokeKind::Inside);
-    p.ctx().request_repaint();
+    crate::paint::scrolling(p);
 }
 
 /// The session as entries in a ruled book, the newest on top.

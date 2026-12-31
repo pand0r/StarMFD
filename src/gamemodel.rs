@@ -478,8 +478,12 @@ pub fn stamp(game: &Path) -> Option<String> {
 
 /// Where the model of a ship is kept. `None` for a name that is none: it becomes a file's.
 pub fn file(folder: &Path, channel: &str, class: &str) -> Option<PathBuf> {
+    // the class comes from the telemetry: plain, or it is none
     let plain = |s: &str| (1..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
-    (plain(channel) && plain(class)).then(|| folder.join("ships").join(channel).join(format!("{}.bin", class.to_ascii_lowercase())))
+    // the channel is the name of a folder that is there. It may have a dot or a space ("4.0_PREVIEW", a copy of
+    // LIVE), which up to 0.5.2 left such a channel without any model; it only must lead nowhere else
+    let one = |s: &str| !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\\', ':']);
+    (one(channel) && plain(class)).then(|| folder.join("ships").join(channel).join(format!("{}.bin", class.to_ascii_lowercase())))
 }
 
 /// The model kept from an earlier read, and whether it was made from the game of this stamp.
@@ -530,50 +534,63 @@ pub fn make(game: &Path, folder: &Path, go: &(dyn Fn() -> bool + Sync), progress
     let data = Game::open(game)?;
     let names = data.ships();
     progress.all.store(names.len(), Relaxed);
-    let next = AtomicUsize::new(0);
+    // the ships that have a model of this game by now: kept from an earlier run, or made in this one
+    let (next, fresh) = (AtomicUsize::new(0), AtomicUsize::new(0));
     // paints and special issues mostly look the same: they share one file on the disk
     let known: Mutex<HashMap<u64, PathBuf>> = Mutex::default();
-    let work = || {
+    let work = || -> Result<bool, String> {
         while let Some(name) = names.get(next.fetch_add(1, Relaxed)) {
             if !go() {
-                return false;
+                return Ok(false);
             }
-            if let Some(file) = file(folder, &channel, name).filter(|f| !kept(f, &stamp).is_some_and(|k| k.1))
-                && let Ok((ship, _)) = data.ship(name)
-            {
-                let bytes = ship.write();
-                let mut known = known.lock().unwrap();
-                match known.entry(BuildHasherDefault::<DefaultHasher>::default().hash_one(&bytes)) {
-                    Entry::Occupied(same) => {
-                        let _ = std::fs::remove_file(&file);
-                        if std::fs::hard_link(same.get(), &file).is_err() {
-                            crate::gamedata::keep(&file, &[stamp.as_bytes(), b"\n", &bytes].concat());
+            if let Some(file) = file(folder, &channel, name) {
+                if kept(&file, &stamp).is_some_and(|k| k.1) {
+                    fresh.fetch_add(1, Relaxed);
+                } else if let Ok((ship, _)) = data.ship(name) {
+                    let bytes = [stamp.as_bytes(), b"\n", &ship.write()].concat();
+                    let mut known = known.lock().unwrap();
+                    let written = match known.entry(BuildHasherDefault::<DefaultHasher>::default().hash_one(&bytes)) {
+                        Entry::Occupied(same) => {
+                            let _ = std::fs::remove_file(&file);
+                            std::fs::hard_link(same.get(), &file).or_else(|_| crate::gamedata::keep(&file, &bytes))
                         }
-                    }
-                    Entry::Vacant(new) => {
-                        crate::gamedata::keep(&file, &[stamp.as_bytes(), b"\n", &bytes].concat());
-                        new.insert(file);
-                    }
+                        Entry::Vacant(new) => crate::gamedata::keep(&file, &bytes).map(|()| {
+                            new.insert(file.clone());
+                        }),
+                    };
+                    written.map_err(|e| format!("{}: {e}", file.display()))?;
+                    fresh.fetch_add(1, Relaxed);
                 }
             }
             progress.done.fetch_add(1, Relaxed);
         }
-        true
+        Ok(true)
     };
     // a quarter of the processor, so the PC stays free for other things (the user's choice)
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-    let whole = std::thread::scope(|s| {
+    let runs = std::thread::scope(|s| {
         let runs: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
-        runs.into_iter().map(|r| r.join().unwrap_or(false)).fold(true, |a, b| a && b)
+        // one that died is no "the game was started": that began the same work again at once, without an end
+        runs.into_iter().map(|r| r.join().unwrap_or_else(|_| Err(broken()))).collect()
     });
+    let whole = ended(runs, fresh.load(Relaxed))?;
     if whole {
-        // not one: the files are not what they were
-        if !names.iter().any(|n| file(folder, &channel, n).is_some_and(|f| f.exists())) {
-            return Err(broken());
-        }
-        crate::gamedata::keep(&note(folder, &channel), stamp.as_bytes());
+        let note = note(folder, &channel);
+        crate::gamedata::keep(&note, stamp.as_bytes()).map_err(|e| format!("{}: {e}", note.display()))?;
     }
     Ok(whole)
+}
+
+/// What the workers of `make` came to: the error of any of them, else whether all went through their list.
+/// `fresh`: the ships that have a model of this game by now. A file that cannot be written is an error and
+/// no silence (up to 0.5.2 the export then began anew without an end, or never said that models are missing).
+fn ended(runs: Vec<Result<bool, String>>, fresh: usize) -> Result<bool, String> {
+    let mut whole = true;
+    for run in runs {
+        whole &= run?;
+    }
+    // not one: the files are not what they were. Models from before a patch are no sign that this game reads
+    if whole && fresh == 0 { Err(broken()) } else { Ok(whole) }
 }
 
 /// The game's files and its database, ready for any number of ships.
@@ -927,22 +944,47 @@ mod tests {
     /// The door goes out by 2 m within 10 frames, with keys at 0, 4 and 10, sinks by 1 m meanwhile and comes up
     /// again, and turns by a quarter.
     fn movement() -> Vec<u8> {
+        // first all of x, then all of z
+        movement_as(0xC242, &[0, 1000, 2000, 0, 1000, 0])
+    }
+
+    /// ... with its three ways in the form `kind` tells, as these numbers behind their scale and start.
+    fn movement_as(kind: u16, numbers: &[u16]) -> Vec<u8> {
         let mut b = b"#dba".to_vec();
         b.extend([1, 0, 0x55, 0xAA, 0, 0, 0, 0]);
         put32(&mut b, &[crc("Door")]);
         // two turns, frames as bytes, right behind the table; then three ways with bits
         [2u16, 0x8040].iter().for_each(|v| b.extend(v.to_le_bytes()));
         put32(&mut b, &[24, 28]);
-        [3u16, 0xC242].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        [3u16, kind].iter().for_each(|v| b.extend(v.to_le_bytes()));
         put32(&mut b, &[60, 68]);
         b.extend([0, 10, 0, 0]);
         let half = std::f32::consts::FRAC_1_SQRT_2;
         putf(&mut b, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, half, half]);
         b.extend([0, 0, 10, 0, 0b0001_0001, 0b0000_0100, 0, 0]);
         putf(&mut b, &[0.001, f32::MAX, -0.001, 0.5, 7.0, 0.0]);
-        // first all of x, then all of z
-        [0u16, 1000, 2000, 0, 1000, 0].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        numbers.iter().for_each(|v| b.extend(v.to_le_bytes()));
         b
+    }
+
+    /// The same door three times: its positions axis by axis (0xC2), key by key (0xC1) and as plain numbers
+    /// (0xC0). Read key by key where they stood axis by axis, legs jumped and moved twice on 85 ships
+    /// (2026-12-29), and only the first form had a test.
+    #[test]
+    fn positions_are_read_in_each_of_their_forms() {
+        let ways = |b: &[u8]| Clip::read(b, 0).unwrap().0.tracks[&crc("Door")].ways.clone();
+        let by_axis = ways(&movement());
+        let near = |a: &[(f32, Point)]| a.len() == 3 && a.iter().zip(&by_axis).all(|(a, b)| a.0 == b.0 && (0..3).all(|k| (a.1[k] - b.1[k]).abs() < 1e-4));
+        assert_eq!(by_axis.iter().map(|k| k.0).collect::<Vec<_>>(), [0.0, 4.0, 10.0]);
+        assert!(near(&[(0.0, [0.5, 7.0, 0.0]), (4.0, [1.5, 7.0, -1.0]), (10.0, [2.5, 7.0, 0.0])]), "{by_axis:?}");
+        // x, y and z of each key in turn; the axis that stands still has a number all the same
+        let by_key = ways(&movement_as(0xC142, &[0, 0, 0, 1000, 0, 1000, 2000, 0, 0]));
+        assert!(near(&by_key), "{by_key:?}");
+        // no scale and no start: three numbers for each key, right where those would stand
+        let mut plain = movement_as(0xC042, &[]);
+        plain.truncate(plain.len() - 24);
+        putf(&mut plain, &[0.5, 7.0, 0.0, 1.5, 7.0, -1.0, 2.5, 7.0, 0.0]);
+        assert!(near(&ways(&plain)), "{:?}", ways(&plain));
     }
 
     #[test]
@@ -1043,11 +1085,14 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("starmfd-ships-{}", std::process::id()));
         let at = file(&folder, "LIVE", "DEMO_Ship").unwrap();
         assert!(at.ends_with("ships/LIVE/demo_ship.bin"));
-        assert!(["", "..", "a/b", "a\\b", "c:x", "a.b"].iter().all(|bad| file(&folder, "LIVE", bad).is_none() && file(&folder, bad, "A").is_none()));
+        assert!(["", "..", "a/b", "a\\b", "c:x", "a.b"].iter().all(|bad| file(&folder, "LIVE", bad).is_none()));
+        assert!(["", ".", "..", "a/b", "a\\b", "c:x"].iter().all(|bad| file(&folder, bad, "A").is_none()));
+        // a channel is a folder of the game: its name may have a dot or a space
+        assert!(file(&folder, "4.0_PREVIEW", "A").is_some_and(|f| f.ends_with("ships/4.0_PREVIEW/a.bin")) && file(&folder, "LIVE - COPY", "A").is_some());
         assert!(kept(&at, "1 LIVE 100").is_none());
         assert!(find(&folder, "LIVE", "DEMO_Ship").is_none());
         let ship = Ship::sample().write();
-        crate::gamedata::keep(&at, &[b"1 LIVE 100\n", &ship[..]].concat());
+        crate::gamedata::keep(&at, &[b"1 LIVE 100\n", &ship[..]].concat()).unwrap();
         assert_eq!(kept(&at, "1 LIVE 100"), Some((ship.clone(), true)));
         assert_eq!(kept(&at, "1 LIVE 200"), Some((ship.clone(), false)));
         assert_eq!(find(&folder, "LIVE", "DEMO_Ship_PU_AI_CRIM"), Some(ship));
@@ -1055,6 +1100,23 @@ mod tests {
         std::fs::write(&at, b"1 LIVE 100\nnonsense").unwrap();
         assert!(kept(&at, "1 LIVE 100").is_none());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn an_export_that_failed_says_so() {
+        assert_eq!(ended(vec![Ok(true), Ok(true)], 3), Ok(true));
+        assert_eq!(ended(vec![Ok(true), Ok(false)], 3), Ok(false), "stopped for the game: the rest comes later");
+        assert_eq!(ended(vec![Ok(false)], 0), Ok(false));
+        // a full disk, or a worker that died: said once, not tried again and again
+        assert_eq!(ended(vec![Ok(true), Err("disk full".into())], 3), Err("disk full".into()));
+        assert_eq!(ended(vec![Ok(false), Err("disk full".into())], 0), Err("disk full".into()));
+        // not one ship read, whatever is there from before a patch
+        assert_eq!(ended(vec![Ok(true), Ok(true)], 0), Err(broken()));
+        // a file that cannot be written tells why
+        let blocked = std::env::temp_dir().join(format!("starmfd-keep-{}", std::process::id()));
+        std::fs::write(&blocked, "a file where a folder should be").unwrap();
+        assert!(crate::gamedata::keep(&blocked.join("all.txt"), b"x").is_err());
+        std::fs::remove_file(blocked).unwrap();
     }
 
     /// `cargo test --release real_export -- --ignored --nocapture`: all of them, as the app makes them, into a
