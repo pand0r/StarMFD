@@ -18,21 +18,27 @@ use crate::i18n::tr;
 use crate::model::{chain, put, Part, Place, Point, Ship, STAY};
 
 /// Raise it when the models come out differently, so kept ones are made again.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// Steps of the gear's way that are kept.
 const STEPS: usize = 32;
 /// The finest model with at most this many faces is taken: for the hull, one leg, one thing it carries.
 const HULL: usize = 45_000;
+/// ... and up to this many where all of the ship still fits then: the game's coarse forms of many hulls have
+/// lost their shape (L-21 Wolf: 15 000 faces, or 54 000; Intrepid: 44 000 crumpled ones, or 127 000) or whole
+/// decks (Liberator: 41 000, or 170 000).
+const FINE_HULL: usize = 180_000;
 const LEG: usize = 5_000;
 const ITEM: usize = 1_500;
 /// Points closer together than this part of the ship's length become one: no instrument shows it larger.
 const GRAIN: f32 = 1.0 / 420.0;
 
 /// Things a ship carries that show on the outside; what is not in here (seats, screens, coolers) is inside.
-const OUTSIDE: [&str; 18] = [
+const OUTSIDE: [&str; 19] = [
     "MainThruster", "ManneuverThruster", "WeaponGun", "WeaponMount", "Turret", "TurretBase", "UtilityTurret", "MissileLauncher", "Missile",
     "BombLauncher", "Bomb", "ToolArm", "WeaponMining", "SalvageHead", "SalvageModifier", "TractorBeam", "ExternalFuelTank", "Module",
+    // ramps and the doors of a hold close the hull: without them one looks through the Liberator
+    "Door",
 ];
 
 // ---- numbers, trees ----
@@ -242,6 +248,19 @@ impl Clip {
             clip.tracks.insert(num(b, at + 12 + i * 4, 4) as u32, track);
         }
         Some((clip, table + n * 24))
+    }
+
+    /// As a list of movements plays it: so many times as fast, backwards below zero.
+    fn at_speed(mut self, speed: f32) -> Self {
+        let by = speed.abs().max(0.01);
+        if by != 1.0 {
+            self.end /= by;
+            self.tracks.values_mut().for_each(|t| {
+                t.turns.iter_mut().for_each(|k| k.0 /= by);
+                t.ways.iter_mut().for_each(|k| k.0 /= by);
+            });
+        }
+        if speed < 0.0 { self.backwards() } else { self }
     }
 
     /// The same movement the other way round.
@@ -694,8 +713,10 @@ impl Game {
     /// The movements of a base: what each is called and where it begins.
     fn movements(b: &[u8]) -> Option<Vec<(String, usize)>> {
         let (mut at, names) = (block(b, &[0x194F_BC50])? + 4, block(b, &[0xF735_1608])?);
-        // so many entries of 44 bytes and more, some zeros, then the names
-        let list = b.get(names.checked_add(4)?.checked_add(count(b, names).checked_mul(44)?)?..)?;
+        // so many entries of 48 bytes, four bytes more, then the names. Begun too early, the end of the last
+        // entry stood before the first name and could swallow it: every movement then bore the name of the
+        // next one, and a leg went in for "out" (up to 0.5.2)
+        let list = b.get(names.checked_add(8)?.checked_add(count(b, names).checked_mul(48)?)?..)?;
         let mut out = Vec::new();
         for name in list.split(|c| *c == 0).filter(|w| w.len() > 11 && w[..11].eq_ignore_ascii_case(b"animations/")) {
             if b.get(at..at + 4)? != b"#dba" {
@@ -730,14 +751,36 @@ impl Game {
         of(&["extend", "deploy"]).or_else(|| of(&["open"])).or_else(|| of(&["retract", "close"]).map(Clip::backwards))
     }
 
-    /// The same for the hull, as the ship's list of movements tells it.
-    fn out_by_list(&self, clips: &Clips, list: &str, fragment: &str, tag: &str) -> Option<Clip> {
+    /// The same for the hull, as the ship's list of movements tells it: all its entries for the gear in one,
+    /// because a hull may have one for each side or leg (Prowler, Hyun, Syulen). The list is for the hull and
+    /// the legs alike. An entry tagged for the legs that names one of their movements is theirs, also where
+    /// the hull has one of the same name: the Vanguard's hull plays its own backwards, with the wings.
+    fn out_by_list(&self, clips: &Clips, legs: &[&Clips], list: &str, fragment: &str, tag: &str) -> Option<Clip> {
         let list = Node::read(&self.file(&format!("Animations/Mannequin/ADB/{list}"))?)?;
         let kinds = list.find("FragmentList")?.all(fragment).flat_map(|f| f.all("Fragment")).filter(|f| f.get("FragTags").eq_ignore_ascii_case(tag)).collect::<Vec<_>>();
-        kinds.iter().flat_map(|f| f.all("AnimLayer")).flat_map(|l| l.all("Animation")).find_map(|a| {
-            let clip = self.clip(clips, a.get("name"))?;
-            Some(if a.get("speed").starts_with('-') { clip.backwards() } else { clip })
-        })
+        let named = |f: &Node, c: &Clips| f.all("AnimLayer").flat_map(|l| l.all("Animation")).any(|a| c.0.iter().any(|c| c.0.eq_ignore_ascii_case(a.get("name"))));
+        let own: Vec<&Node> = kinds.iter().filter(|f| !(f.get("Tags").eq_ignore_ascii_case("Landing_Gear") && legs.iter().any(|l| named(f, l)))).copied().collect();
+        let all = |of: &[&Node]| {
+            let mut out: Option<Clip> = None;
+            for f in of {
+                for (n, a) in f.all("AnimLayer").flat_map(|l| l.all("Animation")).enumerate() {
+                    let Some(clip) = self.clip(clips, a.get("name")) else { continue };
+                    let clip = clip.at_speed(a.get("speed").parse().unwrap_or(1.0));
+                    let Some(out) = &mut out else {
+                        out = Some(clip);
+                        continue;
+                    };
+                    // only an entry's first movement tells how long it takes: the Hornet holds its wings with
+                    // one at a twentieth of its speed meanwhile
+                    if n == 0 {
+                        out.end = out.end.max(clip.end);
+                    }
+                    clip.tracks.into_iter().for_each(|(k, t)| _ = out.tracks.entry(k).or_insert(t));
+                }
+            }
+            out
+        };
+        all(&own).or_else(|| all(&kinds))
     }
 
     fn component(&self, entity: At, kind: &str) -> Option<At> {
@@ -753,16 +796,28 @@ impl Game {
 
     /// The model of a ship by the name the telemetry gives it, and what had to be left out.
     pub fn ship(&self, class: &str) -> Result<(Ship, Vec<String>), String> {
+        let mut most = FINE_HULL;
+        loop {
+            match self.built(class, most)? {
+                Ok(made) => return Ok(made),
+                // the next coarser hull
+                Err(faces) => most = faces - 1,
+            }
+        }
+    }
+
+    /// ... with a hull of at most `most` faces. A model counts its points with 16 bits: where a hull beyond
+    /// `HULL` leaves no room for its legs or for what it carries, its number of faces comes back instead.
+    fn built(&self, class: &str, most: usize) -> Result<Result<(Ship, Vec<String>), usize>, String> {
         let d = &self.db;
         let mut notes = Vec::new();
         let ship = *self.entities.get(&class.to_ascii_lowercase()).ok_or_else(|| tr("The game's data do not know this ship").to_string())?;
-        let hull = self.shape(ship).and_then(|p| self.model(&p, HULL)).ok_or_else(broken)?;
+        let hull = self.shape(ship).and_then(|p| self.model(&p, most)).ok_or_else(broken)?;
+        // not the coarsest there is, which is taken whatever it has
+        let finer = (HULL + 1..=most).contains(&hull.form.faces.len()).then_some(hull.form.faces.len());
         let gear = self.component(ship, "VehicleComponentParams").and_then(|v| d.follow(v, "landingSystem"));
         let list = self.component(ship, "SAnimationControllerParams").map(|c| d.text(c, "AnimationDatabase")).unwrap_or_default();
 
-        let doors = gear
-            .and_then(|g| self.out_by_list(&hull.clips, &list, &d.text(g, "fragment"), &d.text(g, "fragmentDeploy")))
-            .or_else(|| self.out_by_name(&hull.clips, true));
         let legs: Vec<(usize, bool, Model, Option<Clip>)> = gear
             .iter()
             .flat_map(|g| d.objects(*g, "gears"))
@@ -779,6 +834,10 @@ impl Game {
                 Some((on, d.num(g, "alwaysVisible") != 0.0, model, clip))
             })
             .collect();
+        let theirs: Vec<&Clips> = legs.iter().map(|l| &l.2.clips).collect();
+        let doors = gear
+            .and_then(|g| self.out_by_list(&hull.clips, &theirs, &list, &d.text(g, "fragment"), &d.text(g, "fragmentDeploy")))
+            .or_else(|| self.out_by_name(&hull.clips, true));
         let end = legs.iter().filter_map(|l| l.3.as_ref()).chain(&doors).map(|c| c.end).fold(0.0, f32::max);
 
         let mut build = Build { ship: Ship { secs: end / FRAMES, parts: vec![Part { way: vec![STAY], leg: false }], ..Default::default() }, ..Default::default() };
@@ -786,7 +845,7 @@ impl Game {
         let long = hull.form.points.iter().map(|(p, on)| put(&ways[*on][0], *p)[1]).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
         build.grain = ((long.1 - long.0) * GRAIN).max(0.002);
         if !build.add(&hull.form, &ways, false) {
-            return Err(broken());
+            return finer.map(|f| Ok(Err(f))).unwrap_or_else(|| Err(broken()));
         }
         for (on, stays, model, clip) in &legs {
             let own: Vec<Vec<Place>> = model.way(clip.as_ref(), end).iter().map(|w| w.iter().zip(&ways[*on]).map(|(own, on)| chain(on, own)).collect()).collect();
@@ -798,8 +857,11 @@ impl Game {
             let mut known = HashMap::new();
             self.carried(l, &hull, &ways, 0, &mut known, &mut build);
         }
+        if let Some(faces) = finer.filter(|_| build.full) {
+            return Ok(Err(faces));
+        }
         build.ship.soften();
-        Ok((build.ship, notes))
+        Ok(Ok((build.ship, notes)))
     }
 
     /// Adds what hangs on a model as the maker delivers it, and what hangs on that.
@@ -811,7 +873,9 @@ impl Game {
             let kind = self.component(item, "SAttachableComponentParams").and_then(|c| d.object(c, "AttachDef")).map(|a| d.text(a, "Type")).unwrap_or_default();
             // shortcut: a port is taken for the joint of the same name; the few that name another one are left out
             let (true, Some(at)) = (OUTSIDE.contains(&kind.as_str()), on.joint(&d.text(e, "itemPortName"))) else { continue };
-            let Some(path) = self.shape(item).filter(|p| !p.is_empty()) else { continue };
+            // not the doors inside: nobody sees them, and a large ship has dozens
+            let inside = |p: &str| kind == "Door" && p.to_ascii_lowercase().contains("interior");
+            let Some(path) = self.shape(item).filter(|p| !p.is_empty() && !inside(p)) else { continue };
             let Some(model) = known.entry(path.clone()).or_insert_with(|| self.model(&path, ITEM).map(Into::into)).clone() else { continue };
             if depth == 0 {
                 let spot = ways[at][0].map(|r| r[3]);
@@ -839,6 +903,8 @@ struct Build {
     ship: Ship,
     known: HashMap<(u16, [i32; 3]), usize>,
     grain: f32,
+    /// Something did not fit.
+    full: bool,
 }
 
 impl Build {
@@ -870,6 +936,7 @@ impl Build {
                 self.ship.points.truncate(points);
                 self.ship.faces.truncate(faces);
                 self.known.retain(|_, i| *i < points);
+                self.full = true;
                 return false;
             }
             let mut same = corners;
@@ -987,6 +1054,22 @@ mod tests {
         assert!(near(&ways(&plain)), "{:?}", ways(&plain));
     }
 
+    /// The end of the last entry was taken for the beginning of the names: where it did not end in a zero, the
+    /// first name was lost, every movement bore the name of the next one, and the legs of a dozen ships went
+    /// in for "out" (2026-12-31).
+    #[test]
+    fn every_movement_of_a_base_bears_its_own_name() {
+        let mut b = b"#ivo".to_vec();
+        put32(&mut b, &[0x900, 2, 16, 0x194F_BC50, 0x900, 48, 0, 0xF735_1608, 0x900, 132, 0]);
+        b.extend([0; 4]);
+        (0..2).for_each(|_| b.extend(&movement()[..40]));
+        put32(&mut b, &[2]);
+        // entries that end in anything but zeros
+        b.extend([0x3F; 2 * 48 + 4]);
+        b.extend(b"Animations/Leg/in.caf\0animations/leg/out.caf\0");
+        assert_eq!(Game::movements(&b).unwrap(), [("data\\animations\\leg\\in.caf".to_string(), 52), ("data\\animations\\leg\\out.caf".to_string(), 92)]);
+    }
+
     #[test]
     fn a_model_is_put_together_from_its_files() {
         let (joints, form) = (joints(&pieces()).unwrap(), form(&points(), None).unwrap());
@@ -1006,6 +1089,10 @@ mod tests {
         // turned to the left by then
         assert!(near(put(&way[1][STEPS], [1.0, 0.0, 0.0]), [3.5, 8.0, 0.0]));
         assert!(near(put(&way[0][STEPS], [0.0; 3]), [1.0, 0.0, 0.0]));
+        // as a list of movements may play it: backwards at half the speed takes twice as long and begins at the end
+        let slow = clip.clone().at_speed(-0.5);
+        assert_eq!(slow.end, 20.0);
+        assert!(near(put(&model.way(Some(&slow), 20.0)[1][0], [0.0; 3]), [3.5, 7.0, 0.0]) && near(put(&model.way(Some(&slow), 20.0)[1][STEPS], [0.0; 3]), [1.5, 7.0, 0.0]));
         let back = model.way(Some(&clip.backwards()), 10.0);
         assert!(near(put(&back[1][0], [0.0; 3]), [3.5, 7.0, 0.0]) && near(put(&back[1][STEPS], [0.0; 3]), [1.5, 7.0, 0.0]));
         // without a movement every piece is where the file says
@@ -1140,12 +1227,9 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// `SHIPS=aegs_gladius,krig SHIP_OUT=sheet.png cargo test real_ships -- --ignored --nocapture`: the ships
-    /// of this PC's game whose name has one of the words (none: all), from above and from below, gear up and down.
-    #[test]
-    #[ignore]
-    fn real_ships() {
-        let game = Game::open(&crate::gamedata::tests::real_game()).unwrap();
+    /// Something made for every ship of this PC's game whose name has one of the words of `SHIPS` (none: all),
+    /// one for each hull, by name; also how long it took.
+    fn real<T: Send>(game: &Game, make: impl Fn(&Game, &str) -> T + Sync) -> Vec<(String, T, std::time::Duration)> {
         let words = std::env::var("SHIPS").unwrap_or_default().to_lowercase();
         let mut names = game.ships();
         names.retain(|n| words.split(',').any(|w| n.contains(w)));
@@ -1159,7 +1243,7 @@ mod tests {
                 s.spawn(|| {
                     while let Some(name) = names.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                         let at = std::time::Instant::now();
-                        let got = game.ship(name);
+                        let got = make(game, name);
                         made.lock().unwrap().push((name.clone(), got, at.elapsed()));
                     }
                 });
@@ -1167,6 +1251,161 @@ mod tests {
         });
         let mut made = made.into_inner().unwrap();
         made.sort_by(|a, b| a.0.cmp(&b.0));
+        made
+    }
+
+    /// What looks odd about the way a ship's gear goes out; nothing for one that moves as expected.
+    fn odd(ship: &Ship) -> Vec<String> {
+        let mut out = Vec::new();
+        let moving: Vec<usize> = (0..ship.parts.len()).filter(|i| ship.parts[*i].way.len() > 1).collect();
+        let Some(steps) = moving.first().map(|i| ship.parts[*i].way.len()) else { return out };
+        let mut sums = vec![([0.0f32; 3], 0usize); ship.parts.len()];
+        for (p, part) in &ship.points {
+            let s = &mut sums[*part as usize];
+            (0..3).for_each(|k| s.0[k] += p[k]);
+            s.1 += 1;
+        }
+        let mid = |i: usize| sums[i].0.map(|v| v / sums[i].1.max(1) as f32);
+        // what stays; where every piece of the hull moves, all of it as it lies with the gear up
+        let stays = ship.points.iter().any(|p| p.1 == 0);
+        let hull = || ship.points.iter().filter(move |p| !stays || p.1 == 0).map(|p| put(&ship.parts[p.1 as usize].way[0], p.0));
+        let low: Point = std::array::from_fn(|k| hull().map(|p| p[k]).fold(f32::MAX, f32::min));
+        let high: Point = std::array::from_fn(|k| hull().map(|p| p[k]).fold(f32::MIN, f32::max));
+        let size = (0..3).map(|k| high[k] - low[k]).fold(0.0, f32::max);
+        let far = |a: Point, b: Point| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt();
+        // how far a part's form is from where it was a step before: a piston that turns about itself, as the
+        // game's files have it, looks the same and does not count
+        let mut own: Vec<Vec<Point>> = vec![Vec::new(); ship.parts.len()];
+        ship.points.iter().for_each(|(p, part)| own[*part as usize].push(*p));
+        let some = |i: usize, n: usize| own[i].iter().step_by((own[i].len() / n).max(1));
+        let step = |i: usize, k: usize| {
+            let (a, b) = (&ship.parts[i].way[k], &ship.parts[i].way[k + 1]);
+            let was: Vec<Point> = some(i, 300).map(|p| put(a, *p)).collect();
+            some(i, 30).map(|p| put(b, *p)).map(|p| was.iter().map(|w| far(*w, p)).fold(f32::MAX, f32::min)).fold(0.0, f32::max)
+        };
+
+        // the legs: lower with the gear out than with it up
+        let lowest: Vec<f32> = (0..steps).map(|k| ship.points.iter().filter(|p| ship.parts[p.1 as usize].leg).map(|p| put(&ship.parts[p.1 as usize].way[k.min(ship.parts[p.1 as usize].way.len() - 1)], p.0)[2]).fold(f32::MAX, f32::min)).collect();
+        if lowest[0] < f32::MAX {
+            let (up, down, least) = (lowest[0], lowest[steps - 1], lowest.iter().copied().fold(f32::MAX, f32::min));
+            if down > up - 0.02 * size {
+                out.push(format!("legs do not go down ({up:.2} to {down:.2})"));
+            }
+            if up < low[2] - 0.04 * size {
+                out.push(format!("legs hang {:.2} below the hull when up", low[2] - up));
+            }
+            if down - least > 0.03 * size {
+                out.push(format!("legs come up again by {:.2}", down - least));
+            }
+        }
+        let (mut jumps, mut worst, mut lone, mut away) = (0, 0.0f32, 0, 0.0f32);
+        let (mut apart, mut gone) = ((0.0f32, String::new()), String::new());
+        let (mut first, mut last) = (steps, 0);
+        for i in &moving {
+            let d: Vec<f32> = (0..steps - 1).map(|k| step(*i, k)).collect();
+            let all: f32 = d.iter().sum();
+            if all < 0.01 * size || sums[*i].1 < 3 {
+                continue;
+            }
+            for (k, v) in d.iter().enumerate().filter(|(_, v)| **v > 1e-4) {
+                (first, last) = (first.min(k), last.max(k + 1));
+                let beside = d[k.saturating_sub(1)].max(d[(k + 1).min(d.len() - 1)]);
+                let beside = if k == 0 { d[1] } else if k == d.len() - 1 { d[k - 1] } else { beside };
+                if *v > 0.03 * size && *v > 4.0 * beside {
+                    jumps += 1;
+                    worst = worst.max(*v);
+                }
+            }
+            // its mirror image on the other side goes the same way
+            let at = |i: usize, k: usize| put(&ship.parts[i].way[k], mid(i));
+            let other = |j: usize, k: usize| far(at(j, k), [-at(*i, k)[0], at(*i, k)[1], at(*i, k)[2]]);
+            if at(*i, 0)[0].abs() > 0.01 * size {
+                // of those that begin as its mirror image, the one that stays closest: legs lie folded up there
+                let most = |j: usize| (0..steps).map(|k| (other(j, k), k)).fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a });
+                let twin = moving.iter().filter(|j| *j != i && other(**j, 0) < 0.01 * size).min_by(|a, b| most(**a).0.total_cmp(&most(**b).0));
+                if let Some(twin) = twin {
+                    let (by, k) = most(*twin);
+                    if by > 0.03 * size {
+                        lone += 1;
+                        if by > apart.0 {
+                            apart = (by, format!("by {by:.2} at step {k}: {:.2?} of {} points{} against {:.2?}, at the end {:.2?} against {:.2?}", at(*i, k), sums[*i].1, if ship.parts[*i].leg { ", leg" } else { "" }, at(*twin, k), at(*i, steps - 1), at(*twin, steps - 1)));
+                        }
+                    }
+                }
+            }
+            for k in 0..steps {
+                let p = at(*i, k);
+                let by = (0..3).map(|a| (low[a] - p[a]).max(p[a] - high[a]).max(0.0)).fold(0.0, f32::max);
+                if by > away {
+                    (away, gone) = (by, format!("{:.2?} of {} points at step {k}, from {:.2?}; hull {low:.1?} to {high:.1?}", p, sums[*i].1, at(*i, 0)));
+                }
+            }
+        }
+        if jumps > 0 {
+            out.push(format!("{jumps} jumps, up to {worst:.2}"));
+        }
+        if lone > 0 {
+            out.push(format!("{lone} parts go another way than their twin, {}", apart.1));
+        }
+        if away > 0.15 * size {
+            out.push(format!("a part gets {away:.2} away from the hull: {gone}"));
+        }
+        if first < steps && (first > steps / 4 || last < steps * 2 / 3) {
+            out.push(format!("moves only from step {first} to {last} of {}", steps - 1));
+        }
+        out
+    }
+
+    /// The movements a ship's files offer for its gear by name, with frames and tracks of each that reads.
+    fn told(game: &Game, class: &str) -> Vec<String> {
+        let d = &game.db;
+        let ship = game.entities[class];
+        let Some(gear) = game.component(ship, "VehicleComponentParams").and_then(|v| d.follow(v, "landingSystem")) else { return vec!["no landing system".into()] };
+        let words = ["extend", "deploy", "open", "retract", "close", "gear", "landing"];
+        let names = |clips: &Clips| {
+            let named = clips.0.iter().filter(|c| words.iter().any(|w| c.0.to_ascii_lowercase().contains(w)));
+            named.map(|c| format!("{}={}", c.0, game.clip(clips, &c.0).map_or("unread".into(), |c| format!("{:.0}f/{}t", c.end, c.tracks.len())))).collect::<Vec<_>>().join(", ")
+        };
+        let list = game.component(ship, "SAnimationControllerParams").map(|c| d.text(c, "AnimationDatabase")).unwrap_or_default();
+        let mut out = Vec::new();
+        let legs: Vec<(String, String, Option<Model>)> = d.objects(gear, "gears").into_iter().filter_map(|g| Some((d.text(d.object(g, "geometry")?, "path"), d.text(g, "bone")))).map(|(path, on)| (game.model(&path, 1), path, on)).map(|(m, path, on)| (path, on, m)).collect();
+        if let Some(hull) = game.shape(ship).and_then(|p| game.model(&p, 1)) {
+            let (fragment, tag) = (d.text(gear, "fragment"), d.text(gear, "fragmentDeploy"));
+            let theirs: Vec<&Clips> = legs.iter().filter_map(|l| l.2.as_ref()).map(|m| &m.clips).collect();
+            let by_list = game.out_by_list(&hull.clips, &theirs, &list, &fragment, &tag).map(|c| (c.end, c.tracks.len()));
+            out.push(format!("hull: {list} {fragment}/{tag} gives {by_list:?}; by name: {}", names(&hull.clips)));
+        }
+        out.extend(legs.iter().map(|(path, on, leg)| format!("leg {path} on {on}: {}", leg.as_ref().map_or("no model".into(), |m| names(&m.clips)))));
+        out
+    }
+
+    /// `SHIPS=aegs_gladius,krig cargo test --release real_gear -- --ignored --nocapture`: the ships whose gear
+    /// moves oddly, by what `odd` measures, and the movements their files name. Do it after a patch.
+    #[test]
+    #[ignore]
+    fn real_gear() {
+        let game = Game::open(&crate::gamedata::tests::real_game()).unwrap();
+        let all = std::env::var("GEAR_ALL").is_ok();
+        for (name, got, _) in real(&game, |game, name| game.ship(name).map(|(ship, notes)| (odd(&ship), ship.secs, notes))) {
+            match got {
+                Err(e) => println!("{name}: {e}"),
+                Ok((odd, _, notes)) if odd.is_empty() && notes.is_empty() && !all => {}
+                Ok((odd, secs, notes)) => {
+                    println!("{name}: {secs:.1} s; {}; {}", odd.join("; "), notes.join("; "));
+                    told(&game, &name).iter().for_each(|l| println!("    {l}"));
+                }
+            }
+        }
+    }
+
+    /// `SHIPS=aegs_gladius,krig SHIP_OUT=sheet.png cargo test real_ships -- --ignored --nocapture`: the ships
+    /// of this PC's game whose name has one of the words (none: all), from above and from below, gear up and down.
+    #[test]
+    #[ignore]
+    fn real_ships() {
+        let game = Game::open(&crate::gamedata::tests::real_game()).unwrap();
+        let words = std::env::var("SHIPS").unwrap_or_default().to_lowercase();
+        let made = real(&game, |game, name| game.ship(name));
         let paint = Paint { dark: Color32::from_rgb(20, 45, 60), light: Color32::from_rgb(170, 230, 255), line: Color32::from_rgb(5, 15, 22) };
         let w: usize = std::env::var("SHIP_SIZE").map_or(230, |s| s.parse().unwrap());
         let h = w;
@@ -1191,7 +1430,8 @@ mod tests {
                     if std::env::var("SHIP_OUT").is_ok() {
                         let above = View { turn: 0.0, pitch: std::env::var("SHIP_PITCH").map_or(0.95, |s| s.parse().unwrap()) };
                         let behind = View { pitch: 0.0, ..above };
-                        rows.push([(1.0, above), (1.0, behind), (0.5, behind), (0.0, behind)].map(|(out, view)| picture(ship, out, view, paint, FINE, [w, h]).0));
+                        // `SHIP_UP`: from above with the gear up
+                        rows.push([(std::env::var("SHIP_UP").map_or(1.0, |_| 0.0), above), (1.0, behind), (0.5, behind), (0.0, behind)].map(|(out, view)| picture(ship, out, view, paint, FINE, [w, h]).0));
                     }
                 }
             }

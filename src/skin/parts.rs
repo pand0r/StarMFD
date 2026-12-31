@@ -139,12 +139,14 @@ enum Pic {
 /// The player's ship in 3D, as large as fits into `r`, and where in it something is. Without a model of
 /// it `outline` paints instead.
 pub fn craft(p: &Painter, r: Rect, d: &Data, paint: model::Paint, view: View, outline: impl FnOnce()) -> Option<(Rect, Shown)> {
-    let Some(model::Now { ship, out, tilt }) = d.craft() else {
+    let Some(model::Now { ship, out, tilt, down }) = d.craft() else {
         outline();
         return None;
     };
-    // while its gear is out the eye looks straight at the ship
-    let view = View { pitch: view.pitch * (1.0 - ease(tilt)), ..view };
+    // while its gear is out the eye looks straight at the ship. Only an eye behind it goes up for a ship that
+    // stands up then (`model::landed`): one beside it stays where it is
+    let to = if down > view.pitch && view.turn != 0.0 { view.pitch } else { down };
+    let view = View { pitch: view.pitch + (to - view.pitch) * ease(tilt), ..view };
     let ppp = p.ctx().pixels_per_point();
     // more would be finer than the model
     let size = r.size() * (ppp.min(900.0 / r.width().max(r.height()).max(1.0)));

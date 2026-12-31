@@ -64,6 +64,9 @@ pub struct Sim {
     pub scenario: Scenario,
     /// Manufacturer name sent in the vehicle frame.
     pub manufacturer: String,
+    /// The class of the ship: one of this PC's models, or none for the made-up one. Only a debug build names
+    /// one (`SHOT_SHIP`, the list of `web::ships`).
+    pub class: String,
     last_scenario: Option<Scenario>,
     scenario_at: u64,
     seq: u64,
@@ -110,6 +113,7 @@ impl Sim {
         Self {
             scenario: shot("SCENARIO").and_then(|s| Scenario::ALL.get(s.parse::<usize>().ok()?).copied()).unwrap_or(Scenario::OnFoot),
             manufacturer: shot("MAKER").unwrap_or_else(|| "Aegis Dynamics".into()),
+            class: shot("SHIP").unwrap_or_default(),
             last_scenario: None,
             scenario_at: 0,
             seq: 0,
@@ -367,7 +371,7 @@ impl Sim {
         let vehicle = seated.then(|| VehicleFrame {
             state: Some(VehicleState {
                 // the mining and salvage mode buttons go by the ship's name (`pages::fits`)
-                name: shot("NAME").unwrap_or_else(|| match s {
+                name: shot("NAME").or_else(|| (!self.class.is_empty()).then(|| self.class.clone())).unwrap_or_else(|| match s {
                     Scenario::Ground => "Demo vehicle",
                     Scenario::Hover => "Demo bike",
                     Scenario::Mining | Scenario::Scan => "Demo Prospector",
@@ -375,7 +379,7 @@ impl Sim {
                     _ => "Demo ship",
                 }
                 .into()),
-                class_name: shot("SHIP").unwrap_or_default(),
+                class_name: self.class.clone(),
                 manufacturer: self.manufacturer.clone(),
                 r#type: match s {
                     Scenario::Ground => VehicleType::Ground,

@@ -750,16 +750,19 @@ impl Host {
         }
     }
 
-    /// Made up, but for the pictures of the website.
-    fn demo_craft() -> Craft {
-        let Some(class) = crate::demo::shot("SHIP") else { return Craft::sample() };
-        let ship = eframe::storage_dir("StarMFD").and_then(|f| crate::gamemodel::find(&f, LIVE, &class)).unwrap_or_default();
-        Craft { class, ship }
+    /// Made up, unless the demo of a debug build names a ship of this PC's models: for the pictures of the
+    /// website (`SHOT_SHIP`), and to see how a tablet takes each model (`web::ships`).
+    fn demo_craft(class: &str) -> Craft {
+        if class.is_empty() {
+            return Craft::sample();
+        }
+        let ship = eframe::storage_dir("StarMFD").and_then(|f| crate::gamemodel::find(&f, LIVE, class)).unwrap_or_default();
+        Craft { class: class.into(), ship }
     }
 
     /// No ship, or no model of it.
     fn no_craft(&mut self) {
-        self.craft.send_replace(if self.demo { Self::demo_craft() } else { Craft::default() });
+        self.craft.send_replace(if self.demo { Self::demo_craft(&crate::demo::shot("SHIP").unwrap_or_default()) } else { Craft::default() });
         self.craft_of = None;
     }
 
@@ -771,10 +774,17 @@ impl Host {
     /// The player sits in this ship: takes its model from our folder. Call it from `App::logic`.
     fn follow(&mut self, class: &str) {
         let of = (class.to_string(), self.ships, self.exported.clone());
-        if self.demo || class.is_empty() || self.craft_of.as_ref() == Some(&of) {
+        if class.is_empty() || self.craft_of.as_ref() == Some(&of) {
             return;
         }
         self.craft_of = Some(of);
+        if self.demo {
+            // its frames name a ship only in a debug build; the same one need not go to every tablet again
+            if self.craft.borrow().class != class {
+                self.craft.send_replace(Self::demo_craft(class));
+            }
+            return;
+        }
         // after a patch the one from before is better than none, until the player allows a new read
         let ship = self.game_dir().zip(eframe::storage_dir("StarMFD")).filter(|_| self.ships).and_then(|(game, folder)| crate::gamemodel::find(&folder, &gamelog::channel(&game), class));
         self.craft.send_replace(Craft { class: class.into(), ship: ship.unwrap_or_default() });
@@ -2145,9 +2155,13 @@ mod tests {
     fn the_game_is_read_only_with_the_players_word_and_while_it_is_closed() {
         let mut rig = looks::Rig::new(vec2(400.0, 600.0));
         let h = &mut rig.app.host;
-        // the demo has a made-up ship, whatever the game says
-        h.follow("TEST_No_Such_Ship");
+        // the demo has a made-up ship, and never looks at the game for another: a debug build may name one of
+        // this PC's models, and without a model of it the skin draws its plain ship
+        h.follow("");
         assert_eq!(*h.craft.borrow(), Craft::sample());
+        h.follow("TEST_No_Such_Ship");
+        assert_eq!(*h.craft.borrow(), Craft { class: "TEST_No_Such_Ship".into(), ..Default::default() });
+        assert!(h.export.is_none() && h.reading.is_none());
 
         // a game that is none, in a channel of its own
         let dir = std::env::temp_dir().join(format!("starmfd-follow-{}", std::process::id()));

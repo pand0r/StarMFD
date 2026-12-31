@@ -34,7 +34,7 @@ const SILENCE: Duration = Duration::from_secs(5);
 /// also hold up the check for `SILENCE`. The client gives up and redials after the same 3 s.
 const STUCK: Duration = Duration::from_secs(3);
 /// What a send gets on top of `STUCK` for every byte that is on its way. The first update brings the catalogue
-/// and the ship's model, up to a megabyte, which a weak Wi-Fi does not take in three seconds: the client was
+/// and the ship's model, up to two megabytes, which a weak Wi-Fi does not take in three seconds: the client was
 /// dropped, redialled and got the same again, without an end (up to 0.5.2).
 // shortcut: 100 KB a second (0.8 Mbit/s) is a guess; give more time if tablets on slow links still fall out.
 const PER_BYTE: Duration = Duration::from_micros(10);
@@ -131,13 +131,76 @@ async fn bind(addr: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
 
 /// Every route sits above the `guard` layer: axum applies a layer only to routes added before it.
 fn router(shared: Shared) -> Router {
-    Router::new()
+    let routes = Router::new()
         .route("/{token}", get(|Path(t): Path<String>| async move { Redirect::permanent(&format!("/{t}/")) }))
         .route("/{token}/", get(|| async { file("index.html") }))
         .route("/{token}/ws", get(ws))
-        .route("/{token}/{file}", get(|Path((_, name)): Path<(String, String)>| async move { file(&name) }))
-        .layer(middleware::from_fn_with_state(shared.clone(), guard))
-        .with_state(shared)
+        .route("/{token}/{file}", get(|Path((_, name)): Path<(String, String)>| async move { file(&name) }));
+    #[cfg(debug_assertions)]
+    let routes = routes.route("/{token}/ships", get(ships::page)).route("/{token}/ships/{class}", get(ships::sit));
+    routes.layer(middleware::from_fn_with_state(shared.clone(), guard)).with_state(shared)
+}
+
+/// Debug builds only, for the demo: `/<token>/ships` is the tablet's client with a list of all ships above it,
+/// to see how a tablet takes each of this PC's models. Choosing one seats the demo's pilot in it.
+#[cfg(debug_assertions)]
+mod ships {
+    use super::*;
+
+    const PAGE: &str = r#"<!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>StarMFD ships</title>
+<style>html,body{margin:0;height:100%;background:#111;color:#ddd;font:16px system-ui}body{display:flex;flex-direction:column}
+#bar{display:flex;gap:8px;padding:6px;align-items:center}select,button{font:inherit;padding:6px 10px}iframe{flex:1;border:0}</style>
+<div id=bar><select id=maker></select><select id=ship></select><button id=prev>&lt;</button><button id=next>&gt;</button><span id=said></span></div>
+<iframe src="./"></iframe>
+<script>
+const all = [/*SHIPS*/], of = n => n.split('_')[0].toUpperCase(), $ = id => document.getElementById(id);
+let at = -1;
+function fill(sel, list, now) { sel.innerHTML = ''; for (const n of list) sel.add(new Option(n, n, false, n == now)); }
+async function go(to) {
+  if (to < 0 || to >= all.length) return;
+  at = to;
+  fill($('maker'), [...new Set(all.map(of))], of(all[at]));
+  fill($('ship'), all.filter(n => of(n) == of(all[at])), all[at]);
+  const from = performance.now(), r = await fetch('ships/' + all[at]);
+  $('said').textContent = r.ok ? await r.text() + ', answered in ' + Math.round(performance.now() - from) + ' ms' : 'Not in the demo: switch it on at the PC';
+}
+$('maker').onchange = e => go(all.findIndex(n => of(n) == e.target.value));
+$('ship').onchange = e => go(all.indexOf(e.target.value));
+$('prev').onclick = () => go(at - 1);
+$('next').onclick = () => go(at + 1);
+fill($('maker'), ['Maker', ...new Set(all.map(of))], 'Maker');
+$('said').textContent = all.length ? 'Choose a ship' : 'This PC has no models: let StarMFD make them, outside of the demo';
+</script>"#;
+
+    /// Where StarMFD keeps the models of the LIVE channel (`gamemodel::file`).
+    fn folder() -> Option<std::path::PathBuf> {
+        Some(eframe::storage_dir("StarMFD")?.join("ships").join("LIVE"))
+    }
+
+    pub async fn page() -> Response {
+        let mut names: Vec<String> = folder().and_then(|f| std::fs::read_dir(f).ok()).into_iter().flatten().flatten().filter_map(|f| f.file_name().to_string_lossy().strip_suffix(".bin").map(str::to_string)).collect();
+        names.sort();
+        // names of files we wrote: letters, digits, _ and -
+        let list = names.iter().filter(|n| n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')).map(|n| format!("'{n}'")).collect::<Vec<_>>().join(",");
+        ([(header::CONTENT_TYPE, "text/html"), (header::CACHE_CONTROL, "no-cache")], PAGE.replace("/*SHIPS*/", &list)).into_response()
+    }
+
+    /// The demo's pilot sits in this ship from now on; the answer tells how large its model is.
+    pub async fn sit(State(s): State<Shared>, Path((_, class)): Path<(String, String)>) -> Response {
+        let Some(sim) = s.link.borrow().sim.clone() else { return StatusCode::CONFLICT.into_response() };
+        let Some(size) = crate::gamemodel::file(&eframe::storage_dir("StarMFD").unwrap_or_default(), "LIVE", &class).and_then(|f| std::fs::metadata(f).ok()) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        {
+            let mut sim = sim.lock().unwrap();
+            (sim.class, sim.scenario) = (class.clone(), crate::demo::Scenario::Pilot);
+        }
+        // the app takes the model from its folder when it sees the frame
+        s.ctx.request_repaint();
+        format!("{class}, {} KB", size.len() / 1024).into_response()
+    }
 }
 
 /// Every request needs the token as first path segment and must come from the local network,

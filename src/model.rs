@@ -486,6 +486,8 @@ pub struct Now {
     pub out: f32,
     /// How far the eye has come down.
     pub tilt: f32,
+    /// ... and to which pitch (`View`): 0 is right behind the ship.
+    pub down: f32,
 }
 
 #[derive(Default)]
@@ -521,10 +523,24 @@ pub fn step(down: Option<bool>, now: f64) -> bool {
 pub fn now(class: &str) -> Option<Now> {
     HELD.with_borrow(|h| {
         let (ship, g) = (h.ship.as_ref().filter(|_| h.class == class)?, h.gear?);
-        // Gatac builds upright: from behind their ships show nothing one would know them by (the user's wish)
-        let upright = class.get(..5).is_some_and(|c| c.eq_ignore_ascii_case("GAMA_"));
-        Some(Now { ship: Arc::clone(ship), out: g.out, tilt: if upright { 0.0 } else { g.tilt } })
+        let down = landed(class);
+        Some(Now { ship: Arc::clone(ship), out: g.out, tilt: if down.is_some() { g.tilt } else { 0.0 }, down: down.unwrap_or(0.0) })
     })
+}
+
+/// The pitch from which a ship is seen while its gear is out: from right behind, where the gear shows. `None`
+/// for one that is seen as in flight then: Gatac builds upright, and from behind such a ship shows nothing one
+/// would know it by (the user's wish). Not their Railen and Tyilui, which lie like other ships. Their Hyun
+/// stands up on its gear: it is seen a little more from above then, as it stands in a hangar (the user, with
+/// a picture of it, 2026-12-31; the pitch is our choice from four).
+pub fn landed(class: &str) -> Option<f32> {
+    let class = class.to_ascii_lowercase();
+    let is = |name: &str| class.starts_with(name);
+    match () {
+        _ if is("gama_hyun") => Some(1.3),
+        _ if is("gama_") && !is("gama_railen") && !is("gama_tyilui") => None,
+        _ => Some(0.0),
+    }
 }
 
 /// The made-up ship, or a real one kept from the game: `SHIP=file.bin`.
@@ -689,11 +705,11 @@ mod tests {
     }
 
     #[test]
-    fn a_gatac_ship_is_always_seen_from_above() {
-        for (class, tilt) in [("GAMA_Syulen", 0.0), ("AEGS_Gladius", 1.0)] {
+    fn a_gatac_ship_that_stands_upright_is_always_seen_from_above() {
+        for (class, tilt, down) in [("GAMA_Syulen", 0.0, 0.0), ("GAMA_Hyun", 1.0, 1.3), ("GAMA_Railen", 1.0, 0.0), ("gama_tyilui_PU_AI", 1.0, 0.0), ("AEGS_Gladius", 1.0, 0.0)] {
             set(&Craft { class: class.into(), ..Craft::sample() });
             step(Some(true), 1.0);
-            assert!(now(class).is_some_and(|n| n.out == 1.0 && n.tilt == tilt), "{class}");
+            assert!(now(class).is_some_and(|n| n.out == 1.0 && n.tilt == tilt && n.down == down), "{class}");
         }
     }
 
