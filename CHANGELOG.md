@@ -5,6 +5,16 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 five in ⚙ › Updates, and the release workflow publishes that of the new version as the release notes, which
 the app shows for a waiting update.
 
+## 0.5.4
+- Quantum travel: your ship from behind with streaks of light rushing past; in NAV the shields make room for it
+- Blueprints: a search field finds them by name, kind, size or class
+- The BLUEPRINTS page is a tab in every seat too; switch it off in ⚙ › Blueprints › "Also in a ship"
+
+### Deutsch
+- Quantum-Reise: dein Schiff von hinten, Lichtstreifen rasen vorbei; im NAV-Modus machen die Schilde ihm Platz
+- Blueprints: ein Suchfeld findet sie nach Name, Art, Größe oder Klasse
+- Die Seite BLUEPRINTS ist auch in jedem Sitz ein Tab; abschaltbar unter ⚙ › Blueprints › „Auch im Schiff“
+
 ## 0.5.3
 - Ship models: landing gear, wings and single legs move the right way on many ships, and hulls are drawn in finer detail
 - No action without a press on its tile: the tap that closed the settings could send "Jettison volatile cargo"
