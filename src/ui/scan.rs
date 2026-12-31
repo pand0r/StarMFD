@@ -300,7 +300,8 @@ impl App {
     /// The whole page; it fits its room and scrolls only inside the list.
     pub(super) fn scanner(&mut self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>, dim: bool, now: f64, room: Rect) {
         const LEAST: f32 = 470.0;
-        let mut acts = if self.scan.signals().is_empty() { Vec::new() } else { self.scan.typed_keys(ui.ctx()) };
+        // an open search field on another MFD has the keyboard
+        let mut acts = if self.searching || self.scan.signals().is_empty() { Vec::new() } else { self.scan.typed_keys(ui.ctx()) };
         if self.scan.tool.is_none() {
             egui::ScrollArea::vertical().id_salt("scan_closed").show(ui, |ui| self.scan_closed(ui, th, frame, dim, now, room, &mut acts));
         } else if room.height() < LEAST {

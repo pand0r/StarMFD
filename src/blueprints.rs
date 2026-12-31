@@ -199,7 +199,8 @@ impl Catalogue {
                     c.blueprints.push(Blueprint {
                         name,
                         group,
-                        kind,
+                        // catalogues made up to 0.5.3 call it so; reading it this way spares the player a new read of the game
+                        kind: if kind == "Reactor" { "Power plant" } else { kind },
                         size: size.parse().ok(),
                         class,
                         grade,

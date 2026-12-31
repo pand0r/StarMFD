@@ -149,7 +149,7 @@ impl Skin for Console {
             ],
             PageId::Ship => vec![
                 Block::Hero(Hero { shows: &["Vehicle"], h: 122.0, grow: 0.0, on: vec![] }),
-                group("Power", 4, if low { 122.0 } else { 146.0 }, 210.0, &[("Reactor", 1), ("Engines", 1), ("Weapons", 1), ("Shields", 1)]),
+                group("Power", 4, if low { 122.0 } else { 146.0 }, 210.0, &[("Power plant", 1), ("Engines", 1), ("Weapons", 1), ("Shields", 1)]),
                 keys(4, 92.0, 118.0, &[("Doors", 1), ("Door lock", 1), ("Lights", 1), ("Night vision", 1)]),
                 keys(3, 62.0, 90.0, &[("Toggle ports", 1), ("Scan mode", 1), ("Mining mode", 1), ("Salvage mode", 1)]),
             ],
@@ -365,7 +365,7 @@ impl Skin for Console {
             _ if t.action.is_none() && t.ring.is_none() => window(p, t, th),
             _ if t.powered || t.danger => guarded(p, t, th),
             Look::Value if t.switchy => {
-                let power = ["Reactor", "Engines", "Weapons", "Shields", "Power"].contains(&t.key);
+                let power = ["Power plant", "Engines", "Weapons", "Shields", "Power"].contains(&t.key);
                 if power && r.height() >= 100.0 && r.width() >= 60.0 {
                     rocker(p, t, th);
                 } else if t.key == "Landing gear" && r.height() >= 160.0 {

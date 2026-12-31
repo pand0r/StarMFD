@@ -382,6 +382,8 @@ pub fn key(p: &Painter, t: &TileView, r: Rect, ink: &Ink, small: f32, big: f32, 
         p.galley(pos2(text.left(), text.center().y - g.size().y / 2.0), g, col);
         return;
     }
+    // nor without a readable name over the value ("Power plant" in the middle of the Glass cockpit's ship)
+    let pic = pic && fitted(p, &th.label(&t.label), small, r.width() - side - 8.0, font) >= MIN_TEXT;
     let text = icon_right(p, t, r, side, pic, ink);
     let mut lines = t.value.split('\n');
     let first = lines.next().unwrap_or_default();

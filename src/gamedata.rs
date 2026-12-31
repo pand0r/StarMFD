@@ -551,7 +551,7 @@ pub const KINDS: [(&str, &str, &str); 20] = [
     ("WeaponAttachment", "FPS weapons", "Attachment"),
     ("WeaponGun", "Ship weapons", "Gun"),
     ("Cooler", "Components", "Cooler"),
-    ("PowerPlant", "Components", "Reactor"),
+    ("PowerPlant", "Components", "Power plant"),
     ("Shield", "Components", "Shield"),
     ("Radar", "Components", "Radar"),
     ("QuantumDrive", "Components", "Quantum"),

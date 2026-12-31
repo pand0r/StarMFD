@@ -97,7 +97,7 @@ impl Skin for Glass {
                 let on = if low { vec![] } else { nodes(w).to_vec() };
                 vec![
                     Block::Hero(Hero { shows: &["Vehicle"], h: (w * 0.62).clamp(230.0, 440.0), grow: 1.0, on }),
-                    keys(4, 60.0, 92.0, &[("Reactor", 1), ("Engines", 1), ("Weapons", 1), ("Shields", 1)]),
+                    keys(4, 60.0, 92.0, &[("Power plant", 1), ("Engines", 1), ("Weapons", 1), ("Shields", 1)]),
                     keys(4, 62.0, 92.0, &[
                         ("Doors", 1), ("Door lock", 1), ("Toggle ports", 1), ("Lights", 1), ("Night vision", 1),
                         ("Scan mode", 1), ("Mining mode", 1), ("Salvage mode", 1),
@@ -285,7 +285,7 @@ fn nodes(w: f32) -> [(&'static str, [f32; 4]); 4] {
     // the reactor stays inside the shield ring, which does not grow with the width alone
     let core = (130.0 / w).min(0.17);
     [
-        ("Reactor", [0.5 - core / 2.0, 0.39, core, 0.16]),
+        ("Power plant", [0.5 - core / 2.0, 0.39, core, 0.16]),
         ("Weapons", [0.026, 0.2, 0.24, 0.16]),
         ("Shields", [0.734, 0.2, 0.24, 0.16]),
         ("Engines", [0.38, 0.755, 0.24, 0.16]),

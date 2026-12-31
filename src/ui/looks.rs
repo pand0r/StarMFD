@@ -309,6 +309,7 @@ fn the_settings_read() {
                     rig.app.host.swap_group("PTU".into());
                 }
                 rig.app.no_tracker = j == 1;
+                rig.app.foot_only = j == 2;
                 rig.app.show_debug = j != 1;
                 rig.app.alarm = [sound::BOTH, sound::PC, 0][j];
                 rig.app.host.game = here();
@@ -516,6 +517,27 @@ fn without_the_tracker_the_page_is_gone() {
     assert!(!tab(&mut rig));
 }
 
+/// The blueprints follow into every seat as a tab, never as an MFD more, unless the player keeps them on foot.
+#[test]
+fn in_a_seat_the_blueprints_are_a_tab_until_switched_off() {
+    for scenario in [Scenario::Pilot, Scenario::Ground, Scenario::Gunner] {
+        let mut rig = Rig::dressed(vec2(1600.0, 740.0), SKINS[0], scenario, "Aegis");
+        let tab = |rig: &mut Rig| texts(&rig.settle()).iter().any(|(_, t)| t.galley.text().eq_ignore_ascii_case("Blueprints"));
+        assert!(tab(&mut rig), "{scenario:?}");
+        let others = context::pages(Some(&rig.frame())).iter().filter(|p| **p != PageId::Blueprints).count();
+        assert_eq!(rig.app.panels.len(), others.min(3), "{scenario:?}");
+        rig.app.foot_only = true;
+        assert!(!tab(&mut rig), "{scenario:?}");
+        rig.app.foot_only = false;
+        rig.app.no_tracker = true;
+        assert!(!tab(&mut rig), "{scenario:?}");
+    }
+    // on foot the switch changes nothing
+    let mut rig = Rig::dressed(vec2(632.0, 740.0), SKINS[0], Scenario::OnFoot, "Aegis");
+    rig.app.foot_only = true;
+    assert!(texts(&rig.settle()).iter().any(|(_, t)| t.galley.text().eq_ignore_ascii_case("Blueprints")));
+}
+
 fn away() -> ConnectionStatus {
     ConnectionStatus::Disconnected { last_error: Some("tcp connect error: connection refused".into()) }
 }
@@ -669,7 +691,7 @@ fn the_scanner_reads_and_works() {
 /// Pages of a look as pictures, to judge it without opening a window:
 /// `SNAP="glass,2,Aegis,632x740,Pilot,en;…" SNAP_OUT=sheet.png cargo test snap -- --ignored`
 /// (skin, index into `Scenario::ALL`, maker, size, pages of the panels joined by `+`; then as needed
-/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `hand`, `hip` or `off` for where the helmet is, `ask` for the question before the game is read, `update` for an update found at the start, `wait`, `setup`, `menu` or `refused` for the start page, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), or `@text` to tap a text).
+/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `hand`, `hip` or `off` for where the helmet is, `ask` for the question before the game is read, `update` for an update found at the start, `wait`, `setup`, `menu` or `refused` for the start page, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), `@text` to tap a text, or `#text` to type one).
 #[test]
 #[ignore]
 fn snap() {
@@ -748,6 +770,7 @@ fn snap() {
                 "stall" => rig.stall = true,
                 "tank" | "turret" | "now" => {}
                 a if a.starts_with('@') => rig.tap(&a[1..]),
+                a if a.starts_with('#') => drop(rig.step(a[1..].chars().map(|c| egui::Event::Text(c.into())).collect())),
                 a => rig.sim.apply(a),
             }
         }
@@ -1077,6 +1100,17 @@ fn the_blueprints_read_in_every_view() {
                 check(rig, shapes, &format!("{} {view} {size:?}{}", skin.id(), if german { " de" } else { "" }), &mut bad);
             };
             rig.turn(0, PageId::Blueprints);
+            // the search field takes what the keyboard types
+            rig.tap(tr("Search"));
+            look(&mut rig, "search, empty");
+            rig.step("shield s1".chars().map(|d| egui::Event::Text(d.into())).collect());
+            look(&mut rig, "search");
+            assert!(rig.app.searching, "{}: the field is not open", skin.id());
+            rig.app.panels[0].browse = Default::default();
+            // on a phone the groups lie below the fold: the wheel brings them up
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -120.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };
+            rig.step(vec![egui::Event::PointerMoved((size / 2.0).to_pos2()), wheel]);
+            (0..8).for_each(|_| drop(rig.step(vec![])));
             rig.tap(tr("Components"));
             look(&mut rig, "group");
             rig.tap(tr("Shield"));

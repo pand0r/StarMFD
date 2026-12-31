@@ -30,6 +30,8 @@ enum View {
     Materials,
     /// ... and the group its blueprints are narrowed to.
     Material(usize, Option<usize>),
+    /// What the PC's keyboard typed into the search field.
+    Search(String),
 }
 
 /// What the player changed on the page.
@@ -207,6 +209,10 @@ fn overview(s: &mut Sheet, marks: &[bool], have: &Collection, room: f32) {
         .take(3)
         .map(|(o, i)| Card { label: format!("{} · {}", tr("Received"), day(&o.day)), value: catalogue().blueprints[i].name.into(), tap: Some(Tap::Open(View::Item(i))), ..Default::default() })
         .collect();
+    // a keyboard on touch is no fun: only the PC searches
+    if !cfg!(target_arch = "wasm32") {
+        s.row(62.0, vec![(1.0, Card { label: tr("Search").into(), value: tr("Name or kind").into(), tap: Some(Tap::Open(View::Search(String::new()))), ..Default::default() })]);
+    }
     let top = s.y;
     if s.w >= 460.0 && !last.is_empty() {
         let h = 168.0;
@@ -286,6 +292,25 @@ fn wall(s: &mut Sheet, f: &Filter, marks: &[bool]) {
     if shown.is_empty() {
         s.head(tr("Nothing is missing here").into());
     }
+    s.grid(146.0, 8, 88.0, shown.into_iter().map(|i| item(i, marks)).collect());
+}
+
+/// The search: its field, lit because it takes the keyboard, and every blueprint whose name or kind has the text.
+fn found(s: &mut Sheet, text: &str, marks: &[bool]) {
+    s.row(56.0, vec![(1.0, back(tr("Blueprints")))]);
+    // a tap changes nothing here: it makes the skins frame the field like a key, and in fullscreen it is the click that brings the keyboard
+    let same = Tap::Change(View::Search(text.into()));
+    s.row(62.0, vec![(1.0, Card { label: tr("Search").into(), value: format!("{text}_"), on: true, tap: Some(same), ..Default::default() })]);
+    // "shield " while the next word is on its way still finds the shields
+    let text = text.trim().to_lowercase();
+    if text.is_empty() {
+        s.head(tr("Type a name or a kind").into());
+        return;
+    }
+    let all = &catalogue().blueprints;
+    let mut shown: Vec<usize> = (0..all.len()).filter(|i| all[*i].name.to_lowercase().contains(&text) || about(&all[*i]).to_lowercase().contains(&text)).collect();
+    shown.sort_by_key(|i| !marks[*i]);
+    s.head(if shown.is_empty() { tr("Nothing found").into() } else { format!("{} {}", shown.len(), tr("found")) });
     s.grid(146.0, 8, 88.0, shown.into_iter().map(|i| item(i, marks)).collect());
 }
 
@@ -472,9 +497,40 @@ impl Browse {
 
     /// Keeps the scroll positions of the views apart.
     pub fn key(&self) -> impl std::hash::Hash + std::fmt::Debug + use<> {
-        // a material narrowed to a group is the same view: the list it narrows is below the fold
-        let view = self.path.last().cloned().map(|v| if let View::Material(k, _) = v { View::Material(k, None) } else { v });
+        // a material narrowed to a group is the same view: the list it narrows is below the fold; so is a search, whatever is typed
+        let view = self.path.last().cloned().map(|v| match v {
+            View::Material(k, _) => View::Material(k, None),
+            View::Search(_) => View::Search(String::new()),
+            v => v,
+        });
         (self.path.len(), view)
+    }
+
+    /// While the search is open (returned), what the PC's keyboard typed goes into it. It is taken out, so nothing else counts it again.
+    fn type_in(&mut self, ctx: &egui::Context) -> bool {
+        const MOST: usize = 24;
+        let Some(View::Search(text)) = self.path.last_mut() else { return false };
+        ctx.input_mut(|i| {
+            i.events.retain(|e| match e {
+                egui::Event::Text(t) => {
+                    text.extend(t.chars().filter(|c| !c.is_control()));
+                    false
+                }
+                egui::Event::Key { key: egui::Key::Backspace, pressed: true, .. } => {
+                    text.pop();
+                    false
+                }
+                egui::Event::Key { key: egui::Key::Delete, pressed: true, .. } => {
+                    text.clear();
+                    false
+                }
+                _ => true,
+            })
+        });
+        if let Some((end, _)) = text.char_indices().nth(MOST) {
+            text.truncate(end);
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -491,6 +547,7 @@ impl Browse {
             Some(View::Plan) => plan(&mut s, marks, have),
             Some(View::Materials) => materials(&mut s, have),
             Some(View::Material(k, group)) => material(&mut s, *k, *group, marks, have, way),
+            Some(View::Search(text)) => found(&mut s, text, marks),
             Some(View::Contract(k)) => {
                 let c = &catalogue().contracts[*k];
                 s.row(56.0, vec![(1.0, back(tr("Contracts")))]);
@@ -534,6 +591,9 @@ impl App {
         if !nav.of.replace(c).is_some_and(|old| std::ptr::eq(old, c)) {
             // another catalogue: the numbers mean other things there
             *nav = Browse { of: Some(c), ..Default::default() };
+        }
+        if page == PageId::Blueprints && nav.type_in(ui.ctx()) {
+            self.typing.set(true);
         }
         let tracked = pages::contract(f).map(|t| c.gives(&t.contract_id, &t.title));
         let have = self.blueprints();
@@ -624,7 +684,7 @@ mod tests {
             let card = labels(nav).into_iter().find(|c| c.label.contains(what) || c.value.contains(what)).unwrap_or_else(|| panic!("no {what}"));
             nav.follow(card.tap.unwrap())
         };
-        assert_eq!(labels(&nav).len(), 1 + 3 + 2 + GROUPS.len());
+        assert_eq!(labels(&nav).len(), 1 + 1 + 3 + 2 + GROUPS.len());
         tap(&mut nav, "Components");
         tap(&mut nav, "Shield");
         let shields = labels(&nav).iter().filter(|c| c.label.starts_with("Shield S")).count();
@@ -669,6 +729,41 @@ mod tests {
         tap(&mut nav, &mut have, "For the plan");
         (0..2).for_each(|_| tap(&mut nav, &mut have, "−"));
         assert!(have.planned().is_empty() && cards(&nav, &have).len() == 1);
+    }
+
+    #[test]
+    fn the_search_finds_by_name_and_by_kind() {
+        i18n::set_german(false);
+        let have = Collection::demo();
+        let mut nav = Browse::default();
+        let values = |nav: &Browse| nav.sheet(PageId::Blueprints, None, &have, &Way::default(), 620.0, 640.0, 6.0).cards.into_iter().map(|c| c.1.value).collect::<Vec<_>>();
+        let ctx = egui::Context::default();
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let press = |nav: &mut Browse, events: Vec<egui::Event>| {
+            let mut open = false;
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| open = nav.type_in(ui.ctx()));
+            out.textures_delta.clear();
+            open
+        };
+        let text = |t: &str| vec![egui::Event::Text(t.into())];
+        assert!(!press(&mut nav, text("x")), "nothing is typed while the field is closed");
+        nav.follow(Tap::Open(View::Search(String::new())));
+        assert!(press(&mut nav, text("BULW")));
+        assert_eq!(values(&nav), ["", "BULW_", SHIELD]);
+        press(&mut nav, vec![key(egui::Key::Backspace), key(egui::Key::Delete)]);
+        assert_eq!(values(&nav), ["", "_"]);
+        // the kind and the size, as the cards tell them; a blueprint leads back to the list it was found in
+        press(&mut nav, text("shield s1 "));
+        let shields = values(&nav);
+        assert!(shields.len() > 2 && shields.iter().any(|v| v == SHIELD));
+        nav.follow(Tap::Open(View::Item(catalogue().find(SHIELD).unwrap())));
+        assert!(!press(&mut nav, text("x")));
+        nav.follow(Tap::Back);
+        assert_eq!(values(&nav), shields);
+        press(&mut nav, text(&"z".repeat(40)));
+        assert_eq!(values(&nav)[1].chars().count(), 25, "no more than fits");
+        nav.follow(Tap::Back);
+        assert!(nav.at_start());
     }
 
     #[test]

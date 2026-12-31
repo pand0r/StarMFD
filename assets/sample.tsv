@@ -8,7 +8,7 @@ B	Cinder Draught	Components	Cooler	1	Civilian	C	3000	Gold=0.68;Quartz=0.42;Spare
 B	Cinder Salvage Head	Industry	Salvage head	2			240	Iron=0.05;Quartz=0.02
 B	Cinder Scraper Module	Industry	Scraper	1			240	Iron=0.05;Quartz=0.02
 B	Cinder Shotgun "Quiet Harbour"	FPS weapons	Weapon				420	Iron=0.03;Tungsten=0.01
-B	Fathom Hearth	Components	Reactor	2	Industrial	D	3300	Copper=0.35;Quartz=0.35
+B	Fathom Hearth	Components	Power plant	2	Industrial	D	3300	Copper=0.35;Quartz=0.35
 B	Fathom Magazine (60 cap)	FPS weapons	Attachment				60	Iron=0.005
 B	Fathom Rock Gadget	Industry	Gadget	1			240	Iron=0.05;Quartz=0.02
 B	Halyard Expedition Arms	Armor	Arms		Light		870	Iron=0.03;Titanium=0.015

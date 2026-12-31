@@ -82,7 +82,7 @@ fn german(en: &str) -> Option<&'static str> {
         "Cal" => "Kal",
         "Health" => "Gesundheit",
         "Thirst" => "Durst",
-        "Reactor" => "Reaktor",
+        "Power plant" => "Power Plant",
         "Engines" => "Antrieb",
         "Coolers" => "Kühler",
         "Life" => "Leben",
@@ -368,6 +368,8 @@ fn german(en: &str) -> Option<&'static str> {
         }
         "Blueprint tracker" => "Blueprint-Tracker",
         "shows the BLUEPRINTS page and reads new ones from the game's log" => "zeigt die Seite BLUEPRINTS und liest neue aus dem Log des Spiels",
+        "Also in a ship" => "Auch im Schiff",
+        "keeps the BLUEPRINTS tab while you sit in a ship or vehicle" => "der Tab BLUEPRINTS bleibt, solange du in einem Schiff oder Fahrzeug sitzt",
         "The log is not read. Your list stays as it is; once you switch the tracker on again, StarMFD makes up for what came in between." => {
             "Das Log wird nicht gelesen. Deine Liste bleibt, wie sie ist; schaltest du den Tracker wieder ein, holt StarMFD nach, was inzwischen dazukam."
         }
@@ -482,6 +484,11 @@ fn german(en: &str) -> Option<&'static str> {
         "by hand" => "von Hand",
         "Missing only" => "Nur fehlende",
         "Nothing is missing here" => "Hier fehlt nichts mehr",
+        "Search" => "Suche",
+        "Name or kind" => "Name oder Art",
+        "Type a name or a kind" => "Tippe einen Namen oder eine Art",
+        "Nothing found" => "Nichts gefunden",
+        "found" => "gefunden",
         "I have it" => "Habe ich",
         "From the start" => "Von Anfang an",
         "Crafting time" => "Bauzeit",

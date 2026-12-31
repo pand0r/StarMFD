@@ -132,7 +132,7 @@ pub const POWER_OFF: &str = "v_power_set_off";
 /// The ship's switchable power groups: name, action, and how to read their state. The reactor first.
 pub type PowerButton = (&'static str, &'static str, fn(&VehiclePowerState) -> bool);
 pub const POWER_BUTTONS: [PowerButton; 4] = [
-    ("Reactor", "v_power_toggle", |p| p.powerplants),
+    ("Power plant", "v_power_toggle", |p| p.powerplants),
     ("Engines", "v_power_toggle_thrusters", |p| p.engines),
     ("Weapons", "v_power_toggle_weapons", |p| p.weapons),
     // generators and emitters are switched together in the game
@@ -142,7 +142,7 @@ pub const POWER_BUTTONS: [PowerButton; 4] = [
 /// The power groups as tiles of their own, for a layout without the power panel.
 pub fn power_switches() -> [Tile; 4] {
     [
-        toggle("Reactor", |f| power(f).map(POWER_BUTTONS[0].2), POWER_BUTTONS[0].1),
+        toggle("Power plant", |f| power(f).map(POWER_BUTTONS[0].2), POWER_BUTTONS[0].1),
         toggle("Engines", |f| power(f).map(POWER_BUTTONS[1].2), POWER_BUTTONS[1].1),
         toggle("Weapons", |f| power(f).map(POWER_BUTTONS[2].2), POWER_BUTTONS[2].1),
         toggle("Shields", |f| power(f).map(POWER_BUTTONS[3].2), POWER_BUTTONS[3].1),

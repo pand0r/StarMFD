@@ -49,6 +49,9 @@ pub struct Prefs {
     /// A tap on the helmet tile presses the game's key, a long press sends the action (`keys.rs`). On by default.
     #[prost(bool, tag = "12")]
     pub helmet_key: bool,
+    /// The BLUEPRINTS page only on foot; without it, it is a tab in every seat too. Off by default.
+    #[prost(bool, tag = "13")]
+    pub foot_only: bool,
 }
 
 /// Desktop → web client: everything the MFD shows, sent with every new frame.

@@ -449,6 +449,10 @@ impl App {
             if toggle(ui, th, &mut on, tr("Blueprint tracker"), Some(tr("shows the BLUEPRINTS page and reads new ones from the game's log"))) {
                 self.no_tracker = !on;
             }
+            let mut seats = !self.foot_only;
+            if !self.no_tracker && toggle(ui, th, &mut seats, tr("Also in a ship"), Some(tr("keeps the BLUEPRINTS tab while you sit in a ship or vehicle"))) {
+                self.foot_only = !seats;
+            }
             if self.no_tracker {
                 caption(ui, th, tr("The log is not read. Your list stays as it is; once you switch the tracker on again, StarMFD makes up for what came in between."));
             }

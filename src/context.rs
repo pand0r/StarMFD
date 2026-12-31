@@ -71,10 +71,11 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
     let mut pages = match context {
         Context::Offline | Context::Menu => vec![Status],
         Context::OnFoot | Context::Eva => vec![SelfPage, Social, Log, Blueprints],
-        Context::Pilot => vec![Pilot, Ship, Weapons, Ifcs],
-        Context::Driver => vec![Drive, Ship],
-        Context::Gunner => vec![Weapons, Ship],
-        Context::Crew => vec![Ship],
+        // the blueprints follow into every seat; the player may keep them on foot (`Prefs::foot_only`)
+        Context::Pilot => vec![Pilot, Ship, Weapons, Ifcs, Blueprints],
+        Context::Driver => vec![Drive, Ship, Blueprints],
+        Context::Gunner => vec![Weapons, Ship, Blueprints],
+        Context::Crew => vec![Ship, Blueprints],
     };
     // While the player sits down or gets up (no role yet) the game reports MINING, even in a ship that cannot mine.
     let seated = matches!(context, Context::Pilot | Context::Driver | Context::Gunner | Context::Crew);
@@ -96,7 +97,7 @@ pub fn pages(frame: Option<&Frame>) -> Vec<PageId> {
     // a tracked contract adds its page behind the others, in every seat; on foot it also lists the
     // contracts worth taking, so it is always there
     let tracked = frame.and_then(|f| f.actor.as_ref()?.state.as_ref()?.tracked_contract.as_ref()).is_some();
-    if (tracked || pages.contains(&Blueprints)) && pages != [Status] {
+    if (tracked || !seated) && pages != [Status] {
         pages.push(Mission);
     }
     pages
@@ -161,11 +162,11 @@ pub mod tests {
             (frame(L::Eva, R::Unspecified, None), ON_FOOT.to_vec()),
             (
                 frame(L::Seated, R::Pilot, Some(VehicleType::Spaceship)),
-                vec![Pilot, Ship, Weapons, Ifcs],
+                vec![Pilot, Ship, Weapons, Ifcs, Blueprints],
             ),
-            (frame(L::Seated, R::Pilot, Some(VehicleType::Ground)), vec![Drive, Ship]),
-            (frame(L::Seated, R::Gunner, Some(VehicleType::Spaceship)), vec![Weapons, Ship]),
-            (frame(L::Seated, R::Crew, Some(VehicleType::Spaceship)), vec![Ship]),
+            (frame(L::Seated, R::Pilot, Some(VehicleType::Ground)), vec![Drive, Ship, Blueprints]),
+            (frame(L::Seated, R::Gunner, Some(VehicleType::Spaceship)), vec![Weapons, Ship, Blueprints]),
+            (frame(L::Seated, R::Crew, Some(VehicleType::Spaceship)), vec![Ship, Blueprints]),
             // Role not reported yet while sitting down: stay on foot.
             (frame(L::Seated, R::Unspecified, Some(VehicleType::Spaceship)), ON_FOOT.to_vec()),
         ];
@@ -197,7 +198,7 @@ pub mod tests {
         let mut f = frame(L::Seated, R::Pilot, Some(VehicleType::Spaceship));
         let state = f.actor.as_mut().unwrap().state.as_mut().unwrap();
         state.operator_mode = Some(ActorOperatorMode::Mining as i32);
-        assert_eq!(pages(Some(&f)), vec![Mining, Pilot, Ship, Weapons, Ifcs]);
+        assert_eq!(pages(Some(&f)), vec![Mining, Pilot, Ship, Weapons, Ifcs, Blueprints]);
         let state = f.actor.as_mut().unwrap().state.as_mut().unwrap();
         state.operator_mode = Some(ActorOperatorMode::Flight as i32);
         assert_eq!(pages(Some(&f))[0], Pilot);
@@ -215,7 +216,7 @@ pub mod tests {
     fn tracked_contract_adds_the_mission_page() {
         let mut f = frame(L::Seated, R::Crew, Some(VehicleType::Spaceship));
         f.actor.as_mut().unwrap().state.as_mut().unwrap().tracked_contract = Some(Default::default());
-        assert_eq!(pages(Some(&f)), vec![Ship, Mission]);
+        assert_eq!(pages(Some(&f)), vec![Ship, Blueprints, Mission]);
         // not in the menu
         f.game.as_mut().unwrap().state = GameState::Loading as i32;
         assert_eq!(pages(Some(&f)), vec![Status]);

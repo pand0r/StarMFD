@@ -61,6 +61,8 @@ use settings::{Area, Settings};
 
 /// Minimum panel width before another MFD panel is added side by side.
 const PANEL_MIN_W: f32 = 480.0;
+/// A tab narrower than this cannot name the BLUEPRINTS page readably (measured in every skin at the width of a phone); in a seat the page is left out then.
+const TAB_MIN: f32 = 60.0;
 const BAR_H: f32 = 44.0;
 /// Context-switch animation per panel, and the delay between panels (s).
 const REBOOT_TIME: f32 = 0.9;
@@ -245,6 +247,11 @@ pub struct App {
     deck: Deck,
     /// Without the BLUEPRINTS page; the log is not read for new ones.
     no_tracker: bool,
+    /// The BLUEPRINTS page only on foot, not in a seat.
+    foot_only: bool,
+    /// The search field of the BLUEPRINTS page was open in this picture, and in the one before: it has the keyboard.
+    typing: std::cell::Cell<bool>,
+    searching: bool,
     scan: Scan,
     order: Order,
 }
@@ -882,6 +889,7 @@ impl App {
             smooth: on("smooth"),
             favs: list("fav_emotes"),
             no_tracker: on("no_tracker"),
+            foot_only: on("foot_only"),
             pins: list("pins"),
             near: on("near"),
             this_system: on("this_system"),
@@ -933,6 +941,9 @@ impl App {
             switch: (Context::Offline, PageId::Status, f64::NEG_INFINITY),
             deck: Deck { favs: prefs.favs.clone().into(), flick_at: f64::NEG_INFINITY, helmet_key: prefs.helmet_key },
             no_tracker: prefs.no_tracker,
+            foot_only: prefs.foot_only,
+            typing: Default::default(),
+            searching: false,
             scan: Scan::pinned(prefs.pins.clone()),
             order: Order { near: prefs.near, this_system: prefs.this_system },
             synced: prefs,
@@ -986,6 +997,7 @@ impl App {
             smooth: self.monitor.smooth,
             favs: self.deck.favs.borrow().clone(),
             no_tracker: self.no_tracker,
+            foot_only: self.foot_only,
             pins: self.scan.pins.clone(),
             near: self.order.near,
             this_system: self.order.this_system,
@@ -1005,6 +1017,7 @@ impl App {
         self.monitor.smooth = p.smooth;
         self.deck.favs = p.favs.clone().into();
         self.no_tracker = p.no_tracker;
+        self.foot_only = p.foot_only;
         self.scan.pins = p.pins.clone();
         self.order = Order { near: p.near, this_system: p.this_system };
         self.alarm = p.alarm;
@@ -1083,6 +1096,7 @@ impl eframe::App for App {
         storage.set_string("smooth", flag(self.monitor.smooth));
         storage.set_string("fav_emotes", self.deck.favs.borrow().join(","));
         storage.set_string("no_tracker", flag(self.no_tracker));
+        storage.set_string("foot_only", flag(self.foot_only));
         storage.set_string("pins", self.scan.pins.join(","));
         storage.set_string("near", flag(self.order.near));
         storage.set_string("this_system", flag(self.order.this_system));
@@ -1175,8 +1189,8 @@ impl eframe::App for App {
         let (frame, stats) = (self.session.frame(), self.session.stats());
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // in a window StarMFD is a program like any other; the settings have text fields
-            let on = self.fullscreen && !self.show_settings;
+            // in a window StarMFD is a program like any other; the settings have text fields, the blueprints a search field
+            let on = self.fullscreen && !self.show_settings && !self.typing.get();
             let (touch, pointer) = ui.input(|i| (i.any_touches(), i.pointer.has_pointer()));
             crate::focus::leave(window, on, pointer && !touch);
             if on && touch {
@@ -1217,6 +1231,7 @@ impl App {
     /// The whole window for one frame of the game. Apart from `ui`, so tests can draw any frame.
     fn show(&mut self, ui: &mut Ui, mut frame: Option<Frame>, stats: stats::Stats) {
         let ctx = ui.ctx().clone();
+        self.searching = self.typing.replace(false);
         let now = ctx.input(|i| i.time);
         if let Some(f) = &mut frame {
             stats.fill(f);
@@ -1310,7 +1325,8 @@ impl App {
             .frame(egui::Frame::NONE.fill(th.bg).inner_margin(th.gap))
             .show(ui, |ui| {
                 let mut pages = context::pages(frame.as_ref());
-                pages.retain(|p| *p != PageId::Blueprints || !self.no_tracker);
+                let seated = !matches!(context::context(frame.as_ref()), Context::OnFoot | Context::Eva);
+                pages.retain(|p| *p != PageId::Blueprints || !(self.no_tracker || self.foot_only && seated));
                 // the start page has it built in (`status_page`)
                 if self.show_debug && pages != [PageId::Status] {
                     pages.push(PageId::Debug);
@@ -1320,11 +1336,17 @@ impl App {
                 let n = if self.one_panel {
                     1
                 } else {
-                    ((area.width() / PANEL_MIN_W).floor() as usize).clamp(1, 3).min(pages.len())
+                    // the blueprints are a tab in a seat, never an MFD more
+                    ((area.width() / PANEL_MIN_W).floor() as usize).clamp(1, 3).min(pages.iter().filter(|p| !seated || **p != PageId::Blueprints).count())
                 };
                 self.panels.resize_with(n, PanelState::default);
                 let sep = th.gap * 4.0;
                 let w = (area.width() - sep * (n - 1) as f32) / n as f32;
+                // a phone in a seat: with one tab more, no name in the row could be read
+                let tab_w = (w - 2.0 * self.skin.margin() + th.gap) / pages.len() as f32 - th.gap;
+                if seated && tab_w < TAB_MIN {
+                    pages.retain(|p| *p != PageId::Blueprints);
+                }
                 for i in 0..n {
                     let rect = Rect::from_min_size(
                         pos2(area.left() + i as f32 * (w + sep), area.top()),
@@ -2025,7 +2047,7 @@ mod tests {
         app.sync(&ctx);
         assert_eq!(app.skin.id(), skin::SKINS[0].id());
         // changed on the iPad
-        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH, helmet_key: true };
+        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH, helmet_key: true, foot_only: true };
         app.host.prefs.send_replace(theirs.clone());
         app.sync(&ctx);
         assert_eq!(app.prefs(), theirs);

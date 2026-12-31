@@ -204,7 +204,7 @@ impl Skin for Manual {
                 let on = if low { vec![] } else { LIST.to_vec() };
                 vec![
                     Block::Hero(Hero { shows: &["Vehicle"], h: if low { 300.0 } else { (w * 0.72).clamp(390.0, 560.0) }, grow: 1.0, on }),
-                    keys(1, 46.0, 56.0, &[("Reactor", 1), ("Weapons", 1), ("Shields", 1), ("Engines", 1)]),
+                    keys(1, 46.0, 56.0, &[("Power plant", 1), ("Weapons", 1), ("Shields", 1), ("Engines", 1)]),
                     keys(4, 58.0, 84.0, &[
                         ("Doors", 1), ("Door lock", 1), ("Toggle ports", 1), ("Lights", 1), ("Night vision", 1),
                         ("Scan mode", 1), ("Mining mode", 1), ("Salvage mode", 1),
@@ -450,7 +450,7 @@ impl Skin for Manual {
 
 /// The parts list beside the ship, as fractions of the drawing.
 const LIST: &[(&str, [f32; 4])] = &[
-    ("Reactor", [0.63, 0.235, 0.346, 0.117]),
+    ("Power plant", [0.63, 0.235, 0.346, 0.117]),
     ("Weapons", [0.63, 0.3545, 0.346, 0.117]),
     ("Shields", [0.63, 0.474, 0.346, 0.117]),
     ("Engines", [0.63, 0.5935, 0.346, 0.117]),
