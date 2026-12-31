@@ -30,7 +30,7 @@ enum View {
     Materials,
     /// ... and the group its blueprints are narrowed to.
     Material(usize, Option<usize>),
-    /// What the PC's keyboard typed into the search field.
+    /// What was typed into the search field.
     Search(String),
 }
 
@@ -209,10 +209,7 @@ fn overview(s: &mut Sheet, marks: &[bool], have: &Collection, room: f32) {
         .take(3)
         .map(|(o, i)| Card { label: format!("{} · {}", tr("Received"), day(&o.day)), value: catalogue().blueprints[i].name.into(), tap: Some(Tap::Open(View::Item(i))), ..Default::default() })
         .collect();
-    // a keyboard on touch is no fun: only the PC searches
-    if !cfg!(target_arch = "wasm32") {
-        s.row(62.0, vec![(1.0, Card { label: tr("Search").into(), value: tr("Name or kind").into(), tap: Some(Tap::Open(View::Search(String::new()))), ..Default::default() })]);
-    }
+    s.row(62.0, vec![(1.0, Card { label: tr("Search").into(), value: tr("Name or kind").into(), tap: Some(Tap::Open(View::Search(String::new()))), ..Default::default() })]);
     let top = s.y;
     if s.w >= 460.0 && !last.is_empty() {
         let h = 168.0;
@@ -506,7 +503,7 @@ impl Browse {
         (self.path.len(), view)
     }
 
-    /// While the search is open (returned), what the PC's keyboard typed goes into it. It is taken out, so nothing else counts it again.
+    /// While the search is open (returned), what the keyboard typed goes into it. It is taken out, so nothing else counts it again.
     fn type_in(&mut self, ctx: &egui::Context) -> bool {
         const MOST: usize = 24;
         let Some(View::Search(text)) = self.path.last_mut() else { return false };
@@ -514,6 +511,18 @@ impl Browse {
             i.events.retain(|e| match e {
                 egui::Event::Text(t) => {
                     text.extend(t.chars().filter(|c| !c.is_control()));
+                    false
+                }
+                // a tablet's keyboard puts a suggestion in the place of what was typed
+                // shortcut: a word still being composed (Android) shows only once it is done; take `Preedit` if that matters
+                egui::Event::Ime(egui::ImeEvent::Commit(t)) => {
+                    text.extend(t.chars().filter(|c| !c.is_control()));
+                    false
+                }
+                egui::Event::Ime(egui::ImeEvent::DeleteSurrounding { before_chars, .. }) => {
+                    for _ in 0..*before_chars {
+                        text.pop();
+                    }
                     false
                 }
                 egui::Event::Key { key: egui::Key::Backspace, pressed: true, .. } => {
@@ -644,6 +653,19 @@ impl App {
             if resp.clicked() && self.deck.flick_at != data.now {
                 tapped = card.tap.clone();
             }
+            let field = matches!(card.tap, Some(Tap::Change(View::Search(_))));
+            if field || matches!(card.tap, Some(Tap::Open(View::Search(_)))) {
+                // iOS shows its keyboard only from within a touch, so it is asked for while the finger is still down
+                let held = resp.clicked() || resp.is_pointer_button_down_on() && ctx.input(|i| i.pointer.could_any_button_be_click());
+                if held {
+                    self.keyboard.set(true);
+                }
+                // on the PC Windows' own touch keyboard stays away
+                if cfg!(target_arch = "wasm32") && self.keyboard.get() && (field || held) {
+                    let ime = egui::output::IMEOutput { purpose: egui::IMEPurpose::Normal, rect: r, cursor_rect: r, should_interrupt_composition: false };
+                    ctx.output_mut(|o| o.ime = Some(ime));
+                }
+            }
             let mut t = TileView::card(r, id, card.label, card.value, card.on, card.tap.is_some());
             t.press = ctx.animate_bool_with_time(id.with("press"), resp.is_pointer_button_down_on(), 0.12);
             t.hovered = resp.hovered();
@@ -750,6 +772,9 @@ mod tests {
         nav.follow(Tap::Open(View::Search(String::new())));
         assert!(press(&mut nav, text("BULW")));
         assert_eq!(values(&nav), ["", "BULW_", SHIELD]);
+        // a tablet's keyboard takes back what was typed and puts its suggestion there
+        press(&mut nav, vec![egui::Event::Ime(egui::ImeEvent::DeleteSurrounding { before_chars: 4, after_chars: 0 }), egui::Event::Ime(egui::ImeEvent::Commit("Bulwark".into()))]);
+        assert_eq!(values(&nav), ["", "Bulwark_", SHIELD]);
         press(&mut nav, vec![key(egui::Key::Backspace), key(egui::Key::Delete)]);
         assert_eq!(values(&nav), ["", "_"]);
         // the kind and the size, as the cards tell them; a blueprint leads back to the list it was found in

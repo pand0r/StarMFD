@@ -80,6 +80,15 @@
     });
   </script>
   <script>
+    // the field eframe types into: names of blueprints are no words to correct
+    addEventListener('focusin', function (e) {
+      if (e.target.tagName !== 'INPUT') return;
+      e.target.setAttribute('autocorrect', 'off');
+      e.target.setAttribute('enterkeyhint', 'search');
+      e.target.spellcheck = false;
+    });
+  </script>
+  <script>
     // The app's alarm (src/sound.rs). iOS allows a page sound only after a touch, anew after every load
     // (seen in a log of the user's iPad, 2026-12-29); other browsers may allow it at once. So it is asked for
     // at the start, and where that fails a large note asks for the touch, which plays a moment of silence.

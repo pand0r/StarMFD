@@ -1168,6 +1168,11 @@ fn the_blueprints_read_in_every_view() {
             rig.step("shield s1".chars().map(|d| egui::Event::Text(d.into())).collect());
             look(&mut rig, "search");
             assert!(rig.app.searching, "{}: the field is not open", skin.id());
+            // a tablet's keyboard comes with the tap on the field and goes with one elsewhere
+            assert!(rig.app.keyboard.get(), "{}: no keyboard", skin.id());
+            rig.press(pos2(size.x / 2.0, size.y - 1.0), true);
+            assert!(!rig.app.keyboard.get(), "{}: the keyboard stays", skin.id());
+            rig.press(pos2(size.x / 2.0, size.y - 1.0), false);
             rig.app.panels[0].browse = Default::default();
             // on a phone the groups lie below the fold: the wheel brings them up
             let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -120.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };

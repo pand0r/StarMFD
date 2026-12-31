@@ -252,6 +252,8 @@ pub struct App {
     /// The search field of the BLUEPRINTS page was open in this picture, and in the one before: it has the keyboard.
     typing: std::cell::Cell<bool>,
     searching: bool,
+    /// The tablet's keyboard is wanted: from a touch on the search field to one elsewhere, or Enter.
+    keyboard: std::cell::Cell<bool>,
     scan: Scan,
     order: Order,
 }
@@ -854,7 +856,7 @@ impl Host {
         if self.web_on {
             match web::Server::start(self.rt.handle(), self.web_token.clone(), session.link(), self.prefs.clone(), self.blueprints.clone(), self.craft.subscribe(), self.ctx.clone()) {
                 Ok(s) => self.web = Some(s),
-                Err(e) => self.web_error = Some(format!("Port {}: {e}", web::PORT)),
+                Err(e) => self.web_error = Some(format!("Port {}: {e}", web::port())),
             }
         }
     }
@@ -944,6 +946,7 @@ impl App {
             foot_only: prefs.foot_only,
             typing: Default::default(),
             searching: false,
+            keyboard: Default::default(),
             scan: Scan::pinned(prefs.pins.clone()),
             order: Order { near: prefs.near, this_system: prefs.this_system },
             synced: prefs,
@@ -1232,6 +1235,9 @@ impl App {
     fn show(&mut self, ui: &mut Ui, mut frame: Option<Frame>, stats: stats::Stats) {
         let ctx = ui.ctx().clone();
         self.searching = self.typing.replace(false);
+        if ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Enter)) {
+            self.keyboard.set(false);
+        }
         let now = ctx.input(|i| i.time);
         if let Some(f) = &mut frame {
             stats.fill(f);

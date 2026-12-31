@@ -27,7 +27,13 @@ use crate::telemetry::Link;
 use crate::wire::{self, Command, Prefs, Update};
 
 /// shortcut: fixed port; a second `--profile` instance with the server on gets "port in use". Make it a setting if that matters.
-pub const PORT: u16 = 8942;
+const PORT: u16 = 8942;
+
+/// `SHOT_PORT` in a debug build: a trial beside the installed StarMFD.
+pub fn port() -> u16 {
+    crate::demo::shot("PORT").and_then(|p| p.parse().ok()).unwrap_or(PORT)
+}
+
 /// A client that answered nothing (not even our pings) for this long is gone, e.g. an iPad in standby.
 const SILENCE: Duration = Duration::from_secs(5);
 /// A send stuck for this long ends the client: a sleeping iPad reads nothing, and a waiting send would
@@ -72,7 +78,7 @@ pub struct Server {
 impl Server {
     /// Binds the port (error: port in use) and serves in the background.
     pub fn start(rt: &Handle, token: String, link: Link, prefs: watch::Sender<Prefs>, blueprints: watch::Sender<Collection>, craft: watch::Receiver<Craft>, ctx: egui::Context) -> std::io::Result<Self> {
-        let listener = rt.block_on(bind(SocketAddr::from(([0, 0, 0, 0], PORT))))?;
+        let listener = rt.block_on(bind(SocketAddr::from(([0, 0, 0, 0], port()))))?;
         // actions must not wait for Nagle's algorithm
         let listener = listener.tap_io(|tcp| {
             let _ = tcp.set_nodelay(true);
@@ -90,7 +96,7 @@ impl Server {
     /// Address for the iPad; `None` while this PC has no network route (only loopback). Asked for anew each
     /// time: the network may come up after StarMFD, or give this PC another address.
     pub fn url(&self) -> Option<String> {
-        lan_ip().map(|ip| format!("http://{ip}:{PORT}/{}/", self.token))
+        lan_ip().map(|ip| format!("http://{ip}:{}/{}/", port(), self.token))
     }
 
     /// Connected iPads (browsers).

@@ -103,6 +103,7 @@ pub struct Sim {
 /// and in front on the third panel (`DEBUG`), one panel (`ONE`), gear up so a ship flies instead of standing (`FLYING`),
 /// pages in front, one for each panel (`PAGES`, "Blueprints+Contract"), a number typed into the signature scanner (`TYPED`),
 /// for the website a real ship (`SHIP`, its class, from the models StarMFD made on this PC) and its `NAME`.
+/// Not for pictures: another port for the web server (`PORT`).
 /// Debug builds only.
 pub fn shot(key: &str) -> Option<String> {
     if cfg!(debug_assertions) { std::env::var(format!("SHOT_{key}")).ok() } else { None }
