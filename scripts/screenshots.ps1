@@ -7,7 +7,7 @@
 # Scenario::ALL), manufacturer, extras. Where each file is used: CLAUDE.md, "Screenshots".
 # Each shot starts its own demo instance with a new profile, so your settings stay untouched, stops
 # it again and removes the profile. So several of these scripts can run side by side, each with
-# other shots. Nothing is clicked: PrintWindow reads the window even when it is covered.
+# other shots, and one with -Site beside one without. Nothing is clicked: PrintWindow reads the window even when it is covered.
 #
 #   pwsh scripts/screenshots.ps1 -Site   (the pictures of the website, with real ships, into docs/site)
 #
@@ -30,6 +30,8 @@ $shots = @(
     # pages in front, one for each panel; a number typed into the signature scanner
     @("blueprints.png", 1280, 720, 0,     "Aegis Dynamics",       $false, $false,    5, "classic", "Blueprints+Contract"),
     @("scan.png",   1280, 720,  12,       "MISC",                 $false, $false,    5, "classic", "Scan+Ship", "12"),
+    # in quantum travel (last column), in the theme that shows the ship largest
+    @("quantum.png", 1280, 720, 3,        "Roberts Space Industries", $false, $false, 5, "glass", "Pilot+Ship", $null, $true),
     # one per theme: the skin's id
     @("theme-hud.png",     1280, 720, 2,  "Anvil Aerospace",      $false, $false,    5, "classic"),
     @("theme-glass.png",   1280, 720, 2,  "Aegis Dynamics",       $false, $false,    5, "glass"),
@@ -51,6 +53,7 @@ $ships = @{
     "theme-livery"  = @("crus_starfighter_ion", "Crusader Ares Ion")
     "theme-manual"  = @("orig_300i", "Origin 300i")
     "theme-night"   = @("espr_talon", "Esperia Talon")
+    "quantum"       = @("rsi_scorpius", "RSI Scorpius")
 }
 
 $root = Split-Path $PSScriptRoot -Parent
@@ -93,7 +96,7 @@ function Add-Notice($bmp) {
 }
 
 foreach ($shot in $shots) {
-    $file, $wide, $high, $scenario, $maker, $debug, $one, $settle, $theme, $pages, $typed = $shot
+    $file, $wide, $high, $scenario, $maker, $debug, $one, $settle, $theme, $pages, $typed, $jump = $shot
     $name = [IO.Path]::GetFileNameWithoutExtension($file)
     if ($Only.Count -gt 0 -and $Only -notcontains $name) { continue }
     if ($Site) {
@@ -111,7 +114,10 @@ foreach ($shot in $shots) {
     if ($one) { $env:SHOT_ONE = "1" } else { Remove-Item Env:SHOT_ONE -ErrorAction SilentlyContinue }
     if ($pages) { $env:SHOT_PAGES = $pages } else { Remove-Item Env:SHOT_PAGES -ErrorAction SilentlyContinue }
     if ($typed) { $env:SHOT_TYPED = $typed } else { Remove-Item Env:SHOT_TYPED -ErrorAction SilentlyContinue }
-    $proc = Start-Process -FilePath $exe -ArgumentList @("--profile", "shots-$name", "--demo") -PassThru
+    if ($jump) { $env:SHOT_QUANTUM = "1" } else { Remove-Item Env:SHOT_QUANTUM -ErrorAction SilentlyContinue }
+    # a run for the README and one for the website may go side by side: each has its own profiles
+    $own = if ($Site) { "shots-site-$name" } else { "shots-$name" }
+    $proc = Start-Process -FilePath $exe -ArgumentList @("--profile", $own, "--demo") -PassThru
 
     # The first handle Windows reports can be a 16 px helper window: wait for the real one.
     $win = [IntPtr]::Zero
@@ -132,6 +138,14 @@ foreach ($shot in $shots) {
         [Shot]::SetWindowPos($win, [IntPtr]::Zero, 0, 0, $wide + $padX, $high + $padY, 0x0012) | Out-Null   # no move, no activate
         Start-Sleep -Milliseconds 400
     }
+    # Not the app's window, but a dialog of it ("already running with this profile") or a window that never came:
+    # such a picture was saved four times for the README (0.5.3). A dialog does not take the size.
+    $inner = New-Object Shot+RECT
+    [Shot]::GetClientRect($win, [ref]$inner) | Out-Null
+    if ($inner.R -ne $wide -or $inner.B -ne $high) {
+        Stop-Process -Id $proc.Id -Force
+        throw "$($file): the window is $($inner.R) x $($inner.B), not $wide x $high. Is another StarMFD running with the profile $($own)?"
+    }
     Start-Sleep -Seconds $settle
 
     $bmp = New-Object System.Drawing.Bitmap $wide, $high
@@ -144,10 +158,10 @@ foreach ($shot in $shots) {
     $bmp.Dispose()
     Stop-Process -Id $proc.Id -Force
     $proc.WaitForExit()
-    Remove-Item (Join-Path $env:APPDATA "StarMFD-shots-$name") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:APPDATA "StarMFD-$own") -Recurse -Force -ErrorAction SilentlyContinue
     "saved $(Split-Path $out -Leaf)/$file"
 }
-Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_FLYING, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE, Env:SHOT_PAGES, Env:SHOT_TYPED, Env:SHOT_SHIP, Env:SHOT_NAME -ErrorAction SilentlyContinue
+Remove-Item Env:SHOT_SCENARIO, Env:SHOT_MAKER, Env:SHOT_FLYING, Env:SHOT_THEME, Env:SHOT_DEBUG, Env:SHOT_ONE, Env:SHOT_PAGES, Env:SHOT_TYPED, Env:SHOT_QUANTUM, Env:SHOT_SHIP, Env:SHOT_NAME -ErrorAction SilentlyContinue
 
 # The share preview embeds the website's pilot.png.
 if ($Site -and ($Only.Count -eq 0 -or $Only -contains "pilot")) {

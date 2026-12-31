@@ -251,6 +251,13 @@ button.tile:active { --fill: color-mix(in srgb, var(--mp) 45%, var(--panel)); }
 @media (max-width: 560px) { .mfd { grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(124px, auto); } .power { grid-column: span 2; min-height: 160px; }
   .wide-only { display: none; } .keys { grid-template-columns: repeat(4, 1fr); inset: 34px 9px 9px; } .keys::before { right: 4%; }
   .lamps { grid-column: span 4; grid-template-columns: repeat(3, 1fr); height: 22px; } .pb { padding: 9px 5px 7px; } .pb span { font-size: 14px; } }
+/* the ship in its shields, and a quantum jump: after `shields` in src/skin/classic.rs and `streaks` in src/skin/parts.rs */
+.ship { grid-column: span 3; grid-row: span 2; }
+.ship canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ship .lbl { transition: opacity .4s; } .ship.nav .lbl { opacity: 0; }
+.ship .hull { position: absolute; left: 12px; bottom: 10px; font-size: 15px; color: var(--mp); }
+.mfd.caps .hull { text-transform: uppercase; }
+@media (max-width: 560px) { .ship { grid-column: span 2; } }
 .fan { display: flex; align-items: center; justify-content: center; gap: 22px; max-width: 56rem; margin: 44px auto 0; text-align: left; font-size: 17px; }
 .fan img { flex: none; width: 96px; height: 96px; }
 .fan p { margin: 0; }
@@ -502,12 +509,15 @@ footer p { margin: 6px 0; }
   <div class="try">
     <div class="rv">
       <h2>Try it here</h2>
-      <p class="lead">This is a small copy of a StarMFD screen. Tap the buttons, then pick a ship maker and watch the screen change its look – just like in the app.</p>
+      <p class="lead">This is a small copy of a StarMFD screen. Tap the buttons, send the ship on a quantum jump, then pick a ship maker and watch the screen change its look – just like in the app.</p>
       <div class="chips" role="group" aria-label="Ship maker"></div>
       <p class="hint">In the app this happens by itself when you sit down in a ship.</p>
     </div>
     <div class="mfd rv" id="mfd">
       <div class="reboot" aria-hidden="true"></div>
+      <div class="tile info ship" id="ship"><canvas role="img" aria-label="The demo ship from above in the ring of its shields. In a quantum jump it is seen from behind, and streaks of light rush past it."></canvas><span class="lbl">Shields</span><span class="hull">Hull 91 %</span></div>
+      <button class="tile" type="button" data-t="nav" data-a="SCM" data-b="NAV" aria-pressed="false"><span class="lbl">Master</span><span class="led"></span><span class="val">SCM</span><svg viewBox="0 0 32 32" aria-hidden="true"><path class="solid" d="m16 3 2.5 10L29 19v3l-10.5-3-.8 6 3.3 2.5V29l-5-1-5 1v-1.5L14.3 25l-.8-6L3 22v-3l10.5-6z"/></svg></button>
+      <button class="tile" type="button" data-t="jump" data-a="READY" data-b="TRAVELLING" aria-pressed="false"><span class="lbl">Quantum</span><span class="led"></span><span class="val">READY</span><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 16h13m-5-6 6 6-6 6M19 10l6 6-6 6M27 8v16"/></svg></button>
       <div class="tile info" style="grid-column: span 2"><span class="lbl">Vehicle</span><span class="sub" id="maker">Aegis</span><span class="val name">Demo ship</span></div>
       <button class="tile" type="button" data-t="switch" data-a="OFF" data-b="ON" aria-pressed="false"><span class="lbl">Lights</span><span class="led"></span><span class="val">OFF</span><svg viewBox="0 0 32 32" aria-hidden="true"><path class="bulb" d="M16 4a9 9 0 0 0-5 16.5V24h10v-3.5A9 9 0 0 0 16 4z"/><path d="M12.5 28h7"/></svg></button>
       <button class="tile" type="button" data-t="switch" data-a="CLOSED" data-b="OPEN" aria-pressed="false"><span class="lbl">Doors</span><span class="led"></span><span class="val">CLOSED</span><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 5h24v22H4z"/><g class="left"><path d="M15 5v22"/><path class="solid" d="m8 13 4 3-4 3z"/></g><g class="right"><path d="M17 5v22"/><path class="solid" d="m24 13-4 3 4 3z"/></g></svg></button>
@@ -694,6 +704,7 @@ document.querySelector(".copy").onclick = ev => {
 const shots = [
   ["On foot", "screenshots/onfoot.png", 1280, 720, "Walking around: health, oxygen, a calm heart-rate line, where you are, and quick emotes to wave or cheer. Hold one to make it a favourite."],
   ["Pilot", "site/pilot.png", 1600, 832, "In the pilot seat: your own ship in 3D, shields, speed, altitude, compass, fuel and warning lamps, plus buttons for landing gear, power, lights and doors."],
+  ["Quantum", "site/quantum.png", 1280, 792, "In quantum travel you see your ship from behind while streaks of light rush past it. The shields are gone, because the game takes them down in NAV mode."],
   ["Mining", "site/mining.png", 1280, 792, "Switch to mining mode and the mining screen moves to the front by itself. The colours follow the ship maker, here Argo."],
   ["Gunner", "screenshots/gunner.png", 1280, 720, "In a turret seat you only get what a gunner needs: weapons, gimbal and fire modes."],
   ["Blueprints", "screenshots/blueprints.png", 1280, 720, "Your crafting blueprints by kind, what you received last, and next to it what the contract you track may give. The names here are made up."],
@@ -813,6 +824,133 @@ const makers = {
   "Argo":     ["#181B1B", "#F16604", "#C0DEC2", "#C0DEC2", "r0", 3, 1],
 };
 const mfd = document.getElementById("mfd"), chips = document.querySelector(".chips");
+
+// The made-up ship in its shields. In NAV they fade and it grows into their room; in a quantum jump it is seen from
+// behind, and streaks rush past it out of the point it flies towards: `shields` in src/skin/classic.rs, `craft` and
+// `streaks` in src/skin/parts.rs. ship.png has it in ten views, from above to behind (`cargo test site_ship`).
+const craft = (() => {
+  const tile = document.getElementById("ship"), cv = tile.querySelector("canvas"), g = cv.getContext("2d");
+  const strip = new Image(), N = 10, TAU = 2 * Math.PI, calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const ease = k => 1 - (1 - k) ** 3, mix = (a, b, k) => a + (b - a) * k;
+  const chance = (i, n) => { const v = Math.sin(i * 127.1 + n * 311.7) * 43758.547; return v - Math.floor(v); };
+  const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${n >> 8 & 255}, ${n & 255}, ${Math.max(0, Math.min(1, a))})`; };
+  let nav = 0, jump = 0, want = [0, 0], tinted, tint, boxes, last = 0, raf = 0, seen = true;
+
+  // the pictures in the maker's colour, and where the ship is in each
+  function dress(mp) {
+    if (mp === tint || !strip.naturalWidth) return;
+    tint = mp;
+    tinted = tinted || document.createElement("canvas");
+    tinted.width = strip.naturalWidth; tinted.height = strip.naturalHeight;
+    const t = tinted.getContext("2d", { willReadFrequently: true }), w = tinted.width / N, h = tinted.height;
+    t.drawImage(strip, 0, 0);
+    if (!boxes) {
+      boxes = [];
+      for (let k = 0; k < N; k++) {
+        const px = t.getImageData(k * w, 0, w, h).data, b = [w, h, 0, 0];
+        for (let i = 3; i < px.length; i += 4) if (px[i] > 8) { const x = (i >> 2) % w, y = Math.floor((i >> 2) / w); b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x + 1); b[3] = Math.max(b[3], y + 1); }
+        boxes.push(b);
+      }
+    }
+    t.globalCompositeOperation = "multiply"; t.fillStyle = mp; t.fillRect(0, 0, tinted.width, h);
+    t.globalCompositeOperation = "destination-in"; t.drawImage(strip, 0, 0);
+    t.globalCompositeOperation = "source-over";
+  }
+
+  // `R`: where they end, a ring's radius or the tile [x0, y0, x1, y1]; `ahead`: how far above `c` the ship flies to
+  function streaks(now, c, ahead, R, k, mp) {
+    const ring = typeof R === "number", soft = ring ? 0 : .15 * Math.min(R[2] - R[0], R[3] - R[1]);
+    const o = { x: c.x, y: ring ? c.y - Math.min(ahead, .5 * R) : Math.max(R[1] + .15 * (R[3] - R[1]), Math.min(R[3] - .15 * (R[3] - R[1]), c.y - ahead)) };
+    const room = (x, y) => ring ? R - Math.hypot(x - c.x, y - c.y) : Math.min(x - R[0], R[2] - x, y - R[1], R[3] - y);
+    const edge = (d, at, min, max) => d > 0 ? (max - at) / d : d < 0 ? (min - at) / d : Infinity;
+    const way = (dx, dy) => {
+      if (!ring) return Math.min(edge(dx, o.x, R[0], R[2]), edge(dy, o.y, R[1], R[3]));
+      const b = dy * (o.y - c.y);
+      return -b + Math.sqrt(Math.max(0, b * b - (o.y - c.y) ** 2 + R * R));
+    };
+    // a little haze drifts out with them
+    for (let i = 0; i < 6; i++) {
+      const u = (chance(i, 5) + now * (.05 + .04 * chance(i, 6))) % 1, a = chance(i, 4) * TAU, far = way(Math.cos(a), Math.sin(a));
+      const x = o.x + Math.cos(a) * far * (.1 + .5 * u), y = o.y + Math.sin(a) * far * (.1 + .5 * u), size = Math.min(far * (.3 + .25 * u), room(x, y));
+      if (size <= 0) continue;
+      const cloud = g.createRadialGradient(x, y, 0, x, y, size);
+      cloud.addColorStop(0, rgba(mp, .14 * k * Math.sin(u * Math.PI))); cloud.addColorStop(1, rgba(mp, 0));
+      g.fillStyle = cloud; g.beginPath(); g.arc(x, y, size, 0, TAU); g.fill();
+    }
+    g.lineCap = "butt";
+    for (let i = 0; i < 110; i++) {
+      // each one again and again, faster and longer the further out it has come
+      const u = (chance(i, 3) + now * (.25 + .5 * chance(i, 2))) % 1, a = chance(i, 1) * TAU, dx = Math.cos(a), dy = Math.sin(a), far = way(dx, dy);
+      const from = far * (.08 + 1.5 * u ** 1.7);
+      let to = from + far * (.012 + .6 * u * u * k), fade = 1;
+      // a rim cuts it off, an edge lets it fade
+      if (soft) fade = Math.max(0, Math.min(1, room(o.x + dx * to, o.y + dy * to) / soft)); else to = Math.min(to, far);
+      if (to <= from || !fade) continue;
+      const mid = (from + to) / 2, alpha = k * fade * Math.min(1, u * 1.8);
+      g.lineWidth = .7 + 1.8 * u;
+      [[from, mid, .4], [mid, to, 1]].forEach(([p, q, part]) => {
+        g.strokeStyle = rgba(mp, alpha * part);
+        g.beginPath(); g.moveTo(o.x + dx * p, o.y + dy * p); g.lineTo(o.x + dx * q, o.y + dy * q); g.stroke();
+      });
+    }
+    // a flash on the way in and on the way out
+    const size = ring ? R : room(c.x, c.y), flash = g.createRadialGradient(c.x, c.y, 0, c.x, c.y, size);
+    flash.addColorStop(0, rgba(mp, 2.4 * k * (1 - k))); flash.addColorStop(1, rgba(mp, ring ? 1.2 * k * (1 - k) : 0));
+    g.fillStyle = flash; g.beginPath(); g.arc(c.x, c.y, size, 0, TAU); g.fill();
+  }
+
+  function draw(now) {
+    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2);
+    if (!w || !h) return;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const style = getComputedStyle(mfd), [mp, mt, red] = ["--mp", "--mt", "--off"].map(v => style.getPropertyValue(v).trim());
+    dress(mp);
+    const c = { x: w / 2, y: h / 2 + 4 }, rad = Math.min(w, h) / 2 - 22, wide = rad * .11, inner = rad - wide / 2;
+    const grown = ease(nav), fade = 1 - grown, k = ease(jump), pitch = mix(.95, .18, k);
+    // its room: in the ring of its shields, or the tile without them
+    const room = [mix(2 * (inner + wide), w - 20, grown), mix(1.74 * inner, h - 56, grown)];
+    if (jump > 0) streaks(now, c, Math.sin(pitch) * 1.3 * Math.max(...room) / Math.max(Math.cos(pitch), .05), want[0] ? [3, 3, w - 3, h - 3] : inner, jump, mp);
+    if (fade > 0) {
+      const size = Math.max(12, rad * .14), deg = Math.PI / 180;
+      g.font = `${size}px Orb, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = wide;
+      const half100 = g.measureText("100").width / 2;
+      // front, back, left, right: each lit from its middle outwards, a low one in red
+      [[.16, -128, -52], [.95, 52, 128], [.82, 142, 218], [.85, -38, 38]].forEach(([v, a0, a1], i) => {
+        const mid = (a0 + a1) / 2, half = (a1 - a0) / 2, side = i > 1, gap = side ? 0 : (half100 + 3) / rad / deg;
+        for (const s of [-1, 1]) [[1, rgba(mp, .15 * fade)], [v, rgba(v < .5 ? red : mp, (.35 + .65 * v) * fade)]].forEach(([part, colour]) => {
+          const ends = [mid + s * gap, mid + s * (gap + (half - gap) * part)].sort((p, q) => p - q);
+          g.strokeStyle = colour; g.beginPath(); g.arc(c.x, c.y, rad, ends[0] * deg, ends[1] * deg); g.stroke();
+        });
+        const out = rad + (side ? wide / 2 + half100 + 4 : 0);
+        g.fillStyle = rgba(v < .5 ? red : mt, fade);
+        g.fillText(Math.round(v * 100), c.x + Math.cos(mid * deg) * out, c.y + Math.sin(mid * deg) * out);
+      });
+    }
+    if (tinted) {
+      const f = Math.round(k * (N - 1)), fw = tinted.width / N, [x0, y0, x1, y1] = boxes[f], z = Math.min(room[0] / (x1 - x0), room[1] / (y1 - y0));
+      g.drawImage(tinted, f * fw + x0, y0, x1 - x0, y1 - y0, c.x - (x1 - x0) * z / 2, c.y - (y1 - y0) * z / 2, (x1 - x0) * z, (y1 - y0) * z);
+    }
+  }
+
+  function frame(t) {
+    raf = 0;
+    const dt = Math.min(.05, (t - last) / 1000 || 0), still = calm.matches;
+    const step = (v, to, secs) => still ? to : v + Math.max(-dt / secs, Math.min(dt / secs, to - v));
+    last = t; nav = step(nav, want[0], .4); jump = step(jump, want[1], .7);
+    draw(still ? 0 : t / 1000);
+    // only while something moves, and only where someone sees it
+    if (seen && !still && (nav !== want[0] || jump !== want[1] || jump > 0)) raf = requestAnimationFrame(frame);
+  }
+  const wake = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
+  strip.onload = wake; strip.src = "ship.png";
+  new ResizeObserver(wake).observe(cv);
+  new IntersectionObserver(e => { seen = e[0].isIntersecting; if (seen) wake(); }).observe(cv);
+  calm.addEventListener("change", wake);
+  document.fonts.ready.then(wake);
+  return { wake, set(nav, jump) { want = [+nav, +jump]; tile.classList.toggle("nav", nav); wake(); } };
+})();
+
 function theme(name) {
   const [bg, p, a, t, shape, line, caps] = makers[name], n = parseInt(shape.slice(1));
   Object.entries({ "--mbg": bg, "--mp": p, "--ma": a, "--mt": t,
@@ -823,6 +961,7 @@ function theme(name) {
   mfd.classList.toggle("caps", caps === 1);
   document.getElementById("maker").textContent = name;
   mfd.classList.remove("booting"); void mfd.offsetWidth; mfd.classList.add("booting");
+  craft.wake();
 }
 Object.entries(makers).forEach(([name, [, p, a]]) => {
   const c = document.createElement("button");
@@ -867,9 +1006,18 @@ function wait(b, ms, done) {
   b.classList.add("busy");
   setTimeout(() => { b.classList.remove("busy"); done(); }, ms);
 }
+const [navKey, jumpKey] = ["nav", "jump"].map(t => mfd.querySelector(`[data-t="${t}"]`));
+const flying = () => craft.set(navKey.classList.contains("on"), jumpKey.classList.contains("on"));
 mfd.querySelectorAll("button.tile").forEach(b => b.onclick = () => {
   const on = b.classList.contains("on"), l = b.querySelector(".lbl");
-  if (b.dataset.t === "gear") {
+  if (b.dataset.t === "nav") {
+    // the mode takes a moment to spool; leaving NAV ends a jump
+    wait(b, 700, () => { set(b, !on); if (on && jumpKey.classList.contains("on")) set(jumpKey, false); flying(); });
+  } else if (b.dataset.t === "jump") {
+    // the drive engages only in NAV
+    if (!on && !navKey.classList.contains("on")) set(navKey, true);
+    set(b, !on); flying();
+  } else if (b.dataset.t === "gear") {
     if (b.classList.contains("busy")) return;
     wait(b, 2860, () => set(b, !on));
     // like in the app: the light goes out and the arrow turns at once, not only at the end

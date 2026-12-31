@@ -45,6 +45,11 @@
 
 ## ◢ Gallery
 
+<p align="center">
+  <img src="docs/screenshots/quantum.png" alt="Quantum travel in the theme Glass cockpit: the ship seen from behind, streaks of light rushing past it" width="100%"><br>
+  <sub><b>Quantum travel</b> – your ship from behind, streaks of light rushing past it</sub>
+</p>
+
 | | |
 |:---:|:---:|
 | <img src="docs/screenshots/onfoot.png" alt="On foot: vitals, pulse, location and emotes"><br><sub>**On foot** – vitals, pulse, location, emotes</sub> | <img src="docs/screenshots/mining.png" alt="Mining in an Argo ship"><br><sub>**Mining** – the operator mode moves its page to the front</sub> |

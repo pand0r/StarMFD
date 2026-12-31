@@ -925,6 +925,31 @@ pub fn salvage(cols: usize, h: f32, max_h: f32) -> Vec<Block> {
 mod tests {
     use super::*;
 
+    /// The made-up ship as the website's mini MFD shows it (`docs/ship.png`): ten views in a row, from above
+    /// as in flight to behind as in quantum travel, in greys that the page tints.
+    /// `SITE_SHIP=docs/ship.png cargo test site_ship -- --ignored`
+    #[test]
+    #[ignore]
+    fn site_ship() {
+        use crate::model::{picture, Paint, FINE};
+        use eframe::icon_data::IconDataExt as _;
+        const N: usize = 10;
+        let (w, h) = (480, 360);
+        let paint = Paint { dark: Color32::from_gray(96), light: Color32::WHITE, line: Color32::from_gray(24) };
+        let mut rgba = vec![0u8; N * w * h * 4];
+        for k in 0..N {
+            let pitch = TILTED.pitch + (CHASE.pitch - TILTED.pitch) * k as f32 / (N - 1) as f32;
+            let img = picture(&Ship::sample(), 0.0, View { turn: 0.0, pitch }, paint, FINE, [w, h]).0;
+            for (i, c) in img.pixels().iter().enumerate() {
+                let at = ((i / w) * N * w + k * w + i % w) * 4;
+                rgba[at..at + 4].copy_from_slice(&c.to_srgba_unmultiplied());
+            }
+        }
+        let png = eframe::egui::IconData { rgba, width: (N * w) as u32, height: h as u32 }.to_png_bytes().unwrap();
+        std::fs::write(std::env::var("SITE_SHIP").unwrap(), png).unwrap();
+    }
+
+
     /// Outline and icon are drawn on top of each other, so they must be the same shape.
     #[test]
     fn the_outlines_match_their_icons() {

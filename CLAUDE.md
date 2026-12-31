@@ -288,7 +288,7 @@ Desktop app (Rust, eframe/egui 0.38) for mouse and touch that shows Star Citizen
 - The exe is not signed (SmartScreen notice on first start).
 - Website (GitHub Pages from `main` › `/docs`): `docs/index.html`, one static file for beginners, reusing `docs/screenshots/` and a copy of the OFL fonts in `docs/fonts/`. The share preview `docs/social.png` (1200 × 630) is rendered from `docs/social.html` with headless Edge (command in its header). The download buttons ask the GitHub API for the latest release (button: installer, `a.dl-zip` links: portable zip) and fall back to `/releases/latest`, so a release needs no page edit. Feature changes go into README and the page.
   - Section "Clearer contracts" (requested by the user on 2026-12-28): made-up titles before and after, in the forms `gametext.rs` writes; when `title` or `body` changes there, change `deals` and `meanings` here and the table in the README. No text of the game in it.
-  - Section "Try it here": a small copy of the HUD skin's tiles in CSS (frame, label, LED, amber while moving, power panel), after `skin/classic.rs` and `theme.rs`; follow them there when they change. Its icons are our own simple drawings: CIG's may only be used as part of the software.
+  - Section "Try it here": a small copy of the HUD skin's tiles in CSS (frame, label, LED, amber while moving, power panel), after `skin/classic.rs` and `theme.rs`; follow them there when they change. Its icons are our own simple drawings: CIG's may only be used as part of the software. Its first tile is the ship in its shields, with "Master" and "Quantum" beside it: NAV lets the shields fade and the ship grow, a jump shows it from behind with the streaks, after `shields` in `skin/classic.rs` and `streaks` in `skin/parts.rs` (requested by the user on 2026-12-31). The ship is the made-up one: `docs/ship.png` has it in ten views from above to behind, in greys that the page tints with the maker's colour; `SITE_SHIP=docs/ship.png cargo test site_ship -- --ignored` makes it anew when the sample ship or `parts::CHASE` changes.
   - Section "Six themes": the panel wears the theme picked in it. One set of CSS values per theme (`[data-look]`) dresses the panel and its button in the picker; a new theme needs such a set, a line in `looks`, its font in `docs/fonts/` and a `theme-<id>.png`.
 - README and website images: `docs/screenshots/` (see "Screenshots" below), banner `docs/banner.svg` (Orbitron embedded).
 
@@ -301,7 +301,7 @@ cargo build
 pwsh scripts/screenshots.ps1
 ```
 
-`pwsh scripts/screenshots.ps1 pilot touch` retakes only those. The script holds the list (file, size, scenario, manufacturer); keep this table in step with it. It starts one demo instance per shot with a new profile (removed again), sizes the client area exactly, captures with `PrintWindow` and stops the instance. About 2 min in all, or 40 s as four scripts side by side with other shots each. Screenshots always use the made-up `assets/sample.tsv`, never the game's data (`show_catalogue`).
+`pwsh scripts/screenshots.ps1 pilot touch` retakes only those. The script holds the list (file, size, scenario, manufacturer); keep this table in step with it. It starts one demo instance per shot with a new profile (removed again), sizes the client area exactly, captures with `PrintWindow` and stops the instance. About 2 min in all, or 40 s as four scripts side by side with other shots each; a run with `-Site` has profiles of its own, so it may go beside one without. It refuses a window that does not take the wanted size: beside another run with the same profiles, four README pictures of 0.5.3 showed the dialog "already running with this profile". Screenshots always use the made-up `assets/sample.tsv`, never the game's data (`show_catalogue`).
 
 | File | Size | Shows | Used in |
 |---|---|---|---|
@@ -311,6 +311,7 @@ pwsh scripts/screenshots.ps1
 | `gunner.png` | 1280 × 720 | Gunner, Crusader | README gallery, website gallery |
 | `blueprints.png` | 1280 × 720 | On foot, BLUEPRINTS and CONTRACT, made-up examples | README gallery, website gallery |
 | `scan.png` | 1280 × 720 | Scan mode, MISC, the signature scanner with "12" typed, made-up examples | README gallery, website gallery |
+| `quantum.png` | 1280 × 720 | In space, RSI, theme Glass cockpit, in quantum travel (NAV, no shields) | README gallery, website gallery |
 | `server.png` | 1600 × 800 | Server crash, Drake, server info page on the third panel | README gallery, website gallery |
 | `touch.png` | 600 × 900 | Pilot, Aegis, one panel, portrait | README, website gallery |
 | `ipad.png` | 768 × 1024 | On foot, one panel, iPad format | website, "Use your iPad" |
@@ -325,7 +326,7 @@ pwsh scripts/screenshots.ps1
 - `docs/social.png` (share preview) embeds `site/pilot.png`; the script renders it again with headless Edge (`-Site`).
 - Keep file names and sizes: `docs/index.html` has width and height of every image in its markup (hero, iPad, gallery list `shots`, themes list `looks`).
 - A new screenshot needs a line in the script, a row here, and its place in `README.md` and/or `docs/index.html`.
-- The script sets the state through `SHOT_*` environment switches (`demo::shot`): start scenario, manufacturer, theme, debug page shown and in front on the third panel, one panel, the pages in front (`SHOT_PAGES`), a number in the signature scanner (`SHOT_TYPED`), gear up (`SHOT_FLYING`, on in every shot: a ship with its gear down counts as landed, so all speed readouts would show 0). They exist in debug builds only. A state they cannot reach (open settings, a pressed tile) still needs a temporary change in code.
+- The script sets the state through `SHOT_*` environment switches (`demo::shot`): start scenario, manufacturer, theme, debug page shown and in front on the third panel, one panel, the pages in front (`SHOT_PAGES`), a number in the signature scanner (`SHOT_TYPED`), quantum travel in NAV (`SHOT_QUANTUM`), gear up (`SHOT_FLYING`, on in every shot: a ship with its gear down counts as landed, so all speed readouts would show 0). They exist in debug builds only. A state they cannot reach (open settings, a pressed tile) still needs a temporary change in code.
 - `ipad.png` is the desktop app in iPad format, not the web client: same UI code, but it shows the FULLSCREEN button the web client lacks.
 
 ## Workflow and pitfalls (Windows)
