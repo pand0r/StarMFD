@@ -10,7 +10,7 @@ use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
-use crate::paint::{display, ease, font, heading_name, icon_turned, lines, outline, remembered, star, text_in};
+use crate::paint::{display, ease, fitted, font, heading_name, icon_turned, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::{Paint, View};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
@@ -459,6 +459,8 @@ fn level(p: &Painter, r: Rect, name: &str, note: Option<&str>, held: bool, v: f3
     let col = if crit { over_warn(th) } else if low { th.warn } else { th.text };
     let room = head.width() - 12.0;
     let mark = size * 0.32;
+    // a time left too small to read is left out
+    let note = note.filter(|n| fitted(p, n, size * 0.8, room * 0.52 - 4.0, font) >= MIN_TEXT);
     let note_w = if held { 2.0 * mark + 5.0 } else { note.map_or(0.0, |_| room * 0.52) };
     if held {
         remembered(p, pos2(head.right() - 6.0 - mark, head.center().y), mark, col);
@@ -538,7 +540,7 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         y += h * 0.06;
     } else {
         y = top.top() + m + h * 0.255;
-        let deg = based(p, x, y, 1, &format!("{:03.0}°", f.heading), h * 0.355, w * 0.4, display, col);
+        let deg = based(p, x, y, 1, &crate::pages::bearing(f.heading), h * 0.355, w * 0.4, display, col);
         let main = ((f.heading / 90.0).round() as i32 * 90, (f.heading / 90.0).fract().min(1.0 - (f.heading / 90.0).fract()) < 0.25);
         if main.1 && deg.left() - unit.right() > h * 0.16 {
             based(p, deg.left() - 10.0, y, 1, heading_name(main.0), h * 0.16, h * 0.16, display, col);
@@ -550,13 +552,13 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         if let Some(radar) = f.radar {
             rows.push((format!("{} {}", th.label(tr("Radar")), crate::pages::distance(radar as f64)), false));
         }
-        rows.push((format!("{} {:+.0} m/s", th.label(tr("Climb")), f.climb), false));
+        rows.push((format!("{} {}", th.label(tr("Climb")), crate::pages::climb(f.climb)), false));
     }
     if let Some((g, max)) = f.g {
-        rows.push((format!("{g:.1} G, max {max:.1}"), false));
+        rows.push((format!("{} G, max {}", crate::pages::g_load(g), crate::pages::g_load(max)), false));
     }
     if let Some(air) = f.air.filter(|_| !f.ground) {
-        rows.push((format!("{} {air:.2} kg/m³", th.label(tr("Air"))), false));
+        rows.push((format!("{} {}", th.label(tr("Air")), crate::pages::air(air)), false));
     }
     if let Some((mode, moving)) = &f.mode {
         rows.push((format!("{}{}", tr(mode), if *moving { " …" } else { "" }), false));

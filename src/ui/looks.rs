@@ -69,6 +69,9 @@ impl Rig {
             log_rev: 6,
             h2_held: Some(0.62),
             qt_held: Some(0.73),
+            // both tanks burn, so every skin shows a time left
+            h2_left_s: Some(1080.0),
+            qt_left_s: Some(11_520.0),
             ..Default::default()
         };
         rig
@@ -517,24 +520,16 @@ fn away() -> ConnectionStatus {
     ConnectionStatus::Disconnected { last_error: Some("tcp connect error: connection refused".into()) }
 }
 
-/// The start page reads in every skin at every size and in every state, and its buttons work.
+/// The start page reads in every skin at every size and in every state, and its buttons work. Every other
+/// size has the server info built in: each skin meets each state with it and without.
 #[test]
 fn the_start_page_reads_and_works() {
-    start_page(false);
-}
-
-#[test]
-fn the_start_page_reads_and_works_with_the_server_info() {
-    start_page(true);
-}
-
-fn start_page(info: bool) {
     in_every_skin(|n, skin| {
         let mut bad = Vec::new();
         let sizes = [vec2(1280.0, 676.0), vec2(768.0, 980.0), vec2(372.0, 620.0), vec2(1600.0, 420.0), vec2(1920.0, 1036.0), vec2(600.0, 420.0)];
         for (j, size) in sizes.into_iter().enumerate() {
             for (k, status) in [away(), ConnectionStatus::Unauthenticated, ConnectionStatus::Connected].into_iter().enumerate() {
-                let german = (n + j + k) % 2 == 0;
+                let (german, info) = ((n + j + k) % 2 == 0, (n + j) % 2 == 0);
                 let mut rig = Rig::dressed(size, skin, Scenario::OnFoot, "Aegis");
                 i18n::set_german(german);
                 rig.wait = Some(status);
@@ -844,14 +839,14 @@ fn no_skin_loses_a_tile() {
 fn texts_are_legible_and_apart() {
     let part = |k: usize| {
         let mut bad = Vec::new();
-        for (n, skin) in SKINS.iter().copied().enumerate().skip(1) {
+        for (n, skin) in SKINS.iter().copied().enumerate() {
             for (i, (scenario, page)) in PAGES.into_iter().enumerate() {
                 if (n + i) % 8 != k {
                     continue;
                 }
                 let sizes = [vec2(632.0, 740.0), vec2(372.0, 660.0), vec2(1024.0, 768.0)];
-                // in space and close to a stall the pilot's page shows other things
-                let states = if page == PageId::Pilot { 3 } else { 1 };
+                // in space and close to a stall the pilot's page shows other things; last, every reading as wide as it gets
+                let states = if page == PageId::Pilot { 4 } else { 1 };
                 for (j, size) in sizes.into_iter().cycle().take(3 * states).enumerate() {
                     // the makers take turns, so each skin meets all of them
                     let maker = theme::THEMES[(i * 3 + j * 5 + n) % theme::THEMES.len()].1.name;
@@ -866,6 +861,10 @@ fn texts_are_legible_and_apart() {
                     };
                     rig.app.show_debug = page == PageId::Debug;
                     rig.stall = j / 3 == 2;
+                    if j / 3 == 3 {
+                        rig.stats.h2_left_s = Some(5940.0);
+                        rig.tweak = Some(Box::new(widest));
+                    }
                     if j / 3 == 2 || (page == PageId::Ship && scenario != Scenario::Pilot) {
                         // switched off: the tanks show what is remembered, coolers and the like stand out
                         rig.sim.apply("v_power_toggle");
@@ -881,8 +880,8 @@ fn texts_are_legible_and_apart() {
                     rig.step(vec![]);
                     rig.turn(0, page);
                     let shapes = rig.settle();
-                    let at = format!("{} {page:?} {maker} {size:?}{}", skin.id(), if german { " de" } else { "" });
-                    check(&rig, shapes, &at, &mut bad);
+                    let at = format!("{} {page:?} {maker} {size:?}{}{}", skin.id(), if german { " de" } else { "" }, ["", " space", " stall", " widest"][j / 3]);
+                    check_page(&rig, shapes, &at, &mut bad);
                 }
             }
         }
@@ -928,15 +927,46 @@ fn the_ship_reads_in_every_state() {
                 if (ships(shapes.clone()) > 0) != (shown && state == "gear") {
                     bad.push(format!("{at}: {} pictures of the ship", ships(shapes.clone())));
                 }
-                // like in `texts_are_legible_and_apart`, the HUD keeps its look of 0.3
-                if skin.id() != SKINS[0].id() {
-                    check(&rig, still, &at, &mut bad);
-                    check(&rig, shapes, &format!("{at} on its way"), &mut bad);
-                }
+                check_page(&rig, still, &at, &mut bad);
+                check_page(&rig, shapes, &format!("{at} on its way"), &mut bad);
             }
         }
         bad
     });
+}
+
+/// Every reading of flight, shields, tanks and quantum drive as wide as it gets.
+fn widest(f: &mut Frame) {
+    let Some(v) = f.vehicle.as_mut().and_then(|v| v.state.as_mut()) else { return };
+    v.health = Some(1.0);
+    if let Some(s) = v.shields.as_mut() {
+        (s.level, s.faces) = (1.0, vec![1.0; 4]);
+    }
+    if let Some(q) = v.quantum_travel.as_mut() {
+        (q.eta_seconds, q.remaining_distance_m) = (Some(5940.0), Some(888.8e9));
+        if let Some(to) = q.destination.as_mut() {
+            to.display_name = "Seraphim Station".into();
+        }
+    }
+    if let Some(i) = v.flight.as_mut().and_then(|f| f.instruments.as_mut()) {
+        (i.speed, i.altitude, i.radar_altitude, i.vertical_speed_indicator, i.heading) = (1050.0, Some(98_765.0), 98_765.0, -188.0, 288.4);
+        (i.hydrogen_fuel, i.quantum_fuel) = (1.0, i.quantum_fuel.map(|_| 1.0));
+        if let Some(g) = i.g_meter.as_mut() {
+            (g.current, g.max) = (9.9, 12.5);
+        }
+        if let Some(b) = i.boost.as_mut() {
+            b.reserves = 1.0;
+        }
+    }
+}
+
+/// `check` for the pages in the game. The HUD keeps its colours of 0.3 there, which are below the contrast the
+/// others hold; where its texts stand and how large they are counts all the same.
+fn check_page(rig: &Rig, shapes: Vec<ClippedShape>, at: &str, bad: &mut Vec<String>) {
+    let mut found = Vec::new();
+    check(rig, shapes, at, &mut found);
+    let hud = rig.app.skin.id() == SKINS[0].id();
+    bad.extend(found.into_iter().filter(|f| !hud || !f.contains(" contrast ")));
 }
 
 fn check(rig: &Rig, shapes: Vec<ClippedShape>, at: &str, bad: &mut Vec<String>) {
@@ -1080,7 +1110,7 @@ fn hitch_line_keeps_its_size() {
             let all = texts(&rig.step(vec![]));
             let find = |end: &str| all.iter().map(|(_, t)| t).find(|t| t.galley.text().ends_with(end)).unwrap_or_else(|| panic!("no {end} at {size}"));
             let font = |t: &TextShape| t.galley.job.sections[0].format.font_id.size;
-            let (label, chip) = (find(" hitches"), find(&format!("/ {window} S")));
+            let (label, chip) = (find(" hitches"), find(&format!("/ {window} s")));
             seen.push((font(label), font(chip)));
         }
         assert!(seen.iter().all(|s| *s == seen[0]), "{size}: {seen:?}");
@@ -1255,6 +1285,43 @@ fn names_from_the_game_are_not_translated() {
     let words: Vec<String> = texts(&shapes).iter().map(|t| t.1.galley.text().to_lowercase()).collect();
     assert!(words.iter().any(|w| w == "pulse") && !words.iter().any(|w| w == "puls"), "{words:?}");
     i18n::set_german(false);
+}
+
+/// Every skin writes a reading the way the others do. Up to 0.5.2 the HUD alone told the time of a quantum
+/// jump in seconds, however long it was.
+#[test]
+fn every_skin_writes_a_reading_alike() {
+    in_every_skin(|_, skin| {
+        // high enough for the whole page
+        let mut rig = Rig::dressed(vec2(700.0, 1600.0), skin, Scenario::Pilot, "Aegis");
+        rig.app.one_panel = true;
+        rig.tweak = Some(Box::new(|f| {
+            let Some(v) = f.vehicle.as_mut().and_then(|v| v.state.as_mut()) else { return };
+            if let Some(q) = v.quantum_travel.as_mut() {
+                (q.eta_seconds, q.remaining_distance_m) = (Some(1500.0), Some(30.2e9));
+            }
+            if let Some(i) = v.flight.as_mut().and_then(|f| f.instruments.as_mut()) {
+                i.heading = 359.7;
+            }
+        }));
+        rig.step(vec![]);
+        rig.step(vec![]);
+        rig.turn(0, PageId::Pilot);
+        let all: Vec<String> = texts(&rig.settle()).iter().map(|t| t.1.galley.text().to_string()).collect();
+        let mut bad = Vec::new();
+        if !all.iter().any(|t| t.ends_with("25 min")) {
+            bad.push(format!("{}: no \"25 min\" to go in {all:?}", skin.id()));
+        }
+        // the Switch panel's compass has no number
+        if skin.id() != "console" && !all.iter().any(|t| t == "000°") {
+            bad.push(format!("{}: no heading \"000°\" in {all:?}", skin.id()));
+        }
+        // not every skin has the room for the distance
+        if let Some(other) = all.iter().find(|t| t.ends_with(" Gm") && *t != "30.2 Gm") {
+            bad.push(format!("{}: the distance reads \"{other}\"", skin.id()));
+        }
+        bad
+    });
 }
 
 /// A key that waits or starts up has stripes that run, also the first time: `since` is endless for a value that

@@ -20,7 +20,10 @@ jobs:
       - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - run: cargo test --locked
+      # our own code a little optimised: the tests that draw every skin run in a third of the time (here 29 s
+      # instead of 85 s). Only here, where everything is built anew anyway: at a desk it would cost 40 s more
+      # of building after every change
+      - run: cargo test --locked --config "profile.test.package.starmfd.opt-level=1"
       # the web client shares the UI code; without this a break shows only at the release
       - run: cargo check --locked --target wasm32-unknown-unknown
 

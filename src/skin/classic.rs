@@ -3,8 +3,8 @@
 use eframe::egui::{Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, emath::GuiRounding as _, pos2, vec2};
 
 use super::{parts, Alarm, Face, Fonts, Page, Plan, Skin, Tab};
-use crate::i18n::tr;
-use crate::pages::{distance, span, Kind, Switch, Tile, Widget, POWER_BUTTONS};
+use crate::i18n::{num, tr};
+use crate::pages::{air, bearing, climb, distance, span, Kind, Switch, Tile, Widget, POWER_BUTTONS};
 use crate::paint::{
     arc, bar, display, ease, fit, fitted, font, glow_arc, icon, left_of, level_col, lines, outline, plate, remembered, sparkline, star, steady, swell, text_in, track, MIN_TEXT,
 };
@@ -617,11 +617,11 @@ fn shields(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
     }
     // overall level in the corner beside the ring: the ship fills the middle
     if let Some(l) = v.level {
-        p.text(body.right_bottom(), Align2::RIGHT_BOTTOM, format!("{:.0}%", l * 100.0), display((rad * 0.2).clamp(s.small, s.big * 0.8)), th.text);
+        p.text(body.right_bottom(), Align2::RIGHT_BOTTOM, format!("{:.0} %", l * 100.0), display((rad * 0.2).clamp(s.small, s.big * 0.8)), th.text);
     }
     if let Some(h) = v.hull {
         let at = pos2(body.left(), body.bottom());
-        p.text(at, Align2::LEFT_BOTTOM, format!("{} {:.0}%", th.word(tr("Hull")), h * 100.0), font(s.small), level_col(th, h));
+        p.text(at, Align2::LEFT_BOTTOM, format!("{} {:.0} %", th.word(tr("Hull")), h * 100.0), font(s.small), level_col(th, h));
     }
 }
 
@@ -740,8 +740,8 @@ fn flight(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
     let rows = [
         ("ALT", i.altitude.map(|a| distance(a as f64))),
         ("RADAR", i.radar.map(|a| distance(a as f64))),
-        ("V/S", Some(format!("{:+.0} m/s", i.climb))),
-        ("ATMO", i.air.map(|a| format!("{a:.2} kg/m³"))),
+        ("V/S", Some(climb(i.climb))),
+        ("ATMO", i.air.map(air)),
     ];
     let row_h = col.height() / rows.len() as f32;
     let label = (row_h * 0.26).clamp(MIN_TEXT, s.small);
@@ -813,7 +813,7 @@ fn heading(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
     let c = body.center().x;
     let m = tick * 0.5;
     p.add(Shape::convex_polygon(vec![pos2(c, base - m), pos2(c + m * 0.7, base), pos2(c - m * 0.7, base)], th.accent, Stroke::NONE));
-    p.text(pos2(c, body.top()), Align2::CENTER_TOP, format!("{hdg:03.0}°"), display(number), th.accent);
+    p.text(pos2(c, body.top()), Align2::CENTER_TOP, bearing(hdg), display(number), th.accent);
 }
 
 /// Where the player is (the last two levels of the hierarchy), who has jurisdiction, armistice.
@@ -1022,7 +1022,7 @@ fn vitals(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
         text_in(p, pos2(legend.left() + 14.0, y), Align2::LEFT_CENTER, &th.word(tr(label)), s.small, legend.width() * 0.55 - 14.0, font, *col);
         // the number still warns when a value runs low
         let num = if *val < 0.5 { level_col(th, *val) } else { th.text };
-        p.text(pos2(legend.right(), y), Align2::RIGHT_CENTER, format!("{:.0}%", val * 100.0), display(s.small * 1.2), num);
+        p.text(pos2(legend.right(), y), Align2::RIGHT_CENTER, format!("{:.0} %", val * 100.0), display(s.small * 1.2), num);
     }
 }
 
@@ -1293,7 +1293,7 @@ fn hitch_window(p: &Painter, line: Option<Rect>, th: &Theme, h: &Hitches) {
     let Some(line) = line else { return };
     let (edge, val) = if h.many { (th.warn, th.warn) } else { (th.primary.gamma_multiply(0.5), th.text) };
     let label = format!("{} {}", h.latest, tr("hitches"));
-    let chip_text = format!("{} / {} S", h.sum, h.window_s);
+    let chip_text = format!("{} / {} s", h.sum, h.window_s);
     // label, gap, chip (padding, Σ, its gap, text) shrink together to fit the line; measured with the
     // widest chip, so the size stays the same whichever window is chosen and however many there were
     let natural = |size: f32| {
@@ -1329,7 +1329,7 @@ fn frame_times(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
     for (k, (label, v)) in rows.iter().enumerate() {
         let y = body.top() + k as f32 * row_h + row_h / 2.0;
         p.text(pos2(body.left(), y), Align2::LEFT_CENTER, *label, font(s.small), th.ink);
-        p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, format!("{v:.1} ms"), display(s.small), th.text);
+        p.text(pos2(body.right(), y), Align2::RIGHT_CENTER, num(format!("{v:.1} ms")), display(s.small), th.text);
         let h = (row_h * 0.38).clamp(5.0, 14.0);
         let r = Rect::from_min_max(pos2(body.left() + label_w, y - h / 2.0), pos2(body.right() - val_w, y + h / 2.0));
         bar(p, r, v / max, if *v == slowest { th.accent } else { th.primary }, th);

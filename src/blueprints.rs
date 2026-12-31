@@ -37,7 +37,7 @@ impl Need {
     pub fn text(&self) -> String {
         // sums of thousandths
         let n = (self.n * 1000.0).round() / 1000.0;
-        if self.scu { format!("{n} SCU") } else { n.to_string() }
+        crate::i18n::num(if self.scu { format!("{n} SCU") } else { n.to_string() })
     }
 }
 
@@ -86,7 +86,7 @@ impl Place {
     /// "Stanton · 12 %" for `before` "Stanton"; without a share only that.
     pub fn with_share(&self, before: &str) -> String {
         match self.share {
-            Some(s) if s < 1.0 => format!("{before} · {s} %"),
+            Some(s) if s < 1.0 => format!("{before} · {} %", crate::i18n::num(s.to_string())),
             Some(s) => format!("{before} · {s:.0} %"),
             None => before.into(),
         }

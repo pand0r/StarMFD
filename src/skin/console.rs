@@ -10,7 +10,7 @@ use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
-use crate::paint::{self, arc, display, ease, fitted, font, heading_name, icon, matrix, outline, remembered, star, text_in};
+use crate::paint::{self, arc, display, ease, fitted, font, heading_name, icon, matrix, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::Paint;
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
@@ -900,13 +900,15 @@ fn quantum(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
     dots(p, pos2(inner.left(), y1), Align2::LEFT_CENTER, q.destination.as_deref().unwrap_or("— —"), size, inner.width() - far.map_or(0.0, |_| right_w + 8.0), th.accent);
     // the time takes only what it needs: a narrow window has little for the word
     let eta = q.eta_s.map(pages::span);
-    let eta_w = eta.as_deref().map_or(0.0, |t| p.layout_no_wrap(paint::steady(t), matrix(fitted(p, t, size, right_w, matrix)), col).size().x + 6.0);
+    // minutes are never smaller than readable type: the word beside them gives way
+    let eta_size = eta.as_deref().map_or(size, |t| fitted(p, t, size, right_w, matrix).max(MIN_TEXT));
+    let eta_w = eta.as_deref().map_or(0.0, |t| p.layout_no_wrap(paint::steady(t), matrix(eta_size), col).size().x + 6.0);
     dots(p, pos2(inner.left(), y2), Align2::LEFT_CENTER, tr(q.word), size, inner.width() - eta_w, col);
     if let Some(m) = far {
         dots(p, pos2(inner.right(), y1), Align2::RIGHT_CENTER, &pages::distance(m), size, right_w, th.accent);
     }
     if let Some(t) = eta {
-        dots(p, pos2(inner.right(), y2), Align2::RIGHT_CENTER, &t, size, right_w, th.accent);
+        dots(p, pos2(inner.right(), y2), Align2::RIGHT_CENTER, &t, eta_size, eta_w, th.accent);
     }
     // spool-up and calibration as a row of dots
     let mid = inner.center().x;
@@ -1055,8 +1057,8 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let x = x0 + (k as f32 + 0.5) * step;
         let body = Rect::from_center_size(pos2(x, cy), vec2(tube_w, tall - 2.0 * size - 22.0));
         tube(p, body, *v, th.accent);
-        // level and time left take turns
-        let value = left.as_ref().filter(|_| (d.now * 0.25).fract() > 0.5).cloned().unwrap_or_else(|| format!("{:.0}", v * 100.0));
+        // level and time left take turns; a time too small to read stays away
+        let value = left.as_ref().filter(|t| (d.now * 0.25).fract() > 0.5 && fitted(p, t, size, step - 2.0, display) >= MIN_TEXT).cloned().unwrap_or_else(|| format!("{:.0}", v * 100.0));
         // number and sign stand in the middle together
         let mark = if *held { size * 0.34 } else { 0.0 };
         let (y, room) = (body.top() - 6.0 - size * 0.6, if *held { 2.0 * mark + 3.0 } else { 0.0 });
@@ -1094,19 +1096,19 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let mut cells: Vec<(String, Color32)> = Vec::new();
     if !f.space && !f.ground {
         cells.extend(f.altitude.map(|a| (format!("ALT {}", pages::distance(a as f64)), th.accent)));
-        cells.push((format!("{:+.0} m/s", f.climb), th.accent));
+        cells.push((pages::climb(f.climb), th.accent));
         cells.extend(f.radar.map(|a| (format!("RAD {}", pages::distance(a as f64)), th.accent)));
     }
     if let Some((g, max)) = f.g {
-        cells.push((format!("{g:.1} G"), th.accent));
-        cells.push((format!("MAX {max:.1} G"), th.accent));
+        cells.push((format!("{} G", pages::g_load(g)), th.accent));
+        cells.push((format!("MAX {} G", pages::g_load(max)), th.accent));
     }
     if f.stall {
         cells.push((tr("STALL").into(), YELLOW));
     } else if f.landed {
         cells.push((tr("Landed").into(), th.accent));
     } else if let Some(air) = f.air {
-        cells.push((format!("{air:.2} kg/m³"), th.accent));
+        cells.push((pages::air(air), th.accent));
     }
     let rows = cells.len().div_ceil(2).max(2);
     let step = w.height() / rows as f32;
@@ -1114,6 +1116,8 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     for (k, (text, col)) in cells.iter().take(rows * 2).enumerate() {
         let y = w.top() + ((k / 2) as f32 + 0.5) * step;
         let (at, align, width) = if k % 2 == 0 { (pos2(w.left(), y), Align2::LEFT_CENTER, w.width() * 0.57) } else { (pos2(w.right(), y), Align2::RIGHT_CENTER, w.width() * 0.4) };
+        // too tight for readable type: the limit goes without its unit, the load beside it has one
+        let text = text.strip_suffix(" G").filter(|_| text.starts_with("MAX") && fitted(p, text, size, width, matrix) < MIN_TEXT).unwrap_or(text);
         dots(p, at, align, text, size, width, *col);
     }
 }

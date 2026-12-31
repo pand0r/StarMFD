@@ -396,8 +396,9 @@ fn running(f: &Frame) -> Option<bool> {
     let p = power(f)?;
     Some(p.powerplants && (p.engines || p.sensors || p.shield_generators || p.weapons))
 }
+/// "950 m", "12.5 km", "24.6 Mm", "1.2 Gm".
 pub fn distance(m: f64) -> String {
-    if m >= 1.0e9 {
+    crate::i18n::num(if m >= 1.0e9 {
         format!("{:.1} Gm", m / 1.0e9)
     } else if m >= 1.0e6 {
         format!("{:.1} Mm", m / 1.0e6)
@@ -405,7 +406,7 @@ pub fn distance(m: f64) -> String {
         format!("{:.1} km", m / 1.0e3)
     } else {
         format!("{m:.0} m")
-    }
+    })
 }
 
 /// A time span in its natural unit: "45 s", "18 min", "3.2 h".
@@ -415,8 +416,28 @@ pub fn span(secs: f32) -> String {
     } else if secs < 5970.0 {
         format!("{:.0} min", secs / 60.0)
     } else {
-        format!("{:.1} h", secs / 3600.0)
+        crate::i18n::num(format!("{:.1} h", secs / 3600.0))
     }
+}
+
+/// The heading as three digits: "047°". Just below north it is "000°", never "360°".
+pub fn bearing(deg: f32) -> String {
+    format!("{:03.0}°", deg.round().rem_euclid(360.0))
+}
+
+/// Vertical speed: "+13 m/s".
+pub fn climb(v: f32) -> String {
+    format!("{v:+.0} m/s")
+}
+
+/// The density of the air: "1.10 kg/m³".
+pub fn air(a: f32) -> String {
+    crate::i18n::num(format!("{a:.2} kg/m³"))
+}
+
+/// A G load, the number alone: "1.1".
+pub fn g_load(g: f32) -> String {
+    crate::i18n::num(format!("{g:.1}"))
 }
 
 /// Seconds as a running clock: "12:40", "1:02:03". Past zero it stays at "0:00".
@@ -552,7 +573,7 @@ fn pilot() -> Vec<Tile> {
         button("ATC", "v_atc_request"),
         button("Docking", "v_toggle_docking_request"),
         button("Hail", "v_target_hail"),
-        t("G", Kind::Text(|f| instr(f)?.g_meter.as_ref().map(|g| format!("{:.1} G\nmax {:.1}", g.current, g.max))), None),
+        t("G", Kind::Text(|f| instr(f)?.g_meter.as_ref().map(|g| format!("{} G\nmax {}", g_load(g.current), g_load(g.max)))), None),
         t("Flight Ready", Kind::Ignition(running), Some("v_flightready")),
     ]
 }
@@ -639,13 +660,13 @@ fn self_page() -> Vec<Tile> {
         widget("Vitals", Widget::Vitals, 2, 2),
         widget("Pulse", Widget::Pulse, 2, 1),
         text("Body", |f| {
-            actor(f)?.vitals.as_ref()?.body_temperature.as_ref().map(|g| format!("{:.1} °C", g.current))
+            actor(f)?.vitals.as_ref()?.body_temperature.as_ref().map(|g| crate::i18n::num(format!("{:.1} °C", g.current)))
         }),
         text("Outside", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.0} °C", e.external_temperature))),
-        text("Radiation", |f| actor(f)?.environment.as_ref().map(|e| format!("{:.2}", e.ambient_radiation_rate))),
+        text("Radiation", |f| actor(f)?.environment.as_ref().map(|e| crate::i18n::num(format!("{:.2}", e.ambient_radiation_rate)))),
         flag("Breathable", |f| actor(f)?.environment.as_ref().map(|e| e.breathable_atmosphere)).says("No", "Yes"),
-        text("Gravity", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} G", v.gravity))),
-        text("Pressure", |f| actor(f)?.vitals.as_ref().map(|v| format!("{:.2} atm", v.pressure))),
+        text("Gravity", |f| actor(f)?.vitals.as_ref().map(|v| crate::i18n::num(format!("{:.2} G", v.gravity)))),
+        text("Pressure", |f| actor(f)?.vitals.as_ref().map(|v| crate::i18n::num(format!("{:.2} atm", v.pressure)))),
         // only while intoxicated
         text("Intoxication", |f| {
             // the only text tile with words of ours: the tile itself translates nothing
@@ -819,7 +840,7 @@ fn debug_page() -> Vec<Tile> {
         widget("Frame times", Widget::FrameTimes, 2, 1),
         text("VRAM", |f| {
             let v = debug_info(f)?.vram.as_ref()?;
-            Some(format!("{:.1} / {:.1} GB", v.used_mb as f32 / 1024.0, v.budget_mb as f32 / 1024.0))
+            Some(crate::i18n::num(format!("{:.1} / {:.1} GB", v.used_mb as f32 / 1024.0, v.budget_mb as f32 / 1024.0)))
         }),
         wide("Shard", |f| {
             let d = debug_info(f)?;
@@ -1011,6 +1032,13 @@ mod tests {
     fn spans_and_clocks_read_naturally() {
         assert_eq!((span(45.0), span(1080.0), span(11_520.0)), ("45 s".into(), "18 min".into(), "3.2 h".into()));
         assert_eq!((clock(760), clock(3723), clock(-5)), ("12:40".into(), "1:02:03".into(), "0:00".into()));
+        // German writes a comma, as `compact` does for money
+        crate::i18n::set_german(true);
+        assert_eq!((distance(12_500.0), span(11_520.0)), ("12,5 km".into(), "3,2 h".into()));
+        crate::i18n::set_german(false);
+        assert_eq!(distance(12_500.0), "12.5 km");
+        assert_eq!((bearing(359.7), bearing(359.4), bearing(0.2), bearing(47.0)), ("000°".into(), "359°".into(), "000°".into(), "047°".into()));
+        assert_eq!((climb(13.4), climb(-7.0), air(1.1), g_load(4.23)), ("+13 m/s".into(), "-7 m/s".into(), "1.10 kg/m³".into(), "4.2".into()));
     }
 
     #[test]

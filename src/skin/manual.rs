@@ -12,7 +12,7 @@ use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
-use crate::paint::{arc, display, ease, font, icon, lines, outline, remembered, star, text_in};
+use crate::paint::{arc, display, ease, fitted, font, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::{Now, Paint, Shown, View};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Flight, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
@@ -578,7 +578,11 @@ fn quantum(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
     let k = (t.rect.height() / 73.0).clamp(0.85, 1.3);
     let right: Vec<String> = [q.distance_m.map(pages::distance), q.eta_s.map(pages::span)].into_iter().flatten().collect();
     let right_w = if right.is_empty() { 0.0 } else { (r.width() * 0.34).min(92.0 * k) };
-    let name = q.destination.as_ref().map_or(tr("Quantum").to_owned(), |to| format!("{} › {to}", tr("Quantum")));
+    // a long destination stands alone: with "Quantum ›" before it the line would be too small to read
+    let name = q.destination.as_ref().map_or(tr("Quantum").to_owned(), |to| {
+        let long = format!("{} › {to}", tr("Quantum"));
+        if fitted(p, &long, 15.0 * k, r.width() - right_w - 8.0, font) < MIN_TEXT { to.clone() } else { long }
+    });
     let y = r.center().y - 4.0;
     based(p, r.left(), y - 5.0 * k, -1, &name, 15.0 * k, r.width() - right_w - 8.0, font, name_col);
     based(p, r.left(), y + 16.0 * k, -1, tr(q.word), 20.5 * k, r.width() - right_w - 8.0, display, col);
@@ -610,10 +614,10 @@ fn views(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             "QT" => "Quantum",
             n => n,
         });
-        scales.push((name.into(), t.left.unwrap_or_else(|| format!("{:.0} %", t.level * 100.0)), t.held, t.level, None));
+        scales.push((name.into(), t.text(), t.held, t.level, None));
     }
     if let Some((g, max)) = f.g {
-        scales.push((format!("G, max {max:.1}"), format!("{g:.1}"), false, g / 8.0, Some(max / 8.0)));
+        scales.push((format!("G, max {}", pages::g_load(max)), pages::g_load(g), false, g / 8.0, Some(max / 8.0)));
     }
     let cols = if low { 3 } else { scales.len().max(1) };
     let rows = scales.len().div_ceil(cols);
@@ -622,7 +626,10 @@ fn views(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let page = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() - foot));
     sheet(p, page, th);
     let cw = (r.width() + 14.0) / cols as f32;
+    // level and time left together; where a ruler is too narrow for it, the time alone on all of them
+    let narrow = scales.iter().any(|s| s.1.contains(" · ") && p.layout_no_wrap(s.1.clone(), display(15.5), th.text).size().x > (cw - 14.0) * 0.5);
     for (k, (name, value, held, v, mark)) in scales.iter().enumerate() {
+        let value = value.split_once(" · ").filter(|_| narrow).map_or(value.as_str(), |x| x.1);
         let at = pos2(r.left() + (k % cols) as f32 * cw, page.bottom() + 8.0 + (k / cols) as f32 * (row_h + 6.0));
         ruler(p, Rect::from_min_size(at, vec2(cw - 14.0, row_h - 4.0)), name, value, *held, *v, *mark, 15.5, th);
     }
@@ -660,7 +667,7 @@ fn plan(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         // the measure sits on the arc, clear of both of its ends
         let at = if f.heading < 32.0 { -66.0 } else { -90.0 - f.heading / 2.0 };
         let at = c + Vec2::angled(at.to_radians()) * rh;
-        let text = p.layout_no_wrap(format!("{:03.0}°", f.heading), display(type_size * 1.25), th.text);
+        let text = p.layout_no_wrap(pages::bearing(f.heading), display(type_size * 1.25), th.text);
         let plate = Rect::from_center_size(at, vec2(text.size().x + 6.0, type_size * 1.3));
         let shift = vec2((r.left() + 4.0 - plate.left()).max(0.0) - (plate.right() + 4.0 - r.right()).max(0.0), 0.0);
         let plate = plate.translate(shift);
@@ -783,7 +790,7 @@ fn side(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
     }
     let climb = c + vec2(-74.0, -26.0) * s;
     let dir = if f.climb < 0.0 { 1.0 } else { -1.0 };
-    let text = format!("{:+.0} m/s", f.climb);
+    let text = pages::climb(f.climb);
     text_in(p, pos2(r.left() + m, climb.y - 26.0 * s), Align2::LEFT_CENTER, &text, 19.0 * s.max(0.8), 90.0 * s, display, th.text);
     if f.climb.abs() >= 0.5 {
         let a = pos2(r.left() + m + 10.0 * s, climb.y);
@@ -985,8 +992,8 @@ fn table(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
     } else if !f.ground {
         rows.extend(f.altitude.map(|a| ("Altitude", pages::distance(a as f64))));
         rows.extend(f.radar.map(|a| ("Radar", pages::distance(a as f64))));
-        rows.push(("Climb", format!("{:+.0} m/s", f.climb)));
-        rows.extend(f.air.map(|a| ("Air", format!("{a:.2} kg/m³"))));
+        rows.push(("Climb", pages::climb(f.climb)));
+        rows.extend(f.air.map(|a| ("Air", pages::air(a))));
     }
     let x = r.left() + left + 10.0;
     let step = (r.height() / rows.len().max(1) as f32).min(34.0);

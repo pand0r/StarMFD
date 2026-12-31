@@ -417,7 +417,7 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let mode = f.mode.as_ref().map(|m| tr(&m.0).to_owned()).unwrap_or_default();
     let mode_end = p.text(pos2(r.left() + m, r.top() + px(8.0)), Align2::LEFT_TOP, mode, display(px(21.0)), col).right() + px(12.0);
     if let Some((g, max)) = f.g {
-        p.text(pos2(r.left() + m, r.top() + px(37.0)), Align2::LEFT_TOP, format!("{g:.1} G, max {max:.1}"), font(px(13.0)), SCALE);
+        p.text(pos2(r.left() + m, r.top() + px(37.0)), Align2::LEFT_TOP, format!("{} G, max {}", crate::pages::g_load(g), crate::pages::g_load(max)), font(px(13.0)), SCALE);
     }
     p.text(pos2(r.left() + m, top - 3.0), Align2::LEFT_BOTTOM, unit, font(px(13.0)), SCALE);
     let mut inner_l = left.right() + 10.0 * s;
@@ -459,7 +459,7 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         }
         y += px(24.0);
         if let Some(air) = f.air {
-            p.text(pos2(right.right(), y), Align2::RIGHT_TOP, format!("{} {air:.2} kg/m³", tr("Air")), font(px(12.5)), SCALE);
+            p.text(pos2(right.right(), y), Align2::RIGHT_TOP, format!("{} {}", tr("Air"), crate::pages::air(air)), font(px(12.5)), SCALE);
         }
         p.text(pos2(right.right(), top - 3.0), Align2::RIGHT_BOTTOM, format!("{} m", tr("Altitude")), font(px(13.0)), SCALE);
     } else {
@@ -517,11 +517,15 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     // tanks along the lower edge
     let w = (r.width() * 0.26).min(170.0 * s.max(1.0));
     let mut at = r.left() + m;
-    for tank in d.fuel().iter().filter(|t| t.name != "Boost") {
+    let tanks: Vec<_> = d.fuel().into_iter().filter(|t| t.name != "Boost").collect();
+    // level and time left together; without the room for both in every tank, the time alone
+    let wide = |t: &str| p.layout_no_wrap(t.to_owned(), display(px(13.5)), SCALE).size().x;
+    let both = tanks.iter().all(|t| wide(&t.text()) <= w * 0.6);
+    for tank in &tanks {
         let name = tr(if tank.name == "H2" { "Hydrogen" } else { "Quantum" });
         let y = r.bottom() - px(14.0);
-        let value = tank.left.clone().unwrap_or_else(|| percent(tank.level));
-        let mut vw = p.layout_no_wrap(value.clone(), display(px(13.5)), SCALE).size().x;
+        let value = Some(tank.text()).filter(|_| both).or(tank.left.clone()).unwrap_or_else(|| percent(tank.level));
+        let mut vw = wide(&value);
         if tank.held {
             let mark = px(4.8);
             remembered(p, pos2(at + w - vw - 5.0 - mark, y - 4.0 - px(8.0)), mark, Color32::WHITE);
@@ -556,7 +560,7 @@ fn heading(p: &Painter, r: Rect, heading: f32, k: f32, th: &Theme) {
     }
     let plate = Rect::from_center_size(pos2(r.center().x, r.top() + 16.0 * k), vec2(80.0, 32.0) * k);
     p.rect(plate, 5.0, self::plate(th), Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
-    p.text(plate.center(), Align2::CENTER_CENTER, format!("{:03.0}°", heading % 360.0), display(23.0 * k), Color32::WHITE);
+    p.text(plate.center(), Align2::CENTER_CENTER, crate::pages::bearing(heading), display(23.0 * k), Color32::WHITE);
 }
 
 /// Moving scale with the reading in a pointer box in the middle. Without a value only the box.

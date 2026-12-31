@@ -6,7 +6,7 @@ use eframe::egui::{Context, Id};
 
 use crate::context::Frame;
 use crate::debug::{Level, Monitor};
-use crate::i18n::tr;
+use crate::i18n::{num, tr};
 use crate::pages::{self, actor, clock, debug_info, distance, game_time_ms, in_space, instr, ratio, span, stall, veh, POWER_BUTTONS};
 use crate::proto::v1::{
     countermeasures::CountermeasureType, vehicle_annunciator::AnnunciatorState, QuantumTravelState, VehicleQuantumTravel, VehicleType,
@@ -78,9 +78,9 @@ pub struct Tank {
 }
 
 impl Tank {
-    /// "95%", with the time left behind it where one is known.
+    /// "95 %", with the time left behind it where one is known.
     pub fn text(&self) -> String {
-        format!("{:.0}%", self.level * 100.0) + &self.left.as_ref().map(|l| format!(" · {l}")).unwrap_or_default()
+        format!("{:.0} %", self.level * 100.0) + &self.left.as_ref().map(|l| format!(" · {l}")).unwrap_or_default()
     }
 }
 
@@ -261,7 +261,7 @@ fn scale(values: &[f32], floor: f32) -> f32 {
 }
 
 fn kbit(bits: u32) -> String {
-    if bits >= 1_000_000 { format!("{:.1} Mbit/s", bits as f32 / 1e6) } else { format!("{:.0} kbit/s", bits as f32 / 1e3) }
+    if bits >= 1_000_000 { num(format!("{:.1} Mbit/s", bits as f32 / 1e6)) } else { format!("{:.0} kbit/s", bits as f32 / 1e3) }
 }
 
 impl<'a> Data<'a> {
@@ -546,7 +546,7 @@ impl<'a> Data<'a> {
     pub fn fps(&self) -> Option<Stat> {
         let d = debug_info(self.f)?;
         let k = self.mon.fps_factor();
-        let mut details = vec![format!("{:.1} ms", d.frame_time_ms)];
+        let mut details = vec![num(format!("{:.1} ms", d.frame_time_ms))];
         if self.mon.smooth {
             details.push(format!("{:.0} × 2 Smooth Motion", d.fps));
         }
@@ -569,7 +569,7 @@ impl<'a> Data<'a> {
         let sum = self.mon.hitches_in(window_s as f64);
         Some((
             Stat {
-                value: format!("{:.1}", sv.fps),
+                value: num(format!("{:.1}", sv.fps)),
                 tone: if sv.fps < 1.5 { Tone::Alert } else if sv.fps < 6.0 { Tone::Warn } else { Tone::Normal },
                 details: vec![format!("{:.0}–{:.0} ms", sv.min_frame_time_ms, sv.max_frame_time_ms), String::new()],
                 max: scale(&history, 30.0),
@@ -587,7 +587,7 @@ impl<'a> Data<'a> {
             value: format!("{:.0} ms", n.ping_ms),
             tone: if n.ping_ms >= 300.0 || n.packet_loss_percent >= 5.0 { Tone::Warn } else { Tone::Normal },
             details: vec![
-                format!("{} {:.1} %", tr("Loss"), n.packet_loss_percent),
+                num(format!("{} {:.1} %", tr("Loss"), n.packet_loss_percent)),
                 format!("↓ {}  ↑ {}", kbit(n.bits_per_second_in), kbit(n.bits_per_second_out)),
             ],
             max: scale(&history, 100.0),

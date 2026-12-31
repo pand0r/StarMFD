@@ -25,6 +25,12 @@ pub fn is_german() -> bool {
     flag().load(Ordering::Relaxed)
 }
 
+/// A text with a number the way the language writes it: "3.2 h" is "3,2 h" in German.
+/// Only for texts we format ourselves, never for names from the game.
+pub fn num(text: String) -> String {
+    if is_german() { text.replace('.', ",") } else { text }
+}
+
 pub fn tr(en: &str) -> &str {
     if !is_german() {
         return en;
