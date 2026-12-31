@@ -4,7 +4,7 @@ use eframe::egui::{Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Shape
 
 use super::{parts, Alarm, Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::tr;
-use crate::pages::{distance, Kind, Switch, Tile, Widget, POWER_BUTTONS};
+use crate::pages::{distance, span, Kind, Switch, Tile, Widget, POWER_BUTTONS};
 use crate::paint::{
     arc, bar, display, ease, fit, fitted, font, glow_arc, icon, left_of, level_col, lines, outline, plate, remembered, sparkline, star, steady, swell, text_in, track, MIN_TEXT,
 };
@@ -915,7 +915,7 @@ fn quantum(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
         right.push(d.clone());
     }
     if let Some(e) = q.eta_s {
-        right.push(format!("ETA {:.0} s", e));
+        right.push(format!("ETA {}", span(e)));
     }
     if let Some(m) = q.distance_m {
         right.push(distance(m));
@@ -940,6 +940,10 @@ fn quantum(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
 
 /// `text` with every digit as the widest one and the longest unit, to fit text whose numbers change.
 fn widest(text: &str) -> String {
+    // the time to go counts as minutes, its longest form: the lines must not change size as it drops below one
+    if text.starts_with("ETA ") {
+        return "ETA 88 min".into();
+    }
     steady(text).replace(" m/s", " Gm/s").replace(" m", " Gm").replace("km", "Gm").replace("Mm", "Gm")
 }
 
@@ -1384,7 +1388,7 @@ mod tests {
         assert_eq!(widest("24.6 Mm/s"), "88.8 Gm/s");
         assert_eq!(widest("950 m"), "888 Gm");
         assert_eq!(widest("12.5 km"), "88.8 Gm");
-        assert_eq!(widest("ETA 46 s"), "ETA 88 s");
+        assert_eq!((widest("ETA 46 s"), widest("ETA 18 min")), ("ETA 88 min".into(), "ETA 88 min".into()));
     }
 
     fn tile(w: u8, h: u8) -> Tile {
