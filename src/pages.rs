@@ -483,6 +483,11 @@ pub fn master_mode(f: &Frame) -> Option<(String, bool)> {
     Some((name.to_string(), !m.spooled))
 }
 
+/// The ship is in NAV, or on its way there: its shields are down then, as the game has it.
+pub fn nav(f: &Frame) -> bool {
+    veh(f).and_then(|v| v.master_mode.as_ref()).is_some_and(|m| m.mode() == VehicleMasterMode::Navigation)
+}
+
 pub fn operator_mode_label(f: &Frame) -> Option<String> {
     let s = actor(f)?.state.as_ref()?;
     s.operator_mode?;

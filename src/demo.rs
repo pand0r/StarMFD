@@ -170,6 +170,8 @@ impl Sim {
                 self.qt = if self.qt == QuantumTravelState::Traveling {
                     QuantumTravelState::Cooldown
                 } else {
+                    // the drive engages only in NAV, as in the game
+                    self.nav = true;
                     QuantumTravelState::Traveling
                 };
                 self.qt_at = self.seq;

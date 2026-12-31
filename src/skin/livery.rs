@@ -572,6 +572,7 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
 
     // the levels, with a wider joint between hull and tanks
     let mut hull: Vec<(&str, Option<String>, bool, f32)> = Vec::new();
+    let mut faces = 0;
     if let Some(s) = d.shields() {
         let names: &[&str] = match s.faces.len() {
             1 => &["Shield"],
@@ -579,7 +580,13 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             _ => &["Front", "Back", "Left", "Right"],
         };
         hull.extend(names.iter().zip(&s.faces).map(|(n, v)| (*n, None, false, *v)));
+        faces = hull.len();
         hull.extend(s.hull.map(|h| ("Hull", None, false, h)));
+    }
+    // in NAV the bars of the shields slide shut and the others take their room, and back
+    let open = 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off));
+    if open == 0.0 {
+        hull.drain(..std::mem::take(&mut faces));
     }
     let tanks: Vec<_> = d.fuel().into_iter().map(|t| (t.name, t.left, t.held, t.level)).collect();
     let n = hull.len() + tanks.len();
@@ -587,11 +594,18 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         return;
     }
     let joint = if hull.is_empty() || tanks.is_empty() { 0.0 } else { 8.0 };
-    let bw = (r.width() - joint - 4.0 * (n - 1) as f32) / n as f32;
+    // a bar of the shields counts for as much as it is open
+    let units = (n - faces) as f32 + faces as f32 * open;
+    let bw = (r.width() - joint - 4.0 * (units - 1.0)) / units;
     let split = hull.len();
+    let mut x = r.left();
     for (k, (name, note, held, v)) in hull.into_iter().chain(tanks).enumerate() {
-        let x = r.left() + k as f32 * (bw + 4.0) + if k >= split { joint } else { 0.0 };
-        level(p, Rect::from_min_size(pos2(x, r.bottom() - low), vec2(bw, low)), tr(name), note.as_deref(), held, v, th);
+        let part = if k < faces { open } else { 1.0 };
+        x += if k == split { joint } else { 0.0 };
+        let at = Rect::from_min_size(pos2(x, r.bottom() - low), vec2(bw * part, low));
+        // what is written on it is cut off, not squeezed
+        level(&p.with_clip_rect(at.intersect(p.clip_rect())), at.with_max_x(x + bw), tr(name), note.as_deref(), held, v, th);
+        x += (bw + 4.0) * part;
     }
 }
 
@@ -615,7 +629,7 @@ fn ship(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             let view = View { turn: std::f32::consts::FRAC_PI_2, pitch: 0.55 };
             let room = Rect::from_min_max(pos2(top.left() + w * 0.4, top.top() + h * 0.05), pos2(top.right() - w * 0.015, top.bottom() - h * 0.05));
             let paint = Paint { dark: th.primary.lerp_to_gamma(Color32::BLACK, 0.62), light: th.primary.lerp_to_gamma(Color32::WHITE, 0.35), line: th.primary.lerp_to_gamma(Color32::BLACK, 0.8) };
-            parts::craft(&p, room, d, paint, view, || icon_turned(&p, icons::ship(d.industrial()), ship_rect(c, s).size(), ship_rect(c, s), th.primary, std::f32::consts::FRAC_PI_2, c));
+            parts::craft(&p, room, d, paint, view, Some((paint.light, parts::Reach::Rect(top.with_min_x(top.left() + w * 0.38)))), || icon_turned(&p, icons::ship(d.industrial()), ship_rect(c, s).size(), ship_rect(c, s), th.primary, std::f32::consts::FRAC_PI_2, c));
         }
     }
     if let Some((name, maker)) = d.vehicle() {

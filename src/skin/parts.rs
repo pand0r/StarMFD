@@ -13,7 +13,7 @@ use crate::gpu;
 use crate::icons;
 use crate::model::{self, Ship, Shown, View};
 use crate::readings::{Data, Lamp};
-use crate::paint::{arc, display, ease, glow_arc, fitted, font, icon, left_of, text_in, width, MIN_TEXT};
+use crate::paint::{arc, display, ease, glow_arc, fitted, font, icon, left_of, shine, text_in, width, MIN_TEXT};
 use crate::theme::{Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
 
@@ -117,6 +117,15 @@ impl Ring {
 
 /// The ship seen from behind and above, its nose up in the picture like in the shield ring around it.
 pub const TILTED: View = View { turn: 0.0, pitch: 0.95 };
+/// In quantum travel: from behind, with enough of its back to know it by. The user wanted the eye lower than
+/// the 0.3 of the drafts (2026-12-31).
+pub const CHASE: View = View { turn: 0.0, pitch: 0.18 };
+
+/// How far the ship has grown into the room its shields left (NAV), from 0 to 1: it takes a moment, in both
+/// directions (the user's wish).
+pub fn grown(p: &Painter, off: bool) -> f32 {
+    ease(p.ctx().animate_bool_with_time(Id::unique("no_shields"), off, 0.4))
+}
 /// From right above, for a drawing.
 pub const PLAN: View = View { turn: 0.0, pitch: std::f32::consts::FRAC_PI_2 };
 
@@ -136,24 +145,111 @@ enum Pic {
     Card(gpu::Canvas),
 }
 
+/// Where the streaks of a quantum jump end: at a round rim (the dial of the Switch panel, a ring of shields),
+/// or they fade towards the edges of the free space (the user's wish: a circle in an empty tile looked made up).
+#[derive(Clone, Copy)]
+pub enum Reach {
+    Ring(f32),
+    Rect(Rect),
+}
+
+/// Streaks of light that rush past a ship in quantum travel (picked by the user on 2026-12-31 from four drafts).
+/// They come out of the point it flies towards, `ahead` of its middle `c`, so it looks as if it flew through
+/// them (the user's wish); each fills its own way from there to where they end. `k`: how far it is into the jump.
+fn streaks(p: &Painter, c: Pos2, ahead: Vec2, reach: Reach, k: f32, col: Color32) {
+    let now = p.ctx().input(|i| i.time);
+    let chance = |i: usize, n: f32| ((i as f32 * 127.1 + n * 311.7).sin() * 43758.547).rem_euclid(1.0);
+    // the point they come from stays well inside, however far ahead the ship looks; at an edge they fade over `soft`
+    let (o, soft) = match reach {
+        Reach::Ring(r) => (c + ahead * (0.5 * r / ahead.length().max(0.5 * r)), 0.0),
+        Reach::Rect(r) => (r.shrink2(r.size() * 0.15).clamp(c + ahead), 0.15 * r.size().min_elem()),
+    };
+    // how far a point is from where they end, and how far it is to there from their point
+    let room = |at: Pos2| match reach {
+        Reach::Ring(r) => r - at.distance(c),
+        Reach::Rect(r) => -r.signed_distance_to_pos(at),
+    };
+    let way = |dir: Vec2| match reach {
+        Reach::Ring(r) => {
+            let b = dir.dot(o - c);
+            -b + (b * b - (o - c).length_sq() + r * r).max(0.0).sqrt()
+        }
+        Reach::Rect(r) => {
+            let to = |d: f32, o: f32, min: f32, max: f32| if d > 0.0 { (max - o) / d } else if d < 0.0 { (min - o) / d } else { f32::INFINITY };
+            to(dir.x, o.x, r.left(), r.right()).min(to(dir.y, o.y, r.top(), r.bottom()))
+        }
+    };
+    let p = &match reach {
+        Reach::Ring(_) => p.clone(),
+        Reach::Rect(r) => p.with_clip_rect(r.intersect(p.clip_rect())),
+    };
+    // a little haze drifts out with them (the user's wish): soft clouds that come and go
+    for i in 0..6 {
+        let u = (chance(i, 5.0) as f64 + now * (0.05 + 0.04 * chance(i, 6.0)) as f64).fract() as f32;
+        let dir = Vec2::angled(chance(i, 4.0) * std::f32::consts::TAU);
+        let at = o + dir * way(dir) * (0.1 + 0.5 * u);
+        let size = (way(dir) * (0.3 + 0.25 * u)).min(room(at));
+        if size > 0.0 {
+            shine(p, at, size, col.gamma_multiply(0.14 * k * (u * std::f32::consts::PI).sin()));
+        }
+    }
+    for i in 0..STREAKS {
+        // each one again and again, faster and longer the further out it has come
+        let u = (chance(i, 3.0) as f64 + now * (0.25 + 0.5 * chance(i, 2.0)) as f64).fract() as f32;
+        let dir = Vec2::angled(chance(i, 1.0) * std::f32::consts::TAU);
+        let far = way(dir);
+        let from = far * (0.08 + 1.5 * u.powf(1.7));
+        let to = from + far * (0.012 + 0.6 * u * u * k);
+        // a rim cuts it off, an edge lets it fade
+        let (to, fade) = if soft > 0.0 { (to, (room(o + dir * to) / soft).clamp(0.0, 1.0)) } else { (to.min(far), 1.0) };
+        if to > from && fade > 0.0 {
+            let (mid, width, col) = ((from + to) / 2.0, 0.7 + 1.8 * u, col.gamma_multiply(k * fade * (u * 1.8).min(1.0)));
+            // its tail fades
+            p.line_segment([o + dir * from, o + dir * mid], Stroke::new(width, col.gamma_multiply(0.4)));
+            p.line_segment([o + dir * mid, o + dir * to], Stroke::new(width, col));
+        }
+    }
+    // a flash on the way in and on the way out
+    let flash = col.gamma_multiply(1.2 * k * (1.0 - k));
+    match reach {
+        Reach::Ring(r) => drop(p.circle_filled(c, r, flash)),
+        Reach::Rect(_) => shine(p, c, room(c), flash.gamma_multiply(2.0)),
+    }
+    crate::paint::scrolling(p);
+}
+
+/// So many at once: a quarter of them or more is beyond the reach at any time.
+const STREAKS: usize = 110;
+
 /// The player's ship in 3D, as large as fits into `r`, and where in it something is. Without a model of
-/// it `outline` paints instead.
-pub fn craft(p: &Painter, r: Rect, d: &Data, paint: model::Paint, view: View, outline: impl FnOnce()) -> Option<(Rect, Shown)> {
-    let Some(model::Now { ship, out, tilt, down }) = d.craft() else {
+/// it `outline` paints instead. `rush`: in quantum travel this picture shows the ship from behind (`CHASE`), with
+/// streaks in this colour; `None` for a drawing that explains something.
+pub fn craft(p: &Painter, r: Rect, d: &Data, paint: model::Paint, view: View, rush: Option<(Color32, Reach)>, outline: impl FnOnce()) -> Option<(Rect, Shown)> {
+    let Some(model::Now { ship, out, tilt, down, jump, behind }) = d.craft() else {
         outline();
         return None;
     };
     // while its gear is out the eye looks straight at the ship. Only an eye behind it goes up for a ship that
     // stands up then (`model::landed`): one beside it stays where it is
     let to = if down > view.pitch && view.turn != 0.0 { view.pitch } else { down };
-    let view = View { pitch: view.pitch + (to - view.pitch) * ease(tilt), ..view };
+    let mut view = View { pitch: view.pitch + (to - view.pitch) * ease(tilt), ..view };
+    let behind = if rush.is_some() { behind } else { 0.0 };
+    if let Some((col, reach)) = rush.filter(|_| jump > 0.0) {
+        let k = ease(behind);
+        view = View { turn: view.turn * (1.0 - k), pitch: view.pitch + (CHASE.pitch - view.pitch) * k };
+        // where the ship flies to, as an eye with a lens sees it: right above its middle from behind, far up from
+        // above, where the streaks then run down past it
+        let ((st, ct), (sp, cp)) = (view.turn.sin_cos(), view.pitch.sin_cos());
+        let ahead = vec2(st, -ct * sp) * (1.3 * r.width().max(r.height()) / (ct * cp).max(0.05));
+        streaks(p, r.center(), ahead, reach, jump, col);
+    }
     let ppp = p.ctx().pixels_per_point();
     // more would be finer than the model
     let size = r.size() * (ppp.min(900.0 / r.width().max(r.height()).max(1.0)));
     if size.min_elem() < 4.0 {
         return None;
     }
-    let fine = if !gpu::ready() && (out.fract() != 0.0 || tilt.fract() != 0.0) { 1 } else { model::FINE };
+    let fine = if !gpu::ready() && (out.fract() != 0.0 || tilt.fract() != 0.0 || behind.fract() != 0.0) { 1 } else { model::FINE };
     let how = (out, view, paint, fine, [size.x.round() as usize, size.y.round() as usize]);
     let now = p.ctx().cumulative_pass_nr();
     let all = p.ctx().data_mut(|m| Arc::clone(m.get_temp_mut_or_default::<Arc<Mutex<Vec<Drawn>>>>(Id::unique("ships"))));

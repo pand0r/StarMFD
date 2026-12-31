@@ -970,17 +970,21 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let c = pos2(r.left() + rad + 2.0, if low { cy } else { r.center().y });
         let ring = dial(p, c, rad);
         let s = rad / 114.0;
-        for (v, (a0, a1)) in sh.faces.iter().zip(faces(sh.faces.len())) {
+        // in NAV the lamps go out towards the middle of each face, then their sockets fade; and back
+        let gone = parts::grown(p, sh.off);
+        let (glow, fade) = ((1.0 - 2.0 * gone).max(0.0), (2.0 - 2.0 * gone).min(1.0));
+        let lamps = if fade > 0.0 { &sh.faces[..] } else { &[][..] };
+        for (v, (a0, a1)) in lamps.iter().zip(faces(lamps.len())) {
             // an odd number, so a face has a middle one
             let n = ((a1 - a0) / 11.4) as i32 | 1;
             let step = (a1 - a0) / n as f32;
-            let lit = (v * n as f32).round().max(if *v > 0.0 { 1.0 } else { 0.0 }) as i32;
+            let lit = ((v * n as f32).round().max(if *v > 0.0 { 1.0 } else { 0.0 }) * glow).ceil() as i32;
             let col = if level_tone(*v) == Tone::Normal { th.accent } else { YELLOW };
             for k in 0..n {
                 // the light goes out from the edges towards the middle of a face
                 let on = (2 * k + 1 - n).abs() < lit;
                 let a = a0 + k as f32 * step;
-                arc(p, c, ring * 0.9, a + 1.3, a + step - 1.3, Stroke::new(18.0 * s, if on { col } else { rgb(0x222B2E) }));
+                arc(p, c, ring * 0.9, a + 1.3, a + step - 1.3, Stroke::new(18.0 * s, if on { col } else { rgb(0x222B2E) }.gamma_multiply(fade)));
             }
         }
         if f.ground {
@@ -989,13 +993,13 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             // an enamelled model behind the glass; its wings may reach over the lamps (picked by the user)
             let at = Rect::from_center_size(c, Vec2::splat(rad)).round_ui();
             let paint = Paint { dark: rgb(0x2C373B), light: rgb(0xF4FAFB), line: DARK };
-            parts::craft(p, Rect::from_center_size(c, vec2(1.68, 1.42) * rad), d, paint, parts::TILTED, || icon(p, icons::ship(d.industrial()), at.size(), at, rgb(0xEEF5F7)));
+            parts::craft(p, Rect::from_center_size(c, vec2(1.68, 1.42) * rad), d, paint, parts::TILTED, Some((th.accent, parts::Reach::Ring(if sh.off { ring } else { ring * 0.9 - 11.0 * s }))), || icon(p, icons::ship(d.industrial()), at.size(), at, rgb(0xEEF5F7)));
         }
         // the numbers between lamps and rim, where nothing covers them
-        for (v, (a0, a1)) in sh.faces.iter().zip(faces(sh.faces.len())) {
+        for (v, (a0, a1)) in lamps.iter().zip(faces(lamps.len())) {
             let at = c + Vec2::angled(((a0 + a1) / 2.0).to_radians()) * rad * 0.913;
             let size = (12.0 * s).max(10.5) * if *v >= 0.995 { 0.86 } else { 1.0 };
-            p.text(at, Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), display(size), if level_tone(*v) == Tone::Normal { rgb(0xEEF5F7) } else { YELLOW });
+            p.text(at, Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), display(size), if level_tone(*v) == Tone::Normal { rgb(0xEEF5F7) } else { YELLOW }.gamma_multiply(fade));
         }
         glare(p, c, rad);
     }

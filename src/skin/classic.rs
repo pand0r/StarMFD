@@ -266,7 +266,9 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
     let icon_col = fade(busy_col.unwrap_or(if t.powered { th.alert } else { th.primary.lerp_to_gamma(th.accent, t.on) }));
     match t.look {
         Look::Instrument(w) => {
-            p.text(inner.left_top(), Align2::LEFT_TOP, &label, font(small), fade(th.primary));
+            // the tile of the shields has no name while they are down (NAV): only the ship is in it then
+            let named = if matches!(w, Widget::Shields) { 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off)) } else { 1.0 };
+            p.text(inner.left_top(), Align2::LEFT_TOP, &label, font(small), fade(th.primary).gamma_multiply(named));
             instrument(w, p, body, d, &faded(th, d.dim), h, &t.keys);
         }
         Look::Button => {
@@ -598,26 +600,35 @@ fn shields(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
     let tight = body.width() / 2.0 < rad + size * 2.6;
     // a low side shows in its number: a wing may cover the little light that is left in the middle
     let ink = |v: f32| if v < 0.5 { level_col(th, v) } else { th.text };
-    parts::Ring { c, rad, width, size, tight, glow: true, back: track(th) }.paint(p, &v.faces, |v| level_col(th, v).gamma_multiply(0.35 + 0.65 * v), ink);
+    // in NAV they fade away and the ship grows into their room, and back
+    let grown = parts::grown(p, v.off);
+    let fade = 1.0 - grown;
+    if fade > 0.0 {
+        parts::Ring { c, rad, width, size, tight, glow: true, back: track(th).gamma_multiply(fade) }
+            .paint(p, &v.faces, |v| level_col(th, v).gamma_multiply((0.35 + 0.65 * v) * fade), |v| ink(v).gamma_multiply(fade));
+    }
 
     // the ship, our rover or, without a model, the official icon, coloured by hull health
     let inner = rad - width / 2.0;
     let tint = v.hull.map_or(th.primary.gamma_multiply(0.6), |h| level_col(th, h).gamma_multiply(0.45 + 0.55 * h));
-    p.circle_filled(c, inner * 0.75, tint.gamma_multiply(0.08));
+    p.circle_filled(c, inner * 0.75, tint.gamma_multiply(0.08 * fade));
     if d.ground() {
         let fill = th.panel.lerp_to_gamma(tint.to_opaque(), tint.a() as f32 / 255.0);
         parts::vehicle(d)(p, c, inner * 1.3, Vec2::UP, fill, th.panel, Stroke::new(1.0, th.panel));
     } else {
         // the wings may reach over the ring (picked by the user), up to the numbers
         let room = Rect::from_center_size(c, vec2(if tight { 1.7 * inner } else { 2.0 * (inner + width) }, 1.74 * inner));
+        // without shields (NAV) it has the tile, and the streaks of a jump all of it
+        let room = room.lerp_towards(&body.shrink2(vec2(2.0, size)), grown);
+        let reach = if v.off { parts::Reach::Rect(body) } else { parts::Reach::Ring(inner) };
         let at = Rect::from_center_size(c, Vec2::splat(inner * 1.4));
         let solid = th.panel.lerp_to_gamma(tint.to_opaque(), 0.4 + 0.6 * tint.a() as f32 / 255.0);
         let paint = Paint { dark: th.bg.lerp_to_gamma(solid, 0.25), light: solid.lerp_to_gamma(Color32::WHITE, 0.3), line: th.bg };
-        parts::craft(p, room, d, paint, parts::TILTED, || icon(p, crate::icons::ship(d.industrial()), at.size(), at, tint));
+        parts::craft(p, room, d, paint, parts::TILTED, Some((th.primary, reach)), || icon(p, crate::icons::ship(d.industrial()), at.size(), at, tint));
     }
     // overall level in the corner beside the ring: the ship fills the middle
-    if let Some(l) = v.level {
-        p.text(body.right_bottom(), Align2::RIGHT_BOTTOM, format!("{:.0} %", l * 100.0), display((rad * 0.2).clamp(s.small, s.big * 0.8)), th.text);
+    if let Some(l) = v.level.filter(|_| fade > 0.0) {
+        p.text(body.right_bottom(), Align2::RIGHT_BOTTOM, format!("{:.0} %", l * 100.0), display((rad * 0.2).clamp(s.small, s.big * 0.8)), th.text.gamma_multiply(fade));
     }
     if let Some(h) = v.hull {
         let at = pos2(body.left(), body.bottom());

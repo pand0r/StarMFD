@@ -492,10 +492,14 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let tight = half < rad * 0.92 + beside;
     let ring = if tight { rad - size * 0.6 } else { (rad - size * 0.6).min(half - beside) };
     let inner = ring - width / 2.0;
-    p.circle_filled(c, ring, smoke(th, 0.42));
-    if let Some(sh) = d.shields() {
+    // in NAV the shields fade away and the ship grows into their room, and back
+    let off = d.shields().is_some_and(|s| s.off);
+    let grown = parts::grown(p, off);
+    let fade = 1.0 - grown;
+    p.circle_filled(c, ring, smoke(th, 0.42).gamma_multiply(fade));
+    if let Some(sh) = d.shields().filter(|_| fade > 0.0) {
         let ink = |v: f32| if level_tone(v) == Tone::Normal { Color32::WHITE } else { th.tone(level_tone(v)).lerp_to_gamma(Color32::WHITE, 0.25) };
-        parts::Ring { c, rad: ring, width, size, tight, glow: false, back: smoke(th, 0.55) }.paint(p, &sh.faces, |v| lit(v, th), ink);
+        parts::Ring { c, rad: ring, width, size, tight, glow: false, back: smoke(th, 0.55).gamma_multiply(fade) }.paint(p, &sh.faces, |v| lit(v, th).gamma_multiply(fade), |v| ink(v).gamma_multiply(fade));
     }
     if f.ground {
         parts::vehicle(d)(p, c, inner * 1.3, Vec2::UP, th.text, plate(th), Stroke::new(1.0, plate(th)));
@@ -504,7 +508,11 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let paint = Paint { dark: plate(th).to_opaque().lerp_to_gamma(th.text, 0.15), light: Color32::WHITE, line: plate(th).to_opaque() };
         // the wings may reach over the ring (picked by the user), up to the numbers
         let room = Rect::from_center_size(c, vec2(if tight { 1.7 * inner } else { 2.0 * (inner + width) }, 1.72 * inner));
-        parts::craft(p, room, d, paint, parts::TILTED, || icon(p, icons::ship(d.industrial()), at.size(), at, th.text));
+        // without shields (NAV) it has all the space between the tapes, and so have the streaks of a jump
+        let free = Rect::from_x_y_ranges(inner_l..=inner_r, top..=bottom);
+        let room = room.lerp_towards(&free.shrink2(vec2(4.0, px(12.0))), grown);
+        let reach = if off { parts::Reach::Rect(free) } else { parts::Reach::Ring(inner) };
+        parts::craft(p, room, d, paint, parts::TILTED, Some((th.primary, reach)), || icon(p, icons::ship(d.industrial()), at.size(), at, th.text));
     }
     // words that matter more than any number
     if let Some((word, col)) = if f.stall { Some((tr("STALL"), th.alert)) } else { f.landed.then(|| (tr("Landed"), th.accent)) } {
@@ -614,7 +622,7 @@ fn craft(p: &Painter, c: Pos2, k: f32, d: &Data, fill: Color32, quiet: bool, th:
     let light = if quiet { th.bg.lerp_to_gamma(th.primary, 0.55) } else { th.primary.lerp_to_gamma(Color32::WHITE, 0.45) };
     let paint = Paint { dark: th.bg.lerp_to_gamma(th.primary, 0.16), light, line: th.bg };
     let room = Rect::from_center_size(c, Vec2::splat(parts::SHIP_LEN * k));
-    parts::craft(p, room, d, paint, parts::TILTED, || {
+    parts::craft(p, room, d, paint, parts::TILTED, None, || {
         let at = ship_rect(c, k).round_ui();
         icon(p, icons::ship(d.industrial()), at.size(), at, fill);
         p.add(Shape::closed_line(ship(c, k, d.industrial()), edge));
@@ -634,13 +642,15 @@ fn synoptic(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let c = if around { pos2(r.center().x, r.top() + r.height() * 0.47) } else { pos2(r.center().x, r.center().y + 8.0) };
     let k = if around { 5.0 * s } else { ((r.height() - 92.0) / 57.0).min(r.width() / 70.0) };
     let rad = 28.5 * k;
-    p.circle_stroke(c, rad, Stroke::new(2.0, th.panel.lerp_to_gamma(th.primary, 0.15)));
-    if let Some(sh) = d.shields() {
+    // no shields in NAV, here as on the pilot's page; the ship keeps its size (the user's wish)
+    let fade = 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off));
+    p.circle_stroke(c, rad, Stroke::new(2.0, th.panel.lerp_to_gamma(th.primary, 0.15).gamma_multiply(fade)));
+    if let Some(sh) = d.shields().filter(|_| fade > 0.0) {
         let up = pw.as_ref().is_none_or(|w| w.groups[3]);
         for (v, (a0, a1)) in sh.faces.iter().zip(faces(sh.faces.len())) {
             let col = if up { lit(*v, th) } else { th.panel.lerp_to_gamma(th.primary, 0.3) };
             let (mid, half) = ((a0 + a1) / 2.0, (a1 - a0) / 2.0 * v.clamp(0.04, 1.0));
-            arc(p, c, rad, mid - half, mid + half, Stroke::new(6.0 * s.max(0.8), col));
+            arc(p, c, rad, mid - half, mid + half, Stroke::new(6.0 * s.max(0.8), col.gamma_multiply(fade)));
         }
     }
     craft(p, c, k, d, th.bg.lerp_to_gamma(th.primary, 0.26), false, th);

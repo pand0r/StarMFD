@@ -30,6 +30,8 @@ pub struct Shields {
     /// `None`: the vehicle has no shields.
     pub level: Option<f32>,
     pub hull: Option<f32>,
+    /// In NAV the game takes the shields down: the pilot's page leaves their levels out (the user's wish).
+    pub off: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -275,6 +277,7 @@ impl<'a> Data<'a> {
             faces: v.shields.as_ref().map(|s| if s.faces.is_empty() { vec![s.level] } else { s.faces.clone() }).unwrap_or_default(),
             level: v.shields.as_ref().map(|s| s.level),
             hull: v.health,
+            off: pages::nav(self.f),
         })
     }
 

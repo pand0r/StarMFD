@@ -685,12 +685,17 @@ fn plan(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         let long = if d.shields().is_some_and(|s| !s.faces.is_empty()) { 165.0 } else { 230.0 };
         parts::vehicle(d)(p, c, long * s, Vec2::UP, th.panel, tinted(th), Stroke::new(1.8, th.text));
     } else {
-        drawing(p, Rect::from_center_size(c, Vec2::splat(50.0 * k)), d, parts::PLAN, th, || {
+        // without shields (NAV) it is larger, and the streaks of a jump have the sheet; else up to their gauges
+        let off = d.shields().is_some_and(|s| s.off);
+        let (size, reach) = ((50.0 + 22.0 * parts::grown(p, off)) * k, if off { parts::Reach::Rect(r) } else { parts::Reach::Ring(25.0 * k) });
+        drawing(p, Rect::from_center_size(c, Vec2::splat(size)), d, parts::PLAN, Some(reach), th, || {
             p.add(Shape::closed_line(ship(c, k, d.industrial()), Stroke::new(2.0, th.text)));
             p.add(Shape::closed_line(cockpit(c, k, d), Stroke::new(1.3, th.text)));
         });
     }
-    let Some(sh) = d.shields().filter(|s| !s.faces.is_empty()) else { return };
+    // in NAV they fade away, and back
+    let fade = 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off));
+    let Some(sh) = d.shields().filter(|s| !s.faces.is_empty() && fade > 0.0) else { return };
     let off = 104.0 * s;
     let one = sh.faces.len() == 1;
     let faces: Vec<f32> = if one { vec![sh.faces[0]; 4] } else { sh.faces.clone() };
@@ -699,20 +704,20 @@ fn plan(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         let (at, across) = [(vec2(0.0, -off), true), (vec2(0.0, off), true), (vec2(-off, 0.0), false), (vec2(off, 0.0), false)][i.min(3)];
         let size = |l: f32| if across { vec2(l, thick) } else { vec2(thick, l) };
         let box_ = Rect::from_center_size(c + at, size(len));
-        p.rect_filled(box_, 0.0, th.panel);
-        p.rect_filled(Rect::from_center_size(c + at, size(len * v.clamp(0.0, 1.0))), 0.0, if level_tone(v) == Tone::Normal { th.primary } else { YELLOW });
-        p.rect_stroke(box_, 0.0, Stroke::new(1.8, th.text), StrokeKind::Middle);
+        p.rect_filled(box_, 0.0, th.panel.gamma_multiply(fade));
+        p.rect_filled(Rect::from_center_size(c + at, size(len * v.clamp(0.0, 1.0))), 0.0, if level_tone(v) == Tone::Normal { th.primary } else { YELLOW }.gamma_multiply(fade));
+        p.rect_stroke(box_, 0.0, Stroke::new(1.8, th.text.gamma_multiply(fade)), StrokeKind::Middle);
         if one && i > 0 {
             continue;
         }
         let text = format!("{:.0}", v * 100.0);
         let (at, align) = if across { (box_.right_center() + vec2(9.0 * s, 0.0), Align2::LEFT_CENTER) } else { (box_.center_bottom() + vec2(0.0, 2.0), Align2::CENTER_TOP) };
-        let g = p.layout_no_wrap(text, display(type_size), th.text);
+        let g = p.layout_no_wrap(text, display(type_size), th.text.gamma_multiply(fade));
         let plate = align.anchor_size(at, g.size());
-        p.rect_filled(plate.shrink2(vec2(-2.0, 5.0 * s)), 0.0, th.panel);
+        p.rect_filled(plate.shrink2(vec2(-2.0, 5.0 * s)), 0.0, th.panel.gamma_multiply(fade));
         p.galley(plate.min, g, th.text);
     }
-    p.text(r.left_bottom() + vec2(12.0, -8.0), Align2::LEFT_BOTTOM, format!("{} %", tr("Shields")), font((16.0 * s).max(13.0)), th.ink);
+    p.text(r.left_bottom() + vec2(12.0, -8.0), Align2::LEFT_BOTTOM, format!("{} %", tr("Shields")), font((16.0 * s).max(13.0)), th.ink.gamma_multiply(fade));
 }
 
 fn speed_text(f: &Flight) -> (String, String) {
@@ -756,7 +761,7 @@ fn side(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         nose = at + vec2(56.0, -18.0) * 1.75 * s;
     } else {
         let from_side = View { turn: std::f32::consts::FRAC_PI_2, pitch: 0.0 };
-        drawing(p, Rect::from_center_size(c, vec2(112.0, 76.0) * s), d, from_side, th, || {
+        drawing(p, Rect::from_center_size(c, vec2(112.0, 76.0) * s), d, from_side, None, th, || {
             let side = if d.industrial() { &INDUSTRIAL_SIDE[..] } else { &SIDE };
             p.add(Shape::closed_line(side.iter().map(|[x, y]| c + vec2(*x, *y) * 1.05 * s).collect(), Stroke::new(2.0, th.text)));
         });
@@ -825,10 +830,11 @@ fn side(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
 }
 
 /// Windows, and what makes a hover bike float.
-/// The player's ship as a line drawing: from right above (`parts::PLAN`) or from its side.
-fn drawing(p: &Painter, r: Rect, d: &Data, view: View, th: &Theme, outline: impl FnOnce()) -> Option<(Rect, Shown)> {
+/// The player's ship as a line drawing: from right above (`parts::PLAN`) or from its side. `rush`: from behind
+/// in quantum travel, with streaks in ink.
+fn drawing(p: &Painter, r: Rect, d: &Data, view: View, rush: Option<parts::Reach>, th: &Theme, outline: impl FnOnce()) -> Option<(Rect, Shown)> {
     let paint = Paint { dark: th.panel.lerp_to_gamma(th.text, 0.34), light: th.panel, line: th.text };
-    parts::craft(p, r, d, paint, view, outline)
+    parts::craft(p, r, d, paint, view, rush.map(|reach| (th.text, reach)), outline)
 }
 
 fn tinted(th: &Theme) -> Color32 {
@@ -1038,7 +1044,7 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     if ground {
         parts::vehicle(d)(p, c, ROVER * z, Vec2::UP, th.panel, tinted(th), Stroke::new(1.8, th.text));
     } else {
-        real = drawing(p, Rect::from_center_size(c, Vec2::splat(46.0 * z)), d, parts::PLAN, th, || {
+        real = drawing(p, Rect::from_center_size(c, Vec2::splat(46.0 * z)), d, parts::PLAN, None, th, || {
             p.add(Shape::closed_line(ship(c, z, d.industrial()), Stroke::new(2.4, th.text)));
             p.add(Shape::closed_line(cockpit(c, z, d), Stroke::new(1.5, th.text)));
             line(p, &[at(26.2, 25.4), at(27.1, 44.5)], 1.2, th.text);
@@ -1062,7 +1068,9 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         part(Rect::from_center_size(engine, vec2(2.0, 6.0) * z), 1);
         part(gun, 2);
     }
-    let faces = d.shields().map(|s| s.faces).unwrap_or_default();
+    // none in NAV, as on the pilot's page: they fade away
+    let fade = 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off));
+    let faces = d.shields().filter(|_| fade > 0.0).map(|s| s.faces).unwrap_or_default();
     for (k, (x, y, across)) in [(32.0, 4.5, true), (32.0, 58.2, true), (7.6, 31.3, false), (56.4, 31.3, false)].into_iter().enumerate() {
         let size = if across { vec2(18.0, 1.6) } else { vec2(1.6, 18.0) } * z;
         let a = Rect::from_center_size(at(x, y), size);
@@ -1072,12 +1080,12 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             n if k < n => faces[k],
             _ => continue,
         };
-        p.rect_filled(a, 0.0, th.panel);
+        p.rect_filled(a, 0.0, th.panel.gamma_multiply(fade));
         if pw.as_ref().is_none_or(|w| w.groups[3]) {
             let size = if across { vec2(size.x * v, size.y) } else { vec2(size.x, size.y * v) };
-            p.rect_filled(Rect::from_center_size(a.center(), size), 0.0, if level_tone(v) == Tone::Normal { th.primary } else { YELLOW });
+            p.rect_filled(Rect::from_center_size(a.center(), size), 0.0, if level_tone(v) == Tone::Normal { th.primary } else { YELLOW }.gamma_multiply(fade));
         }
-        p.rect_stroke(a, 0.0, edge, StrokeKind::Middle);
+        p.rect_stroke(a, 0.0, Stroke::new(edge.width, edge.color.gamma_multiply(fade)), StrokeKind::Middle);
     }
 
     let mut lamps_at = Rect::from_min_max(pos2(r.left() + r.width() * 0.63, r.top() + r.height() * 0.73), r.max - vec2(m, 10.0));
@@ -1161,7 +1169,7 @@ fn guns(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     if d.ground() {
         parts::vehicle(d)(p, c, ROVER * z, Vec2::UP, th.panel, tinted(th), Stroke::new(1.5, th.text));
     } else {
-        real = drawing(p, Rect::from_center_size(c, Vec2::splat(44.0 * z)), d, parts::PLAN, th, || {
+        real = drawing(p, Rect::from_center_size(c, Vec2::splat(44.0 * z)), d, parts::PLAN, None, th, || {
             p.add(Shape::closed_line(ship(c, z, d.industrial()), Stroke::new(1.8, th.text)));
         });
     }

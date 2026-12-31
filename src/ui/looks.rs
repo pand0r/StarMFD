@@ -976,6 +976,68 @@ fn the_ship_reads_in_every_state() {
     });
 }
 
+/// In quantum travel streaks of light rush past the ship in every skin, the page still reads, and they are
+/// gone again after it.
+#[test]
+fn streaks_rush_past_the_ship_in_quantum_travel() {
+    fn lines(shapes: &[ClippedShape]) -> usize {
+        fn walk(s: &Shape) -> usize {
+            match s {
+                Shape::Vec(v) => v.iter().map(walk).sum(),
+                Shape::LineSegment { .. } => 1,
+                _ => 0,
+            }
+        }
+        shapes.iter().map(|s| walk(&s.shape)).sum()
+    }
+    in_every_skin(|_, skin| {
+        let mut bad = Vec::new();
+        let mut rig = Rig::dressed(vec2(480.0, 700.0), skin, Scenario::Pilot, "Aegis");
+        rig.app.one_panel = true;
+        rig.app.host.craft.send_replace(crate::model::Craft::sample());
+        rig.step(vec![]);
+        rig.step(vec![]);
+        rig.turn(0, if skin.id() == "livery" { PageId::Ship } else { PageId::Pilot });
+        let before = lines(&rig.settle());
+        rig.sim.apply("v_toggle_qdrive_engagement");
+        // not checked on its way in: the HUD's speed dial lets the old reading drop through the new one then
+        let during = rig.settle();
+        rig.sim.apply("v_toggle_qdrive_engagement");
+        let after = lines(&rig.settle());
+        // many of them are out of reach at any time, and each has two parts
+        if lines(&during) < before + 40 || after > before + 20 {
+            bad.push(format!("{}: {before} lines before, {} in quantum travel, {after} after", skin.id(), lines(&during)));
+        }
+        check_page(&rig, during, &format!("{} in quantum", skin.id()), &mut bad);
+        bad
+    });
+}
+
+/// In NAV the game takes the shields down: no skin shows their levels on the pilot's page then.
+#[test]
+fn shields_are_left_out_in_nav() {
+    in_every_skin(|_, skin| {
+        let mut rig = Rig::dressed(vec2(480.0, 700.0), skin, Scenario::Pilot, "Aegis");
+        rig.app.one_panel = true;
+        rig.app.host.craft.send_replace(crate::model::Craft::sample());
+        // levels that no other reading has
+        rig.tweak = Some(Box::new(|f| {
+            if let Some(s) = f.vehicle.as_mut().and_then(|v| v.state.as_mut()).and_then(|v| v.shields.as_mut()) {
+                s.faces = vec![0.37, 0.41, 0.43, 0.47];
+            }
+        }));
+        let shown = |shapes: &[ClippedShape]| texts(shapes).iter().filter(|t| ["37", "41", "43", "47"].contains(&t.1.galley.text())).count();
+        let scm = shown(&rig.settle());
+        rig.sim.apply("v_master_mode_cycle");
+        // they do not vanish at once: each skin lets them go in its own way
+        (0..2).for_each(|_| drop(rig.step(vec![])));
+        let going = shown(&rig.step(vec![]));
+        let nav = shown(&rig.settle());
+        // Livery writes each twice
+        if scm < 4 || going < 4 || nav != 0 { vec![format!("{}: {scm} levels of the shields in SCM, {going} on the way to NAV, {nav} in NAV", skin.id())] } else { vec![] }
+    });
+}
+
 /// Every reading of flight, shields, tanks and quantum drive as wide as it gets.
 fn widest(f: &mut Frame) {
     let Some(v) = f.vehicle.as_mut().and_then(|v| v.state.as_mut()) else { return };

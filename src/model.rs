@@ -422,6 +422,8 @@ pub struct Gear {
     pub out: f32,
     /// 0: seen as in flight, 1: the eye has come down to the ship's own height, where its gear shows.
     pub tilt: f32,
+    /// 0: as in flight, 1: in quantum travel, where the eye is behind the ship and streaks rush past it.
+    pub jump: f32,
     /// The time of the last step.
     at: f64,
 }
@@ -433,21 +435,22 @@ impl Gear {
     /// As the ship is found: nothing moves yet.
     pub fn new(down: bool, now: f64) -> Self {
         let out = if down { 1.0 } else { 0.0 };
-        Self { out, tilt: out, at: now }
+        Self { out, tilt: out, jump: 0.0, at: now }
     }
 
-    /// On to `now`; `secs`: what the whole way takes.
-    pub fn step(&mut self, down: bool, secs: f32, now: f64) {
+    /// On to `now`; `secs`: what the whole way takes; `jump`: the ship travels through quantum.
+    pub fn step(&mut self, down: bool, jump: bool, secs: f32, now: f64) {
         // a window that was hidden for long goes on from where it was, not at once to the end
         let dt = (now - self.at).clamp(0.0, 0.25) as f32;
         self.at = now;
         let to = if down { 1.0 } else { 0.0 };
         self.out = if secs > 0.0 { toward(self.out, to, dt / secs) } else { to };
         self.tilt = toward(self.tilt, self.down_here(), dt / TILT);
+        self.jump = toward(self.jump, if jump { 1.0 } else { 0.0 }, dt / TILT);
     }
 
     pub fn moves(&self) -> bool {
-        self.out.fract() != 0.0 || self.tilt != self.down_here()
+        self.out.fract() != 0.0 || self.tilt != self.down_here() || self.jump.fract() != 0.0
     }
 
     /// Where the eye goes to: it stays behind the ship until the gear is all the way up.
@@ -488,6 +491,10 @@ pub struct Now {
     pub tilt: f32,
     /// ... and to which pitch (`View`): 0 is right behind the ship.
     pub down: f32,
+    /// How far it is into quantum travel, or out of it again.
+    pub jump: f32,
+    /// ... and how far the eye has gone behind it for that: not for a ship that stands upright (`landed`).
+    pub behind: f32,
 }
 
 #[derive(Default)]
@@ -507,14 +514,14 @@ pub fn set(craft: &Craft) {
     HELD.set(Held { class: craft.class.clone(), ship: Ship::read(&craft.ship).map(Arc::new), gear: None });
 }
 
-/// Moves the gear on to `now`; `down`: where it is or goes to, unset when the game does not say.
-/// True while something moves.
-pub fn step(down: Option<bool>, now: f64) -> bool {
+/// Moves the gear on to `now`; `down`: where it is or goes to, unset when the game does not say; `jump`: the
+/// ship travels through quantum. True while something moves.
+pub fn step(down: Option<bool>, jump: bool, now: f64) -> bool {
     HELD.with_borrow_mut(|h| {
         let Some(ship) = &h.ship else { return false };
         let down = down.unwrap_or(h.gear.is_some_and(|g| g.out >= 0.5));
         let gear = h.gear.get_or_insert(Gear::new(down, now));
-        gear.step(down, ship.secs, now);
+        gear.step(down, jump, ship.secs, now);
         gear.moves()
     })
 }
@@ -524,7 +531,8 @@ pub fn now(class: &str) -> Option<Now> {
     HELD.with_borrow(|h| {
         let (ship, g) = (h.ship.as_ref().filter(|_| h.class == class)?, h.gear?);
         let down = landed(class);
-        Some(Now { ship: Arc::clone(ship), out: g.out, tilt: if down.is_some() { g.tilt } else { 0.0 }, down: down.unwrap_or(0.0) })
+        let lies = |v: f32| if down.is_some() { v } else { 0.0 };
+        Some(Now { ship: Arc::clone(ship), out: g.out, tilt: lies(g.tilt), down: down.unwrap_or(0.0), jump: g.jump, behind: lies(g.jump) })
     })
 }
 
@@ -668,14 +676,14 @@ mod tests {
     #[test]
     fn the_gear_takes_its_time_and_turns_back_on_the_way() {
         let mut g = Gear::new(true, 10.0);
-        g.step(true, 3.0, 10.05);
+        g.step(true, false, 3.0, 10.05);
         assert_eq!((g.out, g.tilt, g.moves()), (1.0, 1.0, false), "found with its gear down, nothing moves");
         let mut now = 10.05;
         let mut run = |g: &mut Gear, down: bool, secs: f64| {
             let end = now + secs;
             while now < end - 1e-9 {
                 now += 0.05;
-                g.step(down, 3.0, now);
+                g.step(down, false, 3.0, now);
             }
         };
         run(&mut g, false, 1.5);
@@ -690,25 +698,42 @@ mod tests {
         assert!(g.out == 0.0 && g.tilt == 0.0 && !g.moves(), "{g:?}");
         // a ship without gear that moves
         let mut g = Gear::new(true, 0.0);
-        (1..20).for_each(|k| g.step(false, 0.0, k as f64 * 0.1));
+        (1..20).for_each(|k| g.step(false, false, 0.0, k as f64 * 0.1));
         assert!(g.out == 0.0 && g.tilt == 0.0 && !g.moves());
+    }
+
+    #[test]
+    fn quantum_travel_takes_the_eye_behind_the_ship_and_back() {
+        let mut g = Gear::new(false, 0.0);
+        g.step(false, true, 3.0, 0.2);
+        assert!(g.jump > 0.0 && g.jump < 1.0 && g.moves() && g.out == 0.0, "{g:?}");
+        (3..30).for_each(|k| g.step(false, true, 3.0, k as f64 * 0.1));
+        assert!(g.jump == 1.0 && !g.moves(), "{g:?}");
+        (30..60).for_each(|k| g.step(false, false, 3.0, k as f64 * 0.1));
+        assert!(g.jump == 0.0 && !g.moves(), "{g:?}");
+        // a ship that stands upright is seen from above all the same, with the streaks around it
+        for (class, behind) in [("AEGS_Gladius", 1.0), ("GAMA_Hyun", 1.0), ("GAMA_Syulen", 0.0)] {
+            set(&Craft { class: class.into(), ..Craft::sample() });
+            (0..30).for_each(|k| _ = step(Some(false), true, k as f64 * 0.1));
+            assert!(now(class).is_some_and(|n| n.jump == 1.0 && n.behind == behind), "{class}");
+        }
     }
 
     #[test]
     fn only_the_ship_of_this_name_shows() {
         set(&Craft { class: "A".into(), ..Craft::sample() });
-        assert!(now("A").is_none() && !step(Some(true), 1.0), "found with its gear down");
+        assert!(now("A").is_none() && !step(Some(true), false, 1.0), "found with its gear down");
         assert!(now("A").is_some_and(|n| n.out == 1.0) && now("B").is_none());
-        assert!(step(Some(false), 1.1));
+        assert!(step(Some(false), false, 1.1));
         set(&Craft { class: "A".into(), ..Default::default() });
-        assert!(!step(None, 2.0) && now("A").is_none());
+        assert!(!step(None, false, 2.0) && now("A").is_none());
     }
 
     #[test]
     fn a_gatac_ship_that_stands_upright_is_always_seen_from_above() {
         for (class, tilt, down) in [("GAMA_Syulen", 0.0, 0.0), ("GAMA_Hyun", 1.0, 1.3), ("GAMA_Railen", 1.0, 0.0), ("gama_tyilui_PU_AI", 1.0, 0.0), ("AEGS_Gladius", 1.0, 0.0)] {
             set(&Craft { class: class.into(), ..Craft::sample() });
-            step(Some(true), 1.0);
+            step(Some(true), false, 1.0);
             assert!(now(class).is_some_and(|n| n.out == 1.0 && n.tilt == tilt && n.down == down), "{class}");
         }
     }
