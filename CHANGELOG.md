@@ -5,6 +5,20 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 five in ⚙ › Updates, and the release workflow publishes that of the new version as the release notes, which
 the app shows for a waiting update.
 
+## 0.5.3
+- Ship models: landing gear, wings and single legs move the right way on many ships, and hulls are drawn in finer detail
+- No action without a press on its tile: the tap that closed the settings could send "Jettison volatile cargo"
+- Numbers read the same in every theme: a quantum jump in minutes and hours, "65 %", and a comma in German
+- Tablets on a weak Wi-Fi no longer lose the connection while the first data are on their way; very short taps count
+- Less memory after resizing the window, less load on foot, and the Glass cockpit can no longer hang in space
+
+### Deutsch
+- Schiffsmodelle: Fahrwerk, Flügel und einzelne Beine bewegen sich bei vielen Schiffen richtig herum, und die Rümpfe sind feiner gezeichnet
+- Keine Aktion ohne Druck auf ihre Kachel: der Tipp, der die Einstellungen schloss, konnte „Instabile Ladung abwerfen“ senden
+- Zahlen lesen sich in jedem Theme gleich: Quantensprung in Minuten und Stunden, „65 %“, und im Deutschen ein Komma
+- Tablets in schwachem WLAN verlieren die Verbindung nicht mehr, während die ersten Daten unterwegs sind; sehr kurze Tipps zählen
+- Weniger Speicher nach dem Ändern der Fenstergröße, weniger Last zu Fuß, und das Glascockpit kann im All nicht mehr hängen bleiben
+
 ## 0.5.2
 - Touch screens in fullscreen: a tap no longer frees the mouse from Star Citizen; the pointer stays hidden and clicks stay in the game
 - A tap on the helmet tile hangs the helmet on your armour, another one puts it back on
