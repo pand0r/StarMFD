@@ -5,6 +5,22 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 five in ⚙ › Updates, and the release workflow publishes that of the new version as the release notes, which
 the app shows for a waiting update.
 
+## 0.6.0-preview1
+- Scanner: StarMFD can read the signature off the game's picture by itself; off until you switch it on in ⚙ › Game & channel
+- SCAN page: the last five numbers read stay below as "Last scanned", and the keys are away while StarMFD reads
+- The question about the game's data has a switch each for ships in 3D, typefaces and texts; StarMFD asks it once more
+- Texts in the game: one switch turns all of them off and brings the original back
+- A tap on the contract on the SELF page opens the CONTRACT page
+- Community Discord: an invitation, once, and the way there in ⚙ › Community
+
+### Deutsch
+- Scanner: StarMFD kann die Signatur selbst vom Bild des Spiels ablesen; aus, bis du es unter ⚙ › Spiel & Kanal einschaltest
+- Seite SCAN: die letzten fünf gelesenen Zahlen bleiben als „Zuletzt gescannt“ stehen, und die Tasten sind weg, solange StarMFD liest
+- Die Frage nach den Spieldaten hat je einen Schalter für Schiffe in 3D, Schriften und Texte; StarMFD stellt sie noch einmal
+- Texte im Spiel: ein Schalter schaltet alle aus und holt das Original zurück
+- Ein Tipp auf den Auftrag auf der Seite SELF öffnet die Seite CONTRACT
+- Community-Discord: einmal eine Einladung, und der Weg dorthin unter ⚙ › Community
+
 ## 0.5.4
 - Quantum travel: your ship from behind with streaks of light rushing past; in NAV the shields make room for it
 - Blueprints: a search field finds them by name, kind, size or class
