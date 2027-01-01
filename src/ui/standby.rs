@@ -41,7 +41,14 @@ impl App {
     /// The start page, with the server info below it while that is switched on: no second MFD before there is
     /// a character (requested by the user). True when the player pressed "start demo".
     pub(super) fn status_page(&mut self, ui: &mut Ui, th: &Theme, status: ConnectionStatus, frame: Option<&Frame>, dim: bool, now: f64) -> bool {
-        if !self.show_debug {
+        // a game that does not run has nothing to tell, and the hint at its setting is only for a setup that
+        // is not done (the rule of `wants_setup`; requested by the user on 2027-01-01). The tablet has no setup.
+        #[cfg(not(target_arch = "wasm32"))]
+        let set_up = !self.host.passphrase.is_empty() && self.host.met;
+        #[cfg(target_arch = "wasm32")]
+        let set_up = true;
+        let away = !matches!(status, ConnectionStatus::Connected | ConnectionStatus::Unauthenticated);
+        if !self.show_debug || away && set_up {
             return self.standby_page(ui, th, status, frame, now);
         }
         let r = ui.max_rect();
