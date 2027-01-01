@@ -466,6 +466,15 @@ fn the_list_is_wiped_only_after_two_questions() {
     assert_eq!(listed(&mut rig), 1, "the list of LIVE is another one");
 }
 
+/// A new invite must reach all three places.
+#[test]
+fn the_discord_invite_is_the_same_everywhere() {
+    for (place, text) in [("README.md", include_str!("../../README.md")), ("docs/index.html", include_str!("../../docs/index.html"))] {
+        assert!(text.contains(settings::DISCORD), "{place} has another one");
+        assert_eq!(text.matches("discord.gg/").count(), text.matches(settings::DISCORD).count(), "{place} has an old one");
+    }
+}
+
 /// The newest entry of the changelog is open, the four before it fold out one by one.
 #[test]
 fn older_changes_fold_out() {

@@ -6,6 +6,7 @@
   <a href="https://github.com/pand0r/StarMFD/releases/latest"><img src="https://img.shields.io/github/v/release/pand0r/StarMFD?style=for-the-badge&labelColor=050A14&color=5AA9FF&label=release" alt="Latest release"></a>
   <a href="https://github.com/pand0r/StarMFD/releases"><img src="https://img.shields.io/github/downloads/pand0r/StarMFD/total?style=for-the-badge&labelColor=050A14&color=3FE0B0" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/platform-windows-FFC233?style=for-the-badge&labelColor=050A14" alt="Windows">
+  <a href="https://discord.gg/fNS6yaMdSc"><img src="https://img.shields.io/badge/community-discord-5865F2?style=for-the-badge&labelColor=050A14" alt="Discord"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-B98CFF?style=for-the-badge&labelColor=050A14" alt="MIT"></a>
 </p>
 
@@ -180,4 +181,4 @@ cargo build --release
 
 ## ◢ Support
 
-Questions, bugs, ideas or privacy concerns: please open an [issue](https://github.com/pand0r/StarMFD/issues).
+Questions, bugs, ideas: come to the [Discord](https://discord.gg/fNS6yaMdSc) (English and German), or open an [issue](https://github.com/pand0r/StarMFD/issues). Privacy concerns: please open an issue.

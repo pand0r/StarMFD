@@ -353,6 +353,8 @@ fn german(en: &str) -> Option<&'static str> {
         // the settings page
         "Game & channel" => "Spiel & Kanal",
         "Updates & info" => "Updates & Info",
+        "Help, ideas, bugs and news about StarMFD, in English and German." => "Hilfe, Ideen, Fehler und Neues zu StarMFD, auf Deutsch und Englisch.",
+        "Open Discord" => "Discord öffnen",
         "Note" => "Hinweis",
         "device" => "Gerät",
         "devices" => "Geräte",

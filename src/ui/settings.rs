@@ -28,12 +28,13 @@ pub enum Area {
     Texts,
     Web,
     Demo,
+    Community,
     About,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Area {
-    pub const ALL: [Self; 7] = [Self::Display, Self::Game, Self::Blueprints, Self::Texts, Self::Web, Self::Demo, Self::About];
+    pub const ALL: [Self; 8] = [Self::Display, Self::Game, Self::Blueprints, Self::Texts, Self::Web, Self::Demo, Self::Community, Self::About];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -43,6 +44,7 @@ impl Area {
             Self::Texts => "Texts in the game",
             Self::Web => "Tablet / Browser",
             Self::Demo => "Demo",
+            Self::Community => "Community",
             Self::About => "Updates & info",
         }
     }
@@ -245,6 +247,7 @@ impl App {
                 Area::Texts => app.texts_area(ui, th),
                 Area::Web => app.web_area(ui, th),
                 Area::Demo => app.demo_area(ui, th),
+                Area::Community => community_area(ui, th),
                 Area::About => app.about_area(ui, th),
             }
         });
@@ -274,6 +277,7 @@ impl App {
                 None => on(false),
             },
             Area::Demo => on(h.demo),
+            Area::Community => "Discord".into(),
             Area::About => concat!("v", env!("CARGO_PKG_VERSION")).into(),
         }
     }
@@ -682,11 +686,26 @@ impl App {
     }
 }
 
+/// The way to the community Discord (requested by the user on 2027-01-01). The address stands there too, for
+/// whoever wants it on another device.
+#[cfg(not(target_arch = "wasm32"))]
+fn community_area(ui: &mut Ui, th: &Theme) {
+    ui.label(egui::RichText::new(tr("Help, ideas, bugs and news about StarMFD, in English and German.")).color(th.text));
+    if action(ui, th, tr("Open Discord"), 0.0, true, false).clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(DISCORD));
+    }
+    caption(ui, th, DISCORD);
+}
+
 /// LIVE and HOTFIX share everything, so both are named.
 #[cfg(not(target_arch = "wasm32"))]
 fn group_name(group: &str) -> &str {
     if group == LIVE { "LIVE + HOTFIX" } else { group }
 }
+
+/// An invite that never expires. README.md and docs/index.html have it too.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const DISCORD: &str = "https://discord.gg/fNS6yaMdSc";
 
 pub(super) const INDEPENDENT: &str = "Unofficial and independent. Neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games. Star Citizen is a trademark of Cloud Imperium Games.";
 
