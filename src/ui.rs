@@ -301,6 +301,11 @@ struct Host {
     checked: std::time::Instant,
     /// An update found at the start is still to be offered. One found later shows in the status bar only.
     offer: bool,
+    /// The player has not been asked to the community Discord yet: once for each profile, whatever the answer.
+    invite: bool,
+    /// It waits for this, so that it does not stand over the setup: the game has let StarMFD in, now or before
+    /// this start. Unlike `met`, a refused passphrase does not count.
+    ready: bool,
     /// The question on screen.
     open: Option<Question>,
     web_on: bool,
@@ -356,6 +361,7 @@ struct Host {
 enum Question {
     Update,
     Read,
+    Discord,
 }
 
 /// The player's word on reading the game's data.
@@ -482,13 +488,14 @@ impl Host {
         let craft = tokio::sync::watch::Sender::new(Craft::default());
         let mut craft_seen = craft.subscribe();
         craft_seen.mark_changed();
+        // a profile from before 0.5.4 does not tell: with a passphrase it showed no steps, and so it stays
+        let met = get("met").map_or(!slot.passphrase.is_empty(), |m| m == "1");
         let mut host = Self {
             rt,
             ctx: ctx.clone(),
             sim: Arc::new(Mutex::new(Sim::new())),
             addr: get("addr").unwrap_or_else(|| DEFAULT_ADDR.into()),
-            // a profile from before 0.5.4 does not tell: with a passphrase it showed no steps, and so it stays
-            met: get("met").map_or(!slot.passphrase.is_empty(), |m| m == "1"),
+            met,
             passphrase: slot.passphrase,
             pass_error: None,
             game,
@@ -504,6 +511,8 @@ impl Host {
             updater,
             checked: std::time::Instant::now(),
             offer: check_updates,
+            invite: get("invited").as_deref() != Some("1"),
+            ready: met,
             open: None,
             // server mode is pointless without the server
             web_on: headless || get("web").as_deref() == Some("1"),
@@ -649,8 +658,9 @@ impl Host {
         let due = |q| match q {
             Question::Update => self.offer && self.updater.state() != update::State::Idle,
             Question::Read => !self.demo && self.ask.as_ref().is_some_and(|a| a.stamp != self.refused),
+            Question::Discord => !self.demo && self.invite && self.ready,
         };
-        self.open = self.open.into_iter().chain([Question::Update, Question::Read]).find(|q| due(*q));
+        self.open = self.open.into_iter().chain([Question::Update, Question::Read, Question::Discord]).find(|q| due(*q));
         self.open
     }
 
@@ -1119,6 +1129,7 @@ impl eframe::App for App {
             storage.set_string("demo", flag(h.demo));
             storage.set_string("headless", flag(h.headless));
             storage.set_string("met", flag(h.met));
+            storage.set_string("invited", flag(!h.invite));
             storage.set_string("updates", flag(h.check_updates));
             storage.set_string("web", flag(h.web_on));
             storage.set_string("web_token", h.web_token.clone());
@@ -1173,6 +1184,7 @@ impl eframe::App for App {
                 }
             }
             self.host.linked = linked;
+            self.host.ready |= linked;
             // a wrong passphrase is an answer too: the start page names it, the steps are not needed for it
             self.host.met |= !self.host.demo && matches!(self.session.status(), ConnectionStatus::Connected | ConnectionStatus::Unauthenticated);
             *keys::HELMET.lock().unwrap() = self.deck.helmet_key.then(|| self.host.helmet_keys.clone());
@@ -1418,7 +1430,7 @@ impl App {
     }
 
     /// Asks before StarMFD reads the game's own data, the first time and after every patch, and offers an
-    /// update found at the start (both requested by the user). Alarms go first.
+    /// update found at the start, and invites to the Discord once (all requested by the user). Alarms go first.
     #[cfg(not(target_arch = "wasm32"))]
     fn ask(&mut self, ctx: &egui::Context, th: &Theme, frame: Option<&Frame>, now: f64) {
         if self.threat.incoming(now) || frame.is_some_and(pages::exposed) {
@@ -1427,18 +1439,25 @@ impl App {
         let Some(question) = self.host.question() else { return };
         let window = ctx.content_rect();
         let w = (window.width() - 32.0).min(480.0);
-        let (mut said, mut word) = (None, None);
+        let (mut said, mut word, mut join) = (None, None, None);
         egui::Area::new(egui::Id::unique("ask")).order(egui::Order::Middle).pivot(egui::Align2::CENTER_CENTER).fixed_pos(window.center()).show(ctx, |ui| {
             egui::Frame::NONE.fill(th.panel).stroke(Stroke::new(2.0, th.primary)).inner_margin(20.0).show(ui, |ui| {
                 ui.set_width(w - 40.0);
                 match question {
                     Question::Update => said = settings::offer(ui, th, &self.host.updater.state(), window.height()),
                     Question::Read => word = self.host.ask.as_ref().and_then(|a| settings::ask(ui, th, a)),
+                    Question::Discord => join = settings::invite(ui, th),
                 }
             });
         });
         if let Some(word) = word {
             self.host.allow(word);
+        }
+        if let Some(join) = join {
+            self.host.invite = false;
+            if join {
+                ctx.open_url(egui::OpenUrl::new_tab(settings::DISCORD));
+            }
         }
         match said {
             None => {}
@@ -2151,6 +2170,10 @@ mod tests {
         old.set_string("passphrase", "of live".into());
         rig.app.host = load(&old);
         assert_eq!((names(&mut rig.app.host), rig.app.host.passphrase.as_str()), (vec!["One".to_string()], "of live"));
+        // who updates is invited to the Discord at once, but not again after the answer; who is new sets up first
+        assert!(std::mem::take(&mut rig.app.host.invite) && rig.app.host.ready);
+        let new = load(&Profile::default());
+        assert!(new.invite && !new.ready);
 
         rig.app.host.swap_group("PTU".into());
         assert_eq!((names(&mut rig.app.host), rig.app.host.passphrase.as_str()), (vec![], "of live"), "a first guess");
@@ -2162,6 +2185,7 @@ mod tests {
             rig.app.save(&mut p);
             assert_eq!(p.get_string("blueprints").unwrap().lines().last(), Some("One\t2026-12-20"), "the plain keys stay LIVE's");
             let mut h = load(&p);
+            assert!(!h.invite);
             assert_eq!((names(&mut h), h.group.as_str(), h.passphrase.as_str()), (vec!["One".to_string()], "LIVE", "of live"));
             h.swap_group("PTU".into());
             assert_eq!((names(&mut h), h.passphrase.as_str()), (vec!["Two".to_string()], "of ptu"));

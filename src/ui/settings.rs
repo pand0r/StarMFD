@@ -107,6 +107,18 @@ pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<Word> {
     [(all, Word::WithShips), (some, Word::WithoutShips), (none, Word::No)].into_iter().find(|a| a.0).map(|a| a.1)
 }
 
+/// The invitation to the community Discord, shown once. True to join, false for no.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn invite(ui: &mut Ui, th: &Theme) -> Option<bool> {
+    ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+    ui.label(egui::RichText::new(tr("Come and join us on Discord!")).size(20.0).strong().color(th.text));
+    ui.label(egui::RichText::new(tr("StarMFD has a community now. Get help, share your ideas and your cockpit, and hear first what is new, in English and German. We would be happy to see you there.")).color(th.text));
+    let w = (ui.available_width() - 10.0) / 2.0;
+    let (yes, no) = ui.horizontal(|ui| (action(ui, th, tr("Join"), w, true, false).clicked(), action(ui, th, tr("No, thanks"), w, false, false).clicked())).inner;
+    caption(ui, th, tr("StarMFD asks only this once. You find the Discord again under ⚙ › Community."));
+    if yes { Some(true) } else { no.then_some(false) }
+}
+
 /// An update found at the start, and how far it is. True for the next step, false to put the question away.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn offer(ui: &mut Ui, th: &Theme, state: &update::State, room: f32) -> Option<bool> {

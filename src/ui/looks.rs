@@ -43,7 +43,9 @@ impl Rig {
     pub fn new(size: Vec2) -> Self {
         let ctx = egui::Context::default();
         let opts = Options { app_name: "test".into(), demo: true, fullscreen: false, headless: false };
-        let app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), opts);
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), opts);
+        // it has a test of its own, and would stand over the others
+        app.host.invite = false;
         Self { app, ctx, sim: Sim::new(), t: 0.0, size, mode: None, stall: false, tank: None, helmet: None, pad: None, wait: None, tweak: None, side: None, stats: Default::default(), textures: HashMap::new() }
     }
 
@@ -418,6 +420,34 @@ fn an_update_is_offered_at_the_start() {
     });
 }
 
+/// The invitation to the Discord waits for the other questions, reads in every skin and comes once: either
+/// answer ends it.
+#[test]
+fn the_discord_invites_once() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        for (j, size) in [vec2(1280.0, 720.0), vec2(372.0, 660.0)].into_iter().enumerate() {
+            let mut rig = Rig::dressed(size, skin, Scenario::OnFoot, theme::THEMES[(n * 3 + j) % theme::THEMES.len()].1.name);
+            i18n::set_german((n + j) % 2 == 0);
+            (rig.app.host.invite, rig.app.host.ready) = (true, true);
+            assert_eq!(rig.app.host.question(), None, "the demo asks nothing");
+            (rig.app.host.demo, rig.app.host.ready) = (false, false);
+            assert_eq!(rig.app.host.question(), None, "the setup comes first");
+            rig.app.host.ready = true;
+            rig.app.host.ask = Some(asked(false));
+            assert_eq!(rig.app.host.question(), Some(Question::Read));
+            rig.app.host.allow(Word::No);
+            let title = tr("Come and join us on Discord!");
+            let shapes = rig.settle();
+            let from = shapes.iter().position(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == title)).unwrap_or_else(|| panic!("{}: no invitation", skin.id()));
+            check(&rig, shapes[from - 1..].to_vec(), &format!("{} invitation {size:?}", skin.id()), &mut bad);
+            rig.tap(tr(if j == 0 { "Join" } else { "No, thanks" }));
+            assert!(!rig.app.host.invite && rig.app.host.question().is_none(), "{}: asks again", skin.id());
+        }
+        bad
+    });
+}
+
 /// One found later shows in the status bar only, and never two questions at once: the first one stays.
 #[test]
 fn a_later_find_asks_nothing_and_one_question_waits_for_the_other() {
@@ -742,7 +772,7 @@ fn the_scanner_reads_and_works() {
 /// Pages of a look as pictures, to judge it without opening a window:
 /// `SNAP="glass,2,Aegis,632x740,Pilot,en;…" SNAP_OUT=sheet.png cargo test snap -- --ignored`
 /// (skin, index into `Scenario::ALL`, maker, size, pages of the panels joined by `+`; then as needed
-/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `hand`, `hip` or `off` for where the helmet is, `ask` for the question before the game is read, `update` for an update found at the start, `wait`, `setup`, `menu` or `refused` for the start page, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), `@text` to tap a text, or `#text` to type one).
+/// language, `settings` (`settings3` for its fourth area), `pad` for the iPad's, `pins` with some materials pinned, `hand`, `hip` or `off` for where the helmet is, `ask` for the question before the game is read, `update` for an update found at the start, `invite` for the invitation to the Discord, `wait`, `setup`, `menu` or `refused` for the start page, or a held point `x:y`, steps, actions joined by `+`, `stall`, `now` to catch animations half way (use few steps), `@text` to tap a text, or `#text` to type one).
 #[test]
 #[ignore]
 fn snap() {
@@ -790,6 +820,9 @@ fn snap() {
         if v.get(6) == Some(&"ask") {
             rig.app.host.demo = false;
             rig.app.host.ask = Some(asked(false));
+        }
+        if v.get(6) == Some(&"invite") {
+            (rig.app.host.demo, rig.app.host.invite, rig.app.host.ready) = (false, true, true);
         }
         if v.get(6) == Some(&"update") {
             rig.app.host.updater.set(found());
