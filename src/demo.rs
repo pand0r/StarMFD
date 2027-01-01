@@ -324,8 +324,8 @@ impl Sim {
                 locomotion: loco as i32,
                 crew_role: role as i32,
                 seat_name: if seated { "Seat_Pilot".into() } else { String::new() },
-                // a sale every ten seconds, so the session shows earnings
-                uec_balance: 1_284_310 + (self.seq / 200) as i64 * 1_500,
+                // a sale every minute, so the session shows earnings
+                uec_balance: 1_284_310 + (self.seq / 1_200) as i64 * 9_000,
                 operator_mode: mode.map(|m| m as i32),
                 location: Some(ActorLocation {
                     hierarchy: ["Stanton", "Hurston", "Lorville"][..if space { 2 } else { 3 }].iter().map(|n| name(n)).collect(),

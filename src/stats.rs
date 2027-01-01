@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use crate::context::Frame;
-use crate::i18n::tr;
+use crate::i18n::{is_german, tr};
 use crate::proto::v1::ContractDetails;
 
 /// One line of the log.
@@ -27,8 +27,46 @@ pub struct Entry {
 
 impl Entry {
     pub fn text(&self) -> String {
-        format!("{} {}", tr(&self.what), self.name).trim_end().to_string()
+        let name = match (self.what.as_str(), self.name.parse()) {
+            ("RECEIVED" | "SPENT", Ok(n)) => format!("{} aUEC", grouped(n, is_german())),
+            _ => self.name.clone(),
+        };
+        format!("{} {name}", tr(&self.what)).trim_end().to_string()
     }
+
+    /// Index into `KINDS`.
+    pub fn kind(&self) -> usize {
+        match self.what.as_str() {
+            "CONTRACT COMPLETE" | "COMPLETED" => 0,
+            "RECEIVED" => 1,
+            "SPENT" => 2,
+            "BLUEPRINT" => 3,
+            "DIED" | "DOWNED" | "RESPAWNED" => 4,
+            "BOARDED" | "LEFT" => 5,
+            "ARRIVED" => 6,
+            // the law: armistice, jurisdiction, CrimeStat
+            _ => 7,
+        }
+    }
+}
+
+/// What the log can show, each with a switch in the settings. `wire::Prefs::log_off` counts by these
+/// places: add new ones at the end.
+#[cfg(not(target_arch = "wasm32"))]
+pub const KINDS: [&str; 8] =
+    ["Contracts completed", "aUEC received", "aUEC spent", "Blueprints received", "Deaths and respawns", "Boarding and leaving", "Places", "Law and CrimeStat"];
+
+/// A whole number with its thousands apart: "12,500", in German "12.500".
+fn grouped(n: u64, german: bool) -> String {
+    let digits = n.to_string();
+    let mut s = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            s.push(if german { '.' } else { ',' });
+        }
+        s.push(c);
+    }
+    s
 }
 
 /// Where the player's helmet is. The game's log tells it, not the telemetry (`gamelog.rs`).
@@ -118,6 +156,26 @@ pub fn with<R>(read: impl FnOnce(&Stats) -> R) -> R {
     CURRENT.with(|c| read(&c.borrow()))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_read_with_their_thousands_apart() {
+        let of = |n, german| grouped(n, german);
+        assert_eq!([of(0, false), of(999, false), of(1_000, false), of(1_284_310, false), of(12_500, true)], ["0", "999", "1,000", "1,284,310", "12.500"]);
+        let e = Entry { what: "SPENT".into(), name: "12500".into(), ..Default::default() };
+        assert_eq!(e.text(), "SPENT 12,500 aUEC");
+    }
+
+    #[test]
+    fn every_kind_and_line_has_its_german() {
+        for what in KINDS.iter().chain(&["CONTRACT COMPLETE", "COMPLETED", "RECEIVED", "SPENT"]) {
+            assert!(crate::i18n::knows(what), "{what}");
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub use tracker::Tracker;
 
@@ -130,7 +188,11 @@ mod tracker {
     use crate::pages;
     use crate::proto::v1::{game_event::GameEventType, ActorLocomotionState};
 
-    const LOG_MAX: usize = 30;
+    // more than a page shows: kinds the player switched off must not push out the others
+    const LOG_MAX: usize = 100;
+    // shortcut: a guess, not tuned in the game; longer if one purchase makes several lines.
+    /// The balance must stand still this long before its change is logged: refuelling takes it in steps.
+    const SETTLE_S: f64 = 2.0;
     /// So many of the last scans are kept.
     const SCANS: usize = 5;
 
@@ -180,6 +242,13 @@ mod tracker {
         crime: u32,
     }
 
+    /// The balance as the log has it, and the newest with the time it came.
+    struct Purse {
+        logged: i64,
+        now: i64,
+        since: f64,
+    }
+
     /// Adds up `Stats` from every frame of one session.
     #[derive(Default)]
     pub struct Tracker {
@@ -190,6 +259,7 @@ mod tracker {
         // shortcut: one baseline per session; a second character or game mode with its own balance
         // shows the difference as earnings. Reset it on `player_name` if that turns out to happen.
         balance0: Option<i64>,
+        purse: Option<Purse>,
         burn: [Burn; 2],
         /// Seconds spent in quantum travel: the clock of the hydrogen rate stands still there.
         jumped: f64,
@@ -212,6 +282,23 @@ mod tracker {
         /// A blueprint the game's log named just now.
         pub fn received(&mut self, blueprint: &str) {
             self.log("BLUEPRINT", blueprint, true);
+        }
+
+        /// A contract the game's log says is completed; the title may be unknown.
+        pub fn completed(&mut self, title: &str) {
+            // the titles are long: one short word before them
+            self.log(if title.is_empty() { "CONTRACT COMPLETE" } else { "COMPLETED" }, title, false);
+        }
+
+        /// Logs what came in or went out, once the balance stands still.
+        fn paid(&mut self, balance: i64, t: f64) {
+            let p = self.purse.get_or_insert(Purse { logged: balance, now: balance, since: t });
+            if p.now != balance {
+                (p.now, p.since) = (balance, t);
+            } else if p.logged != balance && t - p.since >= SETTLE_S {
+                let change = balance - std::mem::replace(&mut p.logged, balance);
+                self.log(if change > 0 { "RECEIVED" } else { "SPENT" }, &change.unsigned_abs().to_string(), false);
+            }
         }
 
         /// What is on the ship's scanner now. A number seen before moves to the front.
@@ -270,6 +357,7 @@ mod tracker {
             // 0 until the server sends the balance
             if state.uec_balance != 0 {
                 self.stats.earned = state.uec_balance - *self.balance0.get_or_insert(state.uec_balance);
+                self.paid(state.uec_balance, t);
             }
 
             let instr = pages::instr(f).filter(|_| self.vehicle.is_some());
@@ -348,10 +436,38 @@ mod tracker {
             f.events = Some(EventsFrame { events: vec![GameEvent { r#type: GameEventType::ActorDead as i32 }] });
             let s = tr.absorb(&f, 60.0);
             assert_eq!((s.earned, s.in_game_s, s.seated_s, s.deaths), (500, 1, 0, 1));
-            assert_eq!(s.log.last().unwrap().what, "DIED");
+            // the money is logged only once it stood still
+            assert_eq!(s.log.iter().map(|e| e.what.as_str()).collect::<Vec<_>>(), ["DIED", "RECEIVED"]);
             // the main menu is not time in the game
             let s = tr.absorb(&Frame::default(), 61.0).clone();
             assert_eq!(tr.absorb(&f, 62.0).in_game_s, s.in_game_s);
+        }
+
+        #[test]
+        fn money_is_logged_once_it_stands_still() {
+            let mut tr = Tracker::default();
+            let mut f = on_foot();
+            let mut at = |t: f64, balance: i64| {
+                state(&mut f).uec_balance = balance;
+                tr.absorb(&f, t).log.iter().map(|e| (e.what.clone(), e.name.clone())).collect::<Vec<_>>()
+            };
+            let (got, spent) = (("RECEIVED".to_string(), "12500".to_string()), ("SPENT".to_string(), "300".to_string()));
+            assert_eq!([at(0.0, 0), at(1.0, 1_000), at(9.0, 1_000)], [vec![], vec![], vec![]], "the first balance is no income");
+            assert_eq!(at(10.0, 13_500), []);
+            assert_eq!(at(12.0, 13_500), [got.clone()]);
+            // refuelling, step by step, is one line; no balance in between says nothing
+            assert_eq!([at(13.0, 13_400), at(14.0, 13_300), at(15.0, 13_200), at(16.0, 0)], [(); 4].map(|_| vec![got.clone()]));
+            assert_eq!(at(17.5, 13_200), [got.clone(), spent.clone()]);
+            assert_eq!(at(30.0, 13_200), [got, spent], "told once");
+        }
+
+        #[test]
+        fn a_completed_contract_is_logged() {
+            let mut tr = Tracker::default();
+            tr.completed("Demo Haul");
+            tr.completed("");
+            let log = &tr.absorb(&on_foot(), 0.0).log;
+            assert_eq!(log.iter().map(Entry::text).collect::<Vec<_>>(), ["COMPLETED Demo Haul", "CONTRACT COMPLETE"]);
         }
 
         #[test]

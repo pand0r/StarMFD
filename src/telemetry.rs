@@ -136,7 +136,7 @@ impl Session {
         });
         // the demo has no picture of the game to read
         let read = (Arc::default(), watch::channel(None).1);
-        Self::new(rt, rx, Some(sim), None, Some(handle), Log { helmet, finds: watch::channel(Vec::new()).1 }, read, String::new())
+        Self::new(rt, rx, Some(sim), None, Some(handle), Log { helmet, finds: watch::channel(Vec::new()).1, contracts: watch::channel(Vec::new()).1 }, read, String::new())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -159,13 +159,13 @@ impl Session {
         let (died_tx, died) = watch::channel(false);
         let (stats_tx, stats) = watch::channel(Stats::default());
         let (mut frames, contract) = (rx.frames.clone(), rx.contract.clone());
-        let (helmet, new) = (log.helmet, log.finds.clone());
+        let (helmet, new, contracts) = (log.helmet, log.finds.clone(), log.contracts);
         // the demo has no reader: its SCAN page keeps the keys
         let live = sim.is_none();
         rt.spawn(async move {
             let (mut low, mut dead) = (None, None);
             let (mut tracker, start) = (Tracker::default(), std::time::Instant::now());
-            let mut told = 0;
+            let (mut told, mut done) = (0, 0);
             while frames.changed().await.is_ok() {
                 if let Some(f) = &*frames.borrow_and_update() {
                     low = fallen_after(low, f, GameEventType::ActorDowned);
@@ -175,6 +175,10 @@ impl Session {
                         if find.live {
                             tracker.received(bare(&find.name));
                         }
+                    }
+                    for title in contracts.borrow().iter().skip(done) {
+                        done += 1;
+                        tracker.completed(title);
                     }
                     // the same mode that brings the SCAN page to the front
                     scanning.store(crate::context::pages(Some(f)).first() == Some(&pages::PageId::Scanning), Ordering::Relaxed);

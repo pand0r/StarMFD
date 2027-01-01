@@ -12,7 +12,7 @@ use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
-use crate::paint::{arc, display, ease, fitted, font, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
+use crate::paint::{arc, cut, display, ease, fitted, font, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::{Now, Paint, Shown, View};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Flight, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
@@ -1320,7 +1320,8 @@ fn logbook(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             // struck through with a marker
             p.rect_filled(Rect::from_min_size(pos2(x + 8.0, y - 11.5), mark), 0.0, th.primary.gamma_multiply(0.4));
         }
-        text_in(p, pos2(x + 12.0, y), Align2::LEFT_CENTER, &e.text, 18.0, w, if e.notice { display } else { font }, th.text);
+        let face = if e.notice { display } else { font };
+        text_in(p, pos2(x + 12.0, y), Align2::LEFT_CENTER, &cut(p, &e.text, 18.0, w, face), 18.0, w, face, th.text);
     }
     if log.is_empty() {
         p.text(pos2(x + 12.0, r.top() + head_h + step / 2.0), Align2::LEFT_CENTER, tr("Nothing happened yet"), font(18.0), th.text);

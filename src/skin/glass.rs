@@ -9,7 +9,7 @@ use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
-use crate::paint::{arc, display, fitted, font, heading_name, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
+use crate::paint::{arc, cut, display, fitted, font, heading_name, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::Paint;
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
@@ -825,7 +825,8 @@ fn timeline(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         text_in(p, pos2(x - 16.0, y(k)), Align2::RIGHT_CENTER, &e.ago, 13.5, 66.0, font, th.ink);
         let col = if e.notice { th.accent } else { th.primary };
         p.circle(pos2(x, y(k)), if k == 0 { 6.0 } else { 5.0 }, if e.notice || k == 0 { col } else { th.bg }, Stroke::new(2.0, col));
-        text_in(p, pos2(x + 18.0, y(k)), Align2::LEFT_CENTER, &e.text, 15.5, inner.right() - x - 18.0, if e.notice { display } else { font }, if e.notice { th.accent } else { th.text });
+        let (w, face) = (inner.right() - x - 18.0, if e.notice { display } else { font });
+        text_in(p, pos2(x + 18.0, y(k)), Align2::LEFT_CENTER, &cut(p, &e.text, 15.5, w, face), 15.5, w, face, if e.notice { th.accent } else { th.text });
     }
 }
 

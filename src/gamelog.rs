@@ -1,7 +1,8 @@
-//! Where the helmet is, and which blueprints the player received. The telemetry says neither, but
+//! Where the helmet is, which blueprints the player received and which contracts they completed. The telemetry says none of it, but
 //! the game writes a line into its `Game.log` whenever an item changes its place on the character,
 //! and one for every notification. Read only, never sent anywhere but to the player's own iPad.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -84,6 +85,8 @@ pub struct Log {
     pub helmet: watch::Receiver<Option<Helmet>>,
     /// Every blueprint received after the time asked for; the list only grows.
     pub finds: watch::Receiver<Vec<Find>>,
+    /// Titles of the contracts completed while StarMFD watched, in their order; the list only grows.
+    pub contracts: watch::Receiver<Vec<String>>,
 }
 
 /// Follows the log of the game in this folder. The logs the game has put aside are read once, for the
@@ -93,6 +96,7 @@ pub struct Log {
 pub fn follow(rt: &Handle, dir: Option<PathBuf>, since: String, track: Arc<AtomicBool>) -> Log {
     let (tx, helmet) = watch::channel(None);
     let (finds_tx, finds) = watch::channel(Vec::new());
+    let (contracts_tx, contracts) = watch::channel(Vec::new());
     rt.spawn(async move {
         let log = dir.as_ref().map(|d| d.join("Game.log"));
         let mut tail = Tail { path: log.clone(), ..Default::default() };
@@ -113,6 +117,9 @@ pub fn follow(rt: &Handle, dir: Option<PathBuf>, since: String, track: Arc<Atomi
             }
             started = on;
             tail.read();
+            if !tail.completed.is_empty() {
+                contracts_tx.send_modify(|c| c.append(&mut tail.completed));
+            }
             if !on {
                 (old, done) = (None, false);
                 found.clear();
@@ -130,7 +137,7 @@ pub fn follow(rt: &Handle, dir: Option<PathBuf>, since: String, track: Arc<Atomi
             tx.send_if_modified(|h| std::mem::replace(h, tail.worn.helmet()) != tail.worn.helmet());
         }
     });
-    Log { helmet, finds }
+    Log { helmet, finds, contracts }
 }
 
 /// Time stamp and name of the blueprint this line says the player received.
@@ -140,6 +147,27 @@ fn received(line: &str) -> Option<(&str, &str)> {
     let what = line.split_once("<SHUDEvent_OnNotification> Added notification \"Received Blueprint: ")?.1;
     let at = line.strip_prefix('<')?.split_once('>')?.0;
     Some((at, what.split_once(": \" [")?.0))
+}
+
+/// Id and title of the contract this line says the player accepted.
+// shortcut: only the English text, like `received`; in another language a completed contract has no title.
+fn accepted(line: &str) -> Option<(&str, String)> {
+    let what = line.split_once("<SHUDEvent_OnNotification> Added notification \"Contract Accepted:")?.1;
+    let (title, rest) = what.split_once(": \" [")?;
+    Some((between(rest, "MissionId: [", "]")?, crate::blueprints::bare(&plain(title)).into()))
+}
+
+/// Id of the contract this line says is completed. The notification "Contract Complete" came for only 45 of
+/// 122 in the logs of one PC (5.0.4), this line for each; one given up ends with another type.
+fn completed(line: &str) -> Option<&str> {
+    between(line, "MissionId[", "]").filter(|_| line.contains("<EndMission>") && line.contains("CompletionType[Complete]"))
+}
+
+/// A text without the game's markup: "Haul <EM4>[BP]</EM4>".
+fn plain(text: &str) -> String {
+    let mut parts = text.split('<');
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |s, part| s + part.split_once('>').map_or(part, |p| p.1))
 }
 
 /// Blueprints in the logs of earlier starts, on every channel that shares its progress with this one.
@@ -227,6 +255,10 @@ struct Tail {
     worn: Worn,
     /// Blueprints since the last look; the caller takes them out.
     finds: Vec<Find>,
+    /// Titles of the accepted contracts by their ids.
+    titles: HashMap<String, String>,
+    /// Contracts completed since the last look; the caller takes them out.
+    completed: Vec<String>,
 }
 
 impl Tail {
@@ -250,6 +282,13 @@ impl Tail {
             self.worn.line(l);
             if let Some((at, name)) = received(l) {
                 self.finds.push(Find { at: at.into(), name: name.into(), live });
+            } else if let Some((id, title)) = accepted(l) {
+                self.titles.insert(id.into(), title);
+            } else if let Some(id) = completed(l) {
+                let title = self.titles.remove(id).unwrap_or_default();
+                if live {
+                    self.completed.push(title);
+                }
             }
         }
     }
@@ -411,6 +450,25 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    #[test]
+    fn a_completed_contract_is_told_with_its_title() {
+        use std::io::Write as _;
+        // as the game writes them (5.0.4), the title with the tags of a text mod
+        let accept = |id: &str, title: &str| format!("<x> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted:  {title}: \" [30] to queue. New queue size: 1, MissionId: [{id}], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]\n");
+        let end = |id: &str, how: &str| format!("<x> [Notice] <EndMission> Ending mission for player. MissionId[{id}] Player[Demo] PlayerId[7] CompletionType[{how}] Reason[Mission Ended] [Team_MissionFeatures][Missions]\n");
+        let path = std::env::temp_dir().join(format!("starmfd-contracts-{}.log", std::process::id()));
+        let mut tail = Tail { path: Some(path.clone()), ..Default::default() };
+        let old = accept("a", "Old one") + &end("a", "Complete") + &accept("b", "Verified Bounty: Demo Name | Low-Risk <EM4>[BP 0/1]</EM4> <EM4>[+100 Rep]</EM4>") + &accept("c", "Given up");
+        std::fs::write(&path, old).unwrap();
+        tail.read();
+        assert!(tail.completed.is_empty(), "what was done before StarMFD watched is no news");
+        let new = end("c", "Abandon") + &end("b", "Complete") + &end("unknown", "Complete");
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(new.as_bytes()).unwrap();
+        tail.read();
+        assert_eq!(tail.completed, ["Verified Bounty: Demo Name | Low-Risk", ""]);
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[tokio::test]
     async fn what_came_while_nobody_counted_is_made_up_for() {
         let root = std::env::temp_dir().join(format!("starmfd-track-{}", std::process::id()));
@@ -504,5 +562,21 @@ mod tests {
         for f in finds {
             println!("{} {} {}", f.at, f.name, if crate::blueprints::catalogue().find(&f.name).is_some() { "" } else { "(not in the catalogue)" });
         }
+        let dir = Game::find("").dir.unwrap();
+        let (mut done, mut untitled) = (0, 0);
+        let logs = std::fs::read_dir(dir.join("logbackups")).into_iter().flatten().flatten().map(|e| e.path()).chain([dir.join("Game.log")]);
+        for log in logs {
+            let mut titles = HashMap::new();
+            for l in String::from_utf8_lossy(&std::fs::read(log).unwrap()).lines() {
+                if let Some((id, title)) = accepted(l) {
+                    titles.insert(id.to_string(), title);
+                } else if let Some(id) = completed(l) {
+                    let title = titles.remove(id).unwrap_or_default();
+                    (done, untitled) = (done + 1, untitled + usize::from(title.is_empty()));
+                    println!("{} {title}", &l[..26]);
+                }
+            }
+        }
+        println!("{done} contracts completed, {untitled} without a title");
     }
 }

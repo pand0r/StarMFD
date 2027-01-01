@@ -65,10 +65,12 @@ impl Rig {
                 entry(35, "ARMISTICE", "", true),
                 entry(410, "BOARDED", "Demo Cutlass", false),
                 entry(630, "LEFT ARMISTICE", "", true),
+                entry(900, "COMPLETED", "Verified Bounty: Demo Name of some Length | Very Low-Risk Target", false),
+                entry(905, "RECEIVED", "48500", false),
                 entry(1190, "DIED", "", false),
                 entry(1290, "JURISDICTION", "Hurston Dynamics", true),
             ],
-            log_rev: 6,
+            log_rev: 8,
             h2_held: Some(0.62),
             qt_held: Some(0.73),
             // both tanks burn, so every skin shows a time left
@@ -543,6 +545,28 @@ fn a_later_find_asks_nothing_and_one_question_waits_for_the_other() {
     h.check_again();
     h.updater.set(found());
     assert_eq!(h.question(), None, "not found at the start");
+}
+
+/// A kind switched off leaves the log, not the notices over the panels, and comes back with its lines.
+#[test]
+fn the_log_shows_what_the_player_chose() {
+    let mut rig = Rig::dressed(vec2(1280.0, 760.0), SKINS[0], Scenario::OnFoot, "Aegis");
+    rig.app.show_settings = true;
+    rig.app.settings.area = Area::Display;
+    rig.settle();
+    let logged = |kind| stats::with(|s| s.log.iter().any(|e| e.kind() == kind));
+    assert!(logged(1) && logged(7));
+    rig.tap("aUEC received");
+    rig.settle();
+    assert_eq!((rig.app.log_off, logged(1), logged(0)), (0b10, false, true));
+    rig.app.log_off = 1 << 7;
+    rig.stats.log.push(stats::Entry { at_s: 1300, what: "CRIMESTAT".into(), name: "2".into(), notice: true });
+    rig.stats.log_rev += 1;
+    rig.settle();
+    assert!(rig.app.toast.as_ref().is_some_and(|t| t.0 == "CRIMESTAT 2") && !logged(7), "{:?}", rig.app.toast);
+    rig.app.log_off = 0;
+    rig.settle();
+    assert!(logged(1) && logged(7));
 }
 
 /// Two questions stand before the list is gone, the buttons change places, and the list of another

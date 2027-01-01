@@ -78,6 +78,26 @@ pub fn text_in(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, wid
     p.text(pos, align, text, font_of(size), col);
 }
 
+/// `text` as `text_in` can write it into `width` at six tenths of `size` or more: the end of a longer one
+/// gives way to "…". For lines of the log, whose contract titles have up to some 70 letters.
+pub fn cut(p: &Painter, text: &str, size: f32, width: f32, font_of: fn(f32) -> FontId) -> String {
+    let least = (size * 0.6).max(MIN_TEXT + 1.0).min(size);
+    let w = self::width(p, text, least, font_of);
+    if w <= width {
+        return text.into();
+    }
+    let all = text.chars().count();
+    // a first guess from the mean letter, then one by one
+    let mut n = ((all as f32 * width / w) as usize + 2).min(all);
+    loop {
+        n = n.saturating_sub(1);
+        let s = text.chars().take(n).collect::<String>().trim_end().to_string() + "…";
+        if n == 0 || self::width(p, &s, least, font_of) <= width {
+            return s;
+        }
+    }
+}
+
 /// Asks for the next picture of a curve that scrolls by itself (the pulse). Smooth scrolling needs more than the
 /// 20 Hz the rest of the UI repaints at, but not the monitor's full rate: asked for at once, as four of the
 /// skins did up to 0.5.2, the whole window was drawn as often as the screen could, all the time on foot.

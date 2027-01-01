@@ -52,6 +52,9 @@ pub struct Prefs {
     /// The BLUEPRINTS page only on foot; without it, it is a tab in every seat too. Off by default.
     #[prost(bool, tag = "13")]
     pub foot_only: bool,
+    /// What the log leaves out: a bit for each of `stats::KINDS`. None by default, so a new kind starts on.
+    #[prost(uint32, tag = "14")]
+    pub log_off: u32,
 }
 
 /// Desktop → web client: everything the MFD shows, sent with every new frame.

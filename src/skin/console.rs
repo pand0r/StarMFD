@@ -10,7 +10,7 @@ use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{self, PageId, Widget};
-use crate::paint::{self, arc, display, ease, fitted, font, heading_name, icon, matrix, outline, remembered, star, text_in, MIN_TEXT};
+use crate::paint::{self, arc, cut, display, ease, fitted, font, heading_name, icon, matrix, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::Paint;
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
@@ -1339,7 +1339,8 @@ fn log(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let y = w.top() + (k as f32 + 0.5) * step;
         let col = if e.notice { YELLOW } else { th.accent };
         dots(p, pos2(w.left() + 66.0, y), Align2::RIGHT_CENTER, &e.ago, 18.0, 66.0, th.accent.lerp_to_gamma(DARK, 0.28));
-        dots(p, pos2(w.left() + 84.0, y), Align2::LEFT_CENTER, &e.text, 20.0, w.width() - 84.0, col);
+        let room = w.width() - 84.0;
+        dots(p, pos2(w.left() + 84.0, y), Align2::LEFT_CENTER, &cut(p, &e.text, 20.0, room, matrix), 20.0, room, col);
     }
 }
 

@@ -10,7 +10,7 @@ use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
-use crate::paint::{display, ease, fitted, font, heading_name, icon_turned, lines, outline, remembered, star, text_in, MIN_TEXT};
+use crate::paint::{cut, display, ease, fitted, font, heading_name, icon_turned, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::{Paint, View};
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
@@ -772,7 +772,8 @@ fn log(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         p.rect_filled(tag, 0.0, if e.notice { shade(th) } else { th.panel });
         let col = if e.notice { over(th) } else { th.text };
         text_in(p, tag.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, &e.ago, 18.0, 66.0, font, if e.notice { col } else { th.ink });
-        text_in(p, pos2(tag.right() + 12.0, c.center().y), Align2::LEFT_CENTER, &e.text.to_uppercase(), 23.0, c.width() - 110.0, display, col);
+        let w = c.width() - 110.0;
+        text_in(p, pos2(tag.right() + 12.0, c.center().y), Align2::LEFT_CENTER, &cut(p, &e.text.to_uppercase(), 23.0, w, display), 23.0, w, display, col);
     }
     if log.is_empty() {
         text_in(p, r.left_top() + vec2(12.0, 17.0), Align2::LEFT_CENTER, &tr("Nothing happened yet").to_uppercase(), 23.0, r.width() - 24.0, display, th.ink);

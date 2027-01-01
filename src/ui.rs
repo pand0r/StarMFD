@@ -249,6 +249,8 @@ pub struct App {
     no_tracker: bool,
     /// The BLUEPRINTS page only on foot, not in a seat.
     foot_only: bool,
+    /// What the log leaves out (`Prefs::log_off`).
+    log_off: u32,
     /// The search field of the BLUEPRINTS page was open in this picture, and in the one before: it has the keyboard.
     typing: std::cell::Cell<bool>,
     searching: bool,
@@ -1001,6 +1003,7 @@ impl App {
             favs: list("fav_emotes"),
             no_tracker: on("no_tracker"),
             foot_only: on("foot_only"),
+            log_off: get("log_off").and_then(|b| b.parse().ok()).unwrap_or(0),
             pins: list("pins"),
             near: on("near"),
             this_system: on("this_system"),
@@ -1053,6 +1056,7 @@ impl App {
             deck: Deck { favs: prefs.favs.clone().into(), flick_at: f64::NEG_INFINITY, helmet_key: prefs.helmet_key },
             no_tracker: prefs.no_tracker,
             foot_only: prefs.foot_only,
+            log_off: prefs.log_off,
             typing: Default::default(),
             searching: false,
             keyboard: Default::default(),
@@ -1110,6 +1114,7 @@ impl App {
             favs: self.deck.favs.borrow().clone(),
             no_tracker: self.no_tracker,
             foot_only: self.foot_only,
+            log_off: self.log_off,
             pins: self.scan.pins.clone(),
             near: self.order.near,
             this_system: self.order.this_system,
@@ -1130,6 +1135,7 @@ impl App {
         self.deck.favs = p.favs.clone().into();
         self.no_tracker = p.no_tracker;
         self.foot_only = p.foot_only;
+        self.log_off = p.log_off;
         self.scan.pins = p.pins.clone();
         self.order = Order { near: p.near, this_system: p.this_system };
         self.alarm = p.alarm;
@@ -1209,6 +1215,7 @@ impl eframe::App for App {
         storage.set_string("fav_emotes", self.deck.favs.borrow().join(","));
         storage.set_string("no_tracker", flag(self.no_tracker));
         storage.set_string("foot_only", flag(self.foot_only));
+        storage.set_string("log_off", self.log_off.to_string());
         storage.set_string("pins", self.scan.pins.join(","));
         storage.set_string("near", flag(self.order.near));
         storage.set_string("this_system", flag(self.order.this_system));
@@ -1349,7 +1356,7 @@ impl App {
     }
 
     /// The whole window for one frame of the game. Apart from `ui`, so tests can draw any frame.
-    fn show(&mut self, ui: &mut Ui, mut frame: Option<Frame>, stats: stats::Stats) {
+    fn show(&mut self, ui: &mut Ui, mut frame: Option<Frame>, mut stats: stats::Stats) {
         let ctx = ui.ctx().clone();
         self.searching = self.typing.replace(false);
         if ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Enter)) {
@@ -1365,6 +1372,7 @@ impl App {
             let caution = fresh.iter().any(|e| matches!(e.what.as_str(), "LEFT ARMISTICE" | "CRIMESTAT"));
             self.toast = Some((fresh.iter().map(|e| e.text()).collect::<Vec<_>>().join(" · "), caution, now));
         }
+        stats.log.retain(|e| self.log_off & 1 << e.kind() == 0);
         stats::set(stats);
         #[cfg(not(target_arch = "wasm32"))]
         if self.host.craft_seen.has_changed().unwrap_or(false) {
@@ -2211,7 +2219,7 @@ mod tests {
         app.sync(&ctx);
         assert_eq!(app.skin.id(), skin::SKINS[0].id());
         // changed on the iPad
-        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH, helmet_key: true, foot_only: true };
+        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH, helmet_key: true, foot_only: true, log_off: 0b110 };
         app.host.prefs.send_replace(theirs.clone());
         app.sync(&ctx);
         assert_eq!(app.prefs(), theirs);

@@ -6,7 +6,7 @@ use super::{parts, Alarm, Face, Fonts, Page, Plan, Skin, Tab};
 use crate::i18n::{num, tr};
 use crate::pages::{air, bearing, climb, distance, span, Kind, Switch, Tile, Widget, POWER_BUTTONS};
 use crate::paint::{
-    arc, bar, display, ease, fit, fitted, font, glow_arc, icon, left_of, level_col, lines, outline, plate, remembered, sparkline, star, steady, swell, text_in, track, MIN_TEXT,
+    arc, bar, cut, display, ease, fit, fitted, font, glow_arc, icon, left_of, level_col, lines, outline, plate, remembered, sparkline, star, steady, swell, text_in, track, MIN_TEXT,
 };
 use crate::model::Paint;
 use crate::readings::{heartbeat, Data, Hitches, Lamp, Stat};
@@ -1094,7 +1094,8 @@ fn log(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
         let y = body.top() + k as f32 * row + row / 2.0;
         p.text(pos2(body.left(), y), Align2::LEFT_CENTER, &e.ago, font(size), th.primary);
         let col = if e.notice { th.accent } else { th.text };
-        text_in(p, pos2(body.left() + ago_w, y), Align2::LEFT_CENTER, &e.text, size, body.width() - ago_w, font, col);
+        let w = body.width() - ago_w;
+        text_in(p, pos2(body.left() + ago_w, y), Align2::LEFT_CENTER, &cut(p, &e.text, size, w, font), size, w, font, col);
     }
 }
 

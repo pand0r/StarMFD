@@ -360,6 +360,16 @@ impl App {
             }
             caption(ui, th, tr("Sounds when you have no helmet on where there is no air. A tablet or browser stays silent until you have tapped the page once."));
         });
+        head(ui, th, tr("The LOG page shows"));
+        Self::halves(ui, |c| {
+            for (i, kind) in stats::KINDS.iter().enumerate() {
+                let ui = if i < stats::KINDS.len() / 2 { &mut c[0] } else { c.last_mut().expect("at least one") };
+                let mut on = self.log_off & 1 << i == 0;
+                if toggle(ui, th, &mut on, tr(kind), None) {
+                    self.log_off ^= 1 << i;
+                }
+            }
+        });
     }
 
     fn game_area(&mut self, ui: &mut Ui, th: &Theme) {
