@@ -412,6 +412,13 @@ fn german(en: &str) -> Option<&'static str> {
             "hängt den Helm an die Rüstung; Kachel gedrückt halten nimmt ihn in die Hand. Ohne den Schalter kommt er immer in die Hand. Cloud Imperium hat nicht gesagt, ob Programme Tasten drücken dürfen."
         }
         "Press the keys …" => "Tasten drücken …",
+        "Scanner" => "Scanner",
+        "Full screen" => "Vollbild",
+        "Reads the signature off the game's picture while the ship is in scan mode, three times a second, with Windows' text recognition, and shows on the SCAN page what it is once several looks agree. Only signatures the catalogue knows are read. Light costs next to nothing, but a game in full screen may give it only black. Full screen reads that too and may cost a few frames while scanning. Cloud Imperium has not said whether programs may read the picture." => {
+            "Liest die Signatur vom Bild des Spiels ab, solange das Schiff im Scan-Modus ist, dreimal pro Sekunde, mit der Texterkennung von Windows, und zeigt sie auf der SCAN-Seite, sobald mehrere Blicke übereinstimmen. Gelesen werden nur Signaturen, die der Katalog kennt. Leicht kostet so gut wie nichts, bekommt von einem Spiel im Vollbild aber vielleicht nur Schwarz. Vollbild liest auch das und kann beim Scannen ein paar Bilder kosten. Cloud Imperium hat nicht gesagt, ob Programme das Bild lesen dürfen."
+        }
+        "Gets no picture of the game: choose Full screen" => "Bekommt kein Bild vom Spiel: Vollbild wählen",
+        "Windows has no text recognition for your languages. Add one in its language settings." => "Windows hat für deine Sprachen keine Texterkennung. Füge in seinen Spracheinstellungen eine hinzu.",
         "The key as you have it in the game. Press the button to change it, Esc keeps the old one." => "Die Taste, wie du sie im Spiel hast. Zum Ändern auf den Knopf drücken, Esc behält die alte.",
         "Removed" => "Entfernt",
         "Add to favourites" => "Zu Favoriten hinzufügen",
@@ -580,6 +587,9 @@ fn german(en: &str) -> Option<&'static str> {
         "possible" => "möglich",
         "unusual number" => "seltene Anzahl",
         "No known signature" => "Keine bekannte Signatur",
+        "Last scanned" => "Zuletzt gescannt",
+        "Type a number" => "Zahl eintippen",
+        "Hide the keys" => "Tasten ausblenden",
         "Ships and some other things have none of their own. The closest are:" => "Schiffe und manches andere haben keine feste. Am nächsten liegen:",
         "Hand mining" => "Handabbau",
         "Vehicle mining" => "Fahrzeugabbau",

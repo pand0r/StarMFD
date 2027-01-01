@@ -19,8 +19,9 @@ pub const TEXTS: &str = "Data\\Localization\\english\\global.ini";
 pub const DATABASE: &str = "Data\\Game2.dcb";
 
 /// Raise it when the catalogue comes out differently, so a kept one is built again.
-/// Also when the player is to be asked anew: 8 is for the models of the ships (`gamemodel.rs`).
-const FORMAT: u32 = 8;
+/// Also when the player is to be asked anew: 8 is for the models of the ships (`gamemodel.rs`), 9 for the digits
+/// of the game's typefaces (`fonts.rs`), which are made with the catalogue.
+const FORMAT: u32 = 9;
 
 pub fn broken() -> String {
     tr("Data.p4k is not laid out as expected").into()
@@ -1356,12 +1357,20 @@ pub fn kept(kept: &Path, stamp: &str) -> Option<(String, bool)> {
 /// player's word (`Host::allow`).
 pub fn make(game: &Path, kept: &Path) -> Result<String, String> {
     let stamp = stamp(game).ok_or_else(|| tr("No game found").to_string())?;
-    let archive = Archive::open(&game.join("Data.p4k"), |n| [TEXTS, DATABASE].iter().any(|w| n.eq_ignore_ascii_case(w.as_bytes())))?;
+    let archive = Archive::open(&game.join("Data.p4k"), |n| [TEXTS, DATABASE, crate::fonts::LIBRARY].iter().any(|w| n.eq_ignore_ascii_case(w.as_bytes())))?;
     let words = texts(&archive.get(TEXTS)?);
     let text = catalogue(&Db::read(archive.get(DATABASE)?)?, &words, &stamp)?;
     // it may fail: without the file the next start only takes longer
     let _ = keep(kept, text.as_bytes());
+    // the digits of the game's typefaces, for the reader of the scanner's number; without them Windows reads
+    let digits = archive.get(crate::fonts::LIBRARY).map(|library| crate::fonts::patterns(&library)).unwrap_or_default();
+    let _ = keep(&digits_beside(kept), &digits);
     Ok(text)
+}
+
+/// Where the digit patterns made with a catalogue are kept.
+pub fn digits_beside(catalogue: &Path) -> std::path::PathBuf {
+    catalogue.with_extension("digits")
 }
 
 /// Writes a file of ours. In one step, or half a file would count as whole.

@@ -290,6 +290,8 @@ struct Host {
     track: Arc<AtomicBool>,
     /// The game's key for the helmet, as the player has it there.
     helmet_keys: Vec<u16>,
+    /// How the scanner's number is read off the game's picture (`screen::MODE`); off until the player says so.
+    scan_read: u8,
     demo: bool,
     /// Server mode: no MFDs on the PC, it only connects the iPad with the game.
     headless: bool,
@@ -495,6 +497,7 @@ impl Host {
             group,
             track: Arc::new(AtomicBool::new(!prefs.no_tracker)),
             helmet_keys: keys::from_text(&get("helmet_keys").unwrap_or_default()),
+            scan_read: get("scan_read").and_then(|m| m.parse().ok()).filter(|m| *m <= crate::screen::FULL).unwrap_or(crate::screen::OFF),
             demo: opts.demo || get("demo").as_deref() == Some("1"),
             headless,
             check_updates,
@@ -618,11 +621,14 @@ impl Host {
                 None => Made::Failed(tr("No game found").into()),
                 Some((stamp, game)) => {
                     let file = folder.join(format!("catalogue-{}.tsv", gamelog::channel(&game)));
-                    match crate::gamedata::kept(&file, &stamp) {
+                    let made = match crate::gamedata::kept(&file, &stamp) {
                         Some((text, true)) => Made::Catalogue(text),
                         _ if allowed => crate::gamedata::make(&game, &file).map_or_else(Made::Failed, Made::Catalogue),
                         old => Made::Ask(Ask::new(stamp, game, file.exists(), old.is_some()), old.map(|o| o.0)),
-                    }
+                    };
+                    // the digits made with it, for the reader of the scanner's number
+                    crate::screen::set_patterns(&std::fs::read(crate::gamedata::digits_beside(&file)).unwrap_or_default());
+                    made
                 }
             };
             let _ = tx.send(made);
@@ -1121,6 +1127,7 @@ impl eframe::App for App {
             storage.set_string("refused", h.refused.clone());
             storage.set_string("ships", flag(h.ships));
             storage.set_string("helmet_keys", keys::to_text(&h.helmet_keys));
+            storage.set_string("scan_read", h.scan_read.to_string());
             let real = h.real(Collection::to_text);
             let shelf = h.shelf.iter().map(|(g, s)| (g, s.blueprints.to_text(), &s.passphrase));
             let all: Vec<_> = shelf.chain([(&h.group, real, &h.passphrase)]).collect();
@@ -1169,6 +1176,7 @@ impl eframe::App for App {
             // a wrong passphrase is an answer too: the start page names it, the steps are not needed for it
             self.host.met |= !self.host.demo && matches!(self.session.status(), ConnectionStatus::Connected | ConnectionStatus::Unauthenticated);
             *keys::HELMET.lock().unwrap() = self.deck.helmet_key.then(|| self.host.helmet_keys.clone());
+            crate::screen::MODE.store(self.host.scan_read, Ordering::Relaxed);
             // what the game's log says the player received
             self.host.track.store(!self.no_tracker, Ordering::Relaxed);
             if !self.no_tracker {
@@ -1641,6 +1649,25 @@ impl App {
         let fs = &th.word(tr(if self.fullscreen { "Window" } else { "Fullscreen" }));
         if !self.host.headless && bar_button(ui, self.skin, th, fs, display(self.skin.type_size() - 1.0), false).clicked() {
             self.fullscreen = !self.fullscreen;
+        }
+        // debug builds started with `SCAN_OUT`: keeps the game's picture and all the game tells, for tuning the reader
+        // not in the demo: no reader looks at a game there
+        if crate::screen::samples() && !self.host.demo {
+            let kept = crate::screen::SAMPLES.load(Ordering::Relaxed);
+            if bar_button(ui, self.skin, th, &format!("{} {kept}", th.word("Sample")), display(self.skin.type_size() - 1.0), false).clicked() {
+                let (frame, stats) = (self.session.frame(), self.session.stats());
+                let ship = frame.as_ref().and_then(|f| pages::veh(f).map(|v| format!("{} | {} | {}", v.name, v.class_name, v.manufacturer)));
+                let about = format!(
+                    "StarMFD {}\nship (name | class | maker): {}\nsituation: {:?}, pages {:?}\nsignature told: {:?}, last scans {:?}\n\nthe whole frame of the telemetry:\n{frame:#?}",
+                    env!("CARGO_PKG_VERSION"),
+                    ship.unwrap_or_default(),
+                    crate::context::context(frame.as_ref()),
+                    crate::context::pages(frame.as_ref()),
+                    stats.signature,
+                    stats.scans,
+                );
+                *crate::screen::SAMPLE.lock().unwrap() = Some(about);
+            }
         }
         let label = match self.host.updater.state() {
             update::State::Available(v, _) => Some((format!("{} v{v}", th.word("Update")), String::new())),

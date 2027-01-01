@@ -1,7 +1,7 @@
 //! Link to the game (via the SDK client) or to the demo simulator, behind one interface.
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -97,7 +97,9 @@ impl Session {
             senders,
         );
         let channel = game.as_deref().map(gamelog::channel).unwrap_or_default();
-        Self::new(rt, rx, None, Some(task), None, gamelog::follow(rt, game, since, track), channel)
+        let scanning = Arc::new(AtomicBool::new(false));
+        let read = crate::screen::follow(Arc::clone(&scanning));
+        Self::new(rt, rx, None, Some(task), None, gamelog::follow(rt, game, since, track), (scanning, read), channel)
     }
 
     pub fn demo(rt: &Handle, sim: Arc<Mutex<Sim>>) -> Self {
@@ -132,9 +134,12 @@ impl Session {
                 senders.frames.send_replace(Some(frame));
             }
         });
-        Self::new(rt, rx, Some(sim), None, Some(handle), Log { helmet, finds: watch::channel(Vec::new()).1 }, String::new())
+        // the demo has no picture of the game to read
+        let read = (Arc::default(), watch::channel(None).1);
+        Self::new(rt, rx, Some(sim), None, Some(handle), Log { helmet, finds: watch::channel(Vec::new()).1 }, read, String::new())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new(
         rt: &Handle,
         rx: Receivers,
@@ -142,6 +147,8 @@ impl Session {
         task: Option<stream::GameTask>,
         demo: Option<tokio::task::JoinHandle<()>>,
         log: Log,
+        // whether the ship is in scan mode, and the number read off its scanner meanwhile (`screen.rs`)
+        (scanning, read): (Arc<AtomicBool>, watch::Receiver<Option<u32>>),
         channel: String,
     ) -> Self {
         let (results_tx, results) = mpsc::channel();
@@ -167,10 +174,18 @@ impl Session {
                             tracker.received(bare(&find.name));
                         }
                     }
+                    // the same mode that brings the SCAN page to the front
+                    scanning.store(crate::context::pages(Some(f)).first() == Some(&pages::PageId::Scanning), Ordering::Relaxed);
+                    tracker.scanned(*read.borrow());
                     let mut s = tracker.absorb(f, start.elapsed().as_secs_f64()).clone();
                     s.contract = contract.borrow().current().and_then(|c| c.details.as_deref().cloned());
                     s.helmet = helmet.borrow().map(|h| h as i32);
+                    s.reads = crate::screen::MODE.load(Ordering::Relaxed) != crate::screen::OFF;
+                    s.sees = crate::screen::SEES.load(Ordering::Relaxed);
                     stats_tx.send_replace(s);
+                } else {
+                    // the game is gone: nothing to look at
+                    scanning.store(false, Ordering::Relaxed);
                 }
                 downed_tx.send_replace(low.is_some());
                 died_tx.send_replace(dead.is_some());

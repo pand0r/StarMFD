@@ -592,6 +592,20 @@ fn the_start_page_has_the_server_info_built_in() {
     assert_eq!(rig.app.panels.len(), 3);
 }
 
+/// While the game does not run, the start page hints at the server info's setting only where the setup is
+/// not done.
+#[test]
+fn a_finished_setup_gets_no_hint_at_the_server_info_while_the_game_is_away() {
+    let mut rig = Rig::dressed(vec2(1280.0, 676.0), SKINS[1], Scenario::OnFoot, "Aegis");
+    i18n::set_german(false);
+    rig.app.show_debug = true;
+    for (status, passphrase, met, hint) in [(away(), "", true, true), (away(), "secret", false, true), (away(), "secret", true, false), (ConnectionStatus::Unauthenticated, "secret", true, true)] {
+        rig.wait = Some(status);
+        (rig.app.host.passphrase, rig.app.host.met) = (passphrase.into(), met);
+        assert_eq!(shows(&mut rig, "No server info from the game"), hint, "{passphrase} {met}");
+    }
+}
+
 /// The setup comes by itself only while there is no passphrase or the game has never answered, and never
 /// once it answers. The server mode goes by the same rule.
 #[test]
@@ -683,6 +697,34 @@ fn the_scanner_reads_and_works() {
             look(&mut rig, "open");
             rig.step(vec![egui::Event::Text("1".into())]);
             look(&mut rig, "unknown");
+            // a number StarMFD read off the game's picture comes by itself, and the last ones stay below it
+            let shown = |rig: &mut Rig, what: &str| texts(&rig.step(vec![])).iter().any(|(_, t)| t.galley.text().eq_ignore_ascii_case(what));
+            rig.app.scan = Default::default();
+            (rig.stats.signature, rig.stats.scans) = (sum.parse().ok(), vec![sum.parse().unwrap(), 12000, 999]);
+            look(&mut rig, "read");
+            // where StarMFD reads the number itself the keys are away, and a button brings them out
+            let key = |rig: &mut Rig| texts(&rig.step(vec![])).iter().any(|(_, t)| t.galley.text() == "7");
+            rig.stats.reads = true;
+            look(&mut rig, "read, keys away");
+            // the reader sees a number and is not sure yet, then it is
+            (rig.stats.sees, rig.stats.signature) = (true, None);
+            look(&mut rig, "the reader is at it");
+            (rig.stats.sees, rig.stats.signature) = (true, sum.parse().ok());
+            look(&mut rig, "the reader is sure");
+            assert!(!key(&mut rig), "{}: the keys are still there", skin.id());
+            rig.app.scan.show_keys();
+            look(&mut rig, "read, keys out");
+            assert!(key(&mut rig), "{}: the keys do not come out", skin.id());
+            rig.stats.reads = false;
+            assert!(rig.app.scan.typed() == sum && shown(&mut rig, tr("Last scanned")), "{}: {sum} is not taken over", skin.id());
+            rig.tap("12000");
+            look(&mut rig, "one of the last");
+            assert_eq!(rig.app.scan.typed(), "12000", "{}: a tap shows it again", skin.id());
+            // nothing in sight any more: the list stays, on the closed page too
+            rig.stats.signature = None;
+            rig.app.scan = Default::default();
+            look(&mut rig, "closed, the last ones");
+            assert!(rig.app.scan.typed().is_empty() && shown(&mut rig, tr("Last scanned")) && shown(&mut rig, "12000"), "{}: the last ones are gone", skin.id());
         }
         bad
     });

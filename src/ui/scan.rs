@@ -1,6 +1,7 @@
 //! The SCAN page: the game's keys in one row, and below them a calculator that tells what a signature
 //! on the ship's scanner may be (`signature.rs`). The player types the number, here or on the PC's
-//! keyboard: the game tells no program what it scans.
+//! keyboard: the game tells no program what it scans. Where the player lets StarMFD read it off the game's
+//! picture (`screen.rs`, on the PC), it comes by itself, and the last ones stay below as a short list.
 
 use eframe::egui::Align2;
 
@@ -21,6 +22,10 @@ pub struct Scan {
     open: Option<Open>,
     /// Names in the catalogue; shared by all devices.
     pub pins: Vec<String>,
+    /// The number StarMFD read off the scanner when this page last looked; another one is taken over.
+    read: Option<u32>,
+    /// The keys for typing are out though StarMFD reads the number itself.
+    keys: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +48,10 @@ enum Open {
 enum Act {
     Show(Option<Tool>),
     Digit(char),
+    /// A number read off the scanner, or one of the last ones tapped.
+    Read(u32),
+    /// The keys for typing come out or go away.
+    Keys,
     Letter(char),
     Method(Option<&'static str>),
     Back,
@@ -63,7 +72,8 @@ struct Row {
     strong: bool,
     /// What it pins, and whether that is pinned.
     pin: Option<(&'static str, bool)>,
-    open: Open,
+    /// What a tap on it does.
+    tap: Act,
 }
 
 const KEYS: [&str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"];
@@ -79,6 +89,17 @@ impl Scan {
         Self { pins, tool: (!typed.is_empty()).then_some(Tool::Signature), typed, ..Default::default() }
     }
 
+    /// The number on display.
+    #[cfg(test)]
+    pub fn typed(&self) -> &str {
+        &self.typed
+    }
+
+    #[cfg(test)]
+    pub fn show_keys(&mut self) {
+        self.apply(&Act::Keys);
+    }
+
     pub fn signals(&self) -> Vec<Signal> {
         signals(catalogue())
     }
@@ -89,7 +110,9 @@ impl Scan {
         }
         match act {
             // the next scan is another number
-            Act::Show(tool) => *self = Self { tool: *tool, pins: std::mem::take(&mut self.pins), ..Default::default() },
+            Act::Show(tool) => *self = Self { tool: *tool, pins: std::mem::take(&mut self.pins), read: self.read, keys: self.keys, ..Default::default() },
+            Act::Read(n) => *self = Self { tool: Some(Tool::Signature), typed: n.to_string(), pins: std::mem::take(&mut self.pins), read: self.read, keys: self.keys, ..Default::default() },
+            Act::Keys => self.keys = !self.keys,
             // no signature begins with 0
             Act::Digit(d) if self.typed.len() < DIGITS && (*d != '0' || !self.typed.is_empty()) => self.typed.push(*d),
             Act::Letter(c) if self.typed.chars().count() < LETTERS => self.typed.push(*c),
@@ -226,7 +249,9 @@ impl App {
             self.page(ui, PageId::Scanning, th, frame, dim, now, room.height());
         }
         let w = (room.width() - gap) / 2.0;
-        let h = ((room.height() - 2.0 * (ROW_H + gap)) / tiles.len().div_ceil(2).max(1) as f32 - gap).clamp(72.0, 170.0);
+        let last = self.scans().len() as f32;
+        let last_h = if last > 0.0 { LINE_H + gap + last * (ROW_H + gap) } else { 0.0 };
+        let h = ((room.height() - 2.0 * (ROW_H + gap) - last_h) / tiles.len().div_ceil(2).max(1) as f32 - gap).clamp(72.0, 170.0);
         for pair in tiles.chunks(2) {
             let (row, _) = ui.allocate_exact_size(vec2(room.width(), h), Sense::hover());
             for (k, t) in pair.iter().enumerate() {
@@ -253,6 +278,34 @@ impl App {
             if tapped {
                 acts.push(Act::Show(Some(tool)));
             }
+        }
+        // below the buttons, so they stay where they are when a number comes in
+        self.scan_last(ui, th, &signals, acts);
+    }
+
+    /// The last numbers StarMFD read off the scanner, without the one on display.
+    fn scans(&self) -> Vec<u32> {
+        crate::stats::with(|s| s.scans.iter().copied().filter(|n| n.to_string() != self.scan.typed).collect())
+    }
+
+    /// Those numbers, each with what it is; a tap shows it again.
+    fn scan_last(&self, ui: &mut Ui, th: &Theme, signals: &[Signal], acts: &mut Vec<Act>) {
+        let last = self.scans();
+        if last.is_empty() {
+            return;
+        }
+        self.scan_line(ui, th, tr("Last scanned"), "");
+        for n in last {
+            let number = n.to_string();
+            let found = hits(signals, &number, &self.scan.pins);
+            let (title, sub) = match found.iter().filter(|h| h.sum == n).collect::<Vec<_>>()[..] {
+                [] => (tr("No known signature").to_string(), String::new()),
+                [h, ref more @ ..] => {
+                    let s = &signals[h.signal];
+                    (if more.is_empty() { title(s, h.n) } else { format!("{} + {}", title(s, h.n), more.len()) }, how(s))
+                }
+            };
+            self.scan_row(ui, th, &Row { title, sub, number, typed: 0, strong: false, pin: None, tap: Act::Read(n) }, acts);
         }
     }
 
@@ -302,6 +355,11 @@ impl App {
         const LEAST: f32 = 470.0;
         // an open search field on another MFD has the keyboard
         let mut acts = if self.searching || self.scan.signals().is_empty() { Vec::new() } else { self.scan.typed_keys(ui.ctx()) };
+        // a number StarMFD read off the scanner; the one before stays until then, also with nothing in sight
+        let read = crate::stats::with(|s| s.signature);
+        if let Some(n) = read.filter(|_| std::mem::replace(&mut self.scan.read, read) != read) {
+            self.scan.apply(&Act::Read(n));
+        }
         if self.scan.tool.is_none() {
             egui::ScrollArea::vertical().id_salt("scan_closed").show(ui, |ui| self.scan_closed(ui, th, frame, dim, now, room, &mut acts));
         } else if room.height() < LEAST {
@@ -358,27 +416,66 @@ impl App {
 
         // beside each other, or on a narrow panel the list between number and keys
         let rest = room.with_min_y(y);
+        // where StarMFD reads the number itself the keys are away, and a button brings them out (the user's
+        // wish on 2027-01-01): the number across the top and the list below it, and from there to the usual places
+        let reads = crate::stats::with(|s| s.reads);
+        let out = if reads { ui.ctx().animate_bool_with_time(ui.scope_id().with("keys"), self.scan.keys, 0.25) } else { 1.0 };
+        let mix = |a: Rect, b: Rect| Rect::from_min_max(a.min + (b.min - a.min) * out, a.max + (b.max - a.max) * out);
+        let strip = rest.with_max_y(y + 58.0);
         let (show, keys, list) = if narrow {
-            let keys_h = (rest.height() * 0.42).clamp(150.0, 230.0);
-            let show = rest.with_max_y(y + 58.0);
-            let keys = rest.with_min_y(rest.bottom() - keys_h);
-            (show, keys, Rect::from_min_max(pos2(rest.left(), show.bottom() + gap), pos2(rest.right(), keys.top() - gap)))
+            let keys = rest.with_min_y(rest.bottom() - (rest.height() * 0.42).clamp(150.0, 230.0) * out);
+            (strip, keys, Rect::from_min_max(pos2(rest.left(), strip.bottom() + gap), pos2(rest.right(), keys.top() - gap * out)))
         } else {
             let w = (rest.width() * 0.43).min(330.0);
             let show = Rect::from_min_size(rest.min, vec2(w, 84.0));
-            (show, Rect::from_min_max(pos2(rest.left(), show.bottom() + gap), pos2(show.right(), rest.bottom())), rest.with_min_x(show.right() + gap))
+            let keys = Rect::from_min_max(pos2(rest.left(), show.bottom() + gap), pos2(show.right(), rest.bottom()));
+            (mix(strip, show), mix(keys.with_min_y(keys.bottom()), keys), mix(rest.with_min_y(strip.bottom() + gap), rest.with_min_x(show.right() + gap)))
         };
         let (show, close) = show.split_left_right_at_x(show.right() - 52.0);
         let show = show.with_max_x(show.right() - gap);
         self.scan_close(ui, th, close, acts);
+        let show = if reads {
+            let (show, button) = show.split_left_right_at_x(show.right() - 52.0);
+            let label = tr(if self.scan.keys { "Hide the keys" } else { "Type a number" });
+            let (tapped, ink) = self.scan_plate(ui, th, button, ui.scope_id().with("keys"), self.scan.keys, label);
+            // a block of keys, our own sign for it
+            for k in 0..9 {
+                ui.painter().circle_filled(button.center() + vec2((k % 3) as f32 - 1.0, (k / 3) as f32 - 1.0) * 8.0, 2.2, ink);
+            }
+            if tapped {
+                acts.push(Act::Keys);
+            }
+            show.with_max_x(show.right() - gap)
+        } else {
+            show
+        };
         let mut card = TileView::card(show, ui.scope_id().with("typed"), tr("Signature").into(), if typed.is_empty() { "–".into() } else { typed.into() }, false, false);
         // a figure like those of the instruments, not a name
         card.card = false;
         self.skin.tile(ui.painter(), &card, &data, th);
+        // what the reader is at (the user's wish on 2027-01-01): a stroke runs along the number while it sees one
+        // and is not sure of it yet; once it is, the frame flashes and the stroke stays, as long as it is in sight
+        let (sees, told) = crate::stats::with(|s| (s.sees, s.signature.is_some()));
+        if reads {
+            let p = ui.painter();
+            let (left, right, y) = (show.left() + 6.0, show.right() - 6.0, show.bottom() - 4.0);
+            let sure = ui.ctx().animate_bool_with_time(ui.scope_id().with("told"), told, 0.5);
+            if sees && !told {
+                let x = left + (now * 1.2).fract() as f32 * (right - left - 40.0);
+                p.hline(x..=x + 40.0, y, Stroke::new(3.0, th.accent));
+                ui.ctx().request_repaint();
+            }
+            if sure > 0.0 {
+                let flash = (sure * std::f32::consts::PI).sin().clamp(0.0, 1.0);
+                p.rect_stroke(show.shrink(1.0), 4.0, Stroke::new(1.0 + 3.0 * flash, th.accent.gamma_multiply(flash)), egui::StrokeKind::Inside);
+                p.hline(left..=left + (right - left) * sure, y, Stroke::new(3.0, th.accent));
+            }
+        }
         let key = (keys.size() + vec2(gap, gap)) / vec2(3.0, 4.0) - vec2(gap, gap);
         // never taller than wide
         let key = vec2(key.x, key.y.min(key.x));
-        for (k, text) in KEYS.into_iter().enumerate() {
+        // not while they are away, nor as slivers on their way
+        for (k, text) in KEYS.into_iter().enumerate().filter(|_| key.y >= 14.0) {
             let r = Rect::from_min_size(keys.min + vec2((k % 3) as f32, (k / 3) as f32) * (key + vec2(gap, gap)), key);
             let (label, act) = match text {
                 "C" => (tr("Clear"), Act::Clear),
@@ -483,7 +580,7 @@ impl App {
                         typed: 0,
                         strong: false,
                         pin: Some((m.name, self.scan.pins.iter().any(|p| p == m.name))),
-                        open: Open::One(m.name),
+                        tap: Act::Open(Open::One(m.name)),
                     };
                     self.scan_row_in(ui, th, Rect::from_min_size(r.min + vec2(k as f32 * (w + gap), 0.0), vec2(w, ROW_H)), &row, acts);
                 }
@@ -502,15 +599,17 @@ impl App {
             // several names fill the line, and wherever they are any number is as good as another
             let odd = if h.usual || s.names.len() > 1 { String::new() } else { format!(" · {}", tr("unusual number")) };
             let strong = number == typed;
-            Row { title: title(s, h.n), sub: how(s) + &odd, typed: if strong || !number.starts_with(typed) { 0 } else { typed.len() }, strong, number, pin: if let [one] = s.names[..] { Some((one, h.pinned)) } else { None }, open: open(s) }
+            Row { title: title(s, h.n), sub: how(s) + &odd, typed: if strong || !number.starts_with(typed) { 0 } else { typed.len() }, strong, number, pin: if let [one] = s.names[..] { Some((one, h.pinned)) } else { None }, tap: Act::Open(open(s)) }
         };
         if typed.is_empty() {
+            // before the long list
+            self.scan_last(ui, th, signals, acts);
             self.scan_line(ui, th, tr("Type a number or pin a material"), "");
             let mut all: Vec<(&'static str, &Signal)> = signals.iter().flat_map(|s| s.names.iter().map(move |n| (*n, s))).collect();
             all.sort_by_cached_key(|x| tr(x.0));
             for (n, s) in all {
                 let sub = tr(if s.method.is_empty() { "Salvage" } else { s.method }).into();
-                self.scan_row(ui, th, &Row { title: tr(n).into(), sub, number: s.one.to_string(), typed: 0, strong: false, pin: Some((n, pinned(n))), open: Open::One(n) }, acts);
+                self.scan_row(ui, th, &Row { title: tr(n).into(), sub, number: s.one.to_string(), typed: 0, strong: false, pin: Some((n, pinned(n))), tap: Act::Open(Open::One(n)) }, acts);
             }
             return;
         }
@@ -518,6 +617,7 @@ impl App {
             self.scan_line(ui, th, tr("No known signature"), "");
             self.scan_note(ui, th, tr("Ships and some other things have none of their own. The closest are:"));
             nearest(signals, typed).iter().for_each(|h| self.scan_row(ui, th, &row(h), acts));
+            self.scan_last(ui, th, signals, acts);
             return;
         }
         let exact = found[0].sum.to_string() == typed;
@@ -527,6 +627,7 @@ impl App {
             (false, n) => self.scan_line(ui, th, tr("May become"), &format!("{n} {}", tr("possible"))),
         }
         found.iter().for_each(|h| self.scan_row(ui, th, &row(h), acts));
+        self.scan_last(ui, th, signals, acts);
         if let ([h], true) = (found, exact) {
             if let [one] = signals[h.signal].names[..] {
                 self.scan_places(ui, th, data, f, Some(one), acts);
@@ -596,7 +697,7 @@ impl App {
                 self.scan_line(ui, th, tr("They read the same"), "");
                 for n in &s.names {
                     let pinned = self.scan.pins.iter().any(|p| p == n);
-                    self.scan_row(ui, th, &Row { title: tr(n).into(), sub: tr(s.method).into(), number: s.one.to_string(), typed: 0, strong: false, pin: Some((n, pinned)), open: Open::One(n) }, acts);
+                    self.scan_row(ui, th, &Row { title: tr(n).into(), sub: tr(s.method).into(), number: s.one.to_string(), typed: 0, strong: false, pin: Some((n, pinned)), tap: Act::Open(Open::One(n)) }, acts);
                 }
             }
         }
@@ -669,7 +770,7 @@ impl App {
             }
         }
         if tapped && !pinned {
-            acts.push(Act::Open(row.open.clone()));
+            acts.push(row.tap.clone());
         }
     }
 }
@@ -754,6 +855,20 @@ mod tests {
         s.apply(&Act::Letter('c'));
         s.apply(&Act::Digit('4'));
         assert_eq!((s.tool, s.typed.as_str()), (Some(Tool::Signature), "4"));
+    }
+
+    #[test]
+    fn a_number_read_off_the_scanner_opens_it() {
+        let mut s = Scan { tool: Some(Tool::Finder), typed: "cop".into(), open: Some(Open::One("Copper")), pins: vec!["Gold".into()], read: Some(12300), ..Default::default() };
+        s.apply(&Act::Read(12300));
+        assert_eq!((s.tool, s.typed.as_str(), &s.open), (Some(Tool::Signature), "12300", &None));
+        assert_eq!((s.pins.as_slice(), s.read), (&["Gold".to_string()][..], Some(12300)), "pins stay, and what was read is not read anew");
+        // typing goes on from it, and closing does not bring it back
+        s.apply(&Act::Back);
+        assert_eq!(s.typed, "1230");
+        s.apply(&Act::Keys);
+        s.apply(&Act::Show(None));
+        assert_eq!((s.tool, s.read, s.keys), (None, Some(12300), true), "the keys stay out until they are put away");
     }
 
     #[test]

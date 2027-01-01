@@ -81,7 +81,22 @@ pub struct Stats {
     /// Unset while the log has not told.
     #[prost(enumeration = "Helmet", optional, tag = "13")]
     pub helmet: Option<i32>,
+    /// The number on the ship's scanner, while StarMFD reads one off the game's picture (`screen.rs`).
+    #[prost(uint32, optional, tag = "14")]
+    pub signature: Option<u32>,
+    /// The last numbers read there, the newest first, at most `SCANS`.
+    #[prost(uint32, repeated, tag = "15")]
+    pub scans: Vec<u32>,
+    /// StarMFD reads that number itself (⚙ › Game & channel): the SCAN page keeps its keys for typing away.
+    #[prost(bool, tag = "16")]
+    pub reads: bool,
+    /// It sees a number there now, whether it can tell it yet or not.
+    #[prost(bool, tag = "17")]
+    pub sees: bool,
 }
+
+/// So many of the last scans are kept.
+pub const SCANS: usize = 5;
 
 impl Stats {
     /// Puts the kept contract details into a frame that carries only the contract's revision.
@@ -198,6 +213,17 @@ mod tracker {
         /// A blueprint the game's log named just now.
         pub fn received(&mut self, blueprint: &str) {
             self.log("BLUEPRINT", blueprint, true);
+        }
+
+        /// What is on the ship's scanner now. A number seen before moves to the front.
+        pub fn scanned(&mut self, read: Option<u32>) {
+            let s = &mut self.stats;
+            s.signature = read;
+            if let Some(n) = read.filter(|n| s.scans.first() != Some(n)) {
+                s.scans.retain(|old| *old != n);
+                s.scans.insert(0, n);
+                s.scans.truncate(super::SCANS);
+            }
         }
 
         /// Takes in one frame; `t` is the time it arrived, in seconds.
@@ -327,6 +353,23 @@ mod tracker {
             // the main menu is not time in the game
             let s = tr.absorb(&Frame::default(), 61.0).clone();
             assert_eq!(tr.absorb(&f, 62.0).in_game_s, s.in_game_s);
+        }
+
+        #[test]
+        fn the_last_scans_are_kept_the_newest_first() {
+            let mut tr = Tracker::default();
+            let mut after = |read| {
+                tr.scanned(read);
+                (tr.stats.signature, tr.stats.scans.clone())
+            };
+            assert_eq!(after(None), (None, vec![]));
+            assert_eq!(after(Some(4100)), (Some(4100), vec![4100]));
+            assert_eq!(after(Some(4100)), (Some(4100), vec![4100]), "still in sight");
+            assert_eq!(after(None), (None, vec![4100]), "it stays");
+            assert_eq!(after(Some(2000)).1, [2000, 4100]);
+            assert_eq!(after(Some(4100)).1, [4100, 2000], "seen again: to the front, not twice");
+            (1..=6).for_each(|n| drop(after(Some(n))));
+            assert_eq!(after(None).1, [6, 5, 4, 3, 2]);
         }
 
         #[test]

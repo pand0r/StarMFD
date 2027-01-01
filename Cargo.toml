@@ -20,6 +20,11 @@ sc-telemetry-proto = { git = "https://github.com/cig-oss/starcitizen-sdk", tag =
 self_update = { version = "1.4", default-features = false, features = ["ureq", "rustls", "github", "archive-zip", "compression-zip-deflate", "checksums"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "time", "sync", "macros", "net"] }
 
+# The picture of a game in full screen and Windows' text recognition, for the scanner's number (`screen.rs`).
+# egui and wgpu bring this crate anyway.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Foundation", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
+
 # The web client (iPad), built with trunk; it gets its data from the desktop app.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ewebsock = "0.8"

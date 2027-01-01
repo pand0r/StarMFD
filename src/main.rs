@@ -10,6 +10,8 @@ mod demo;
 #[cfg(not(target_arch = "wasm32"))]
 mod focus;
 #[cfg(not(target_arch = "wasm32"))]
+mod fonts;
+#[cfg(not(target_arch = "wasm32"))]
 mod gamedata;
 #[cfg(not(target_arch = "wasm32"))]
 mod gamelog;
@@ -31,6 +33,8 @@ mod profile;
 mod readings;
 #[cfg(target_arch = "wasm32")]
 mod remote;
+#[cfg(not(target_arch = "wasm32"))]
+mod screen;
 mod signature;
 mod skin;
 mod sound;
