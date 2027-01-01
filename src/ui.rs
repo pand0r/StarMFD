@@ -2018,16 +2018,18 @@ fn painted(ui: &Ui) -> usize {
 /// Height of the faded edge of a page that scrolls.
 const FADE: f32 = 32.0;
 
-/// Hint that a page scrolls: the cut-off edge fades into the background under a chevron.
+/// Hint that a page scrolls: the cut-off edge fades into the background under a chevron. It comes and goes
+/// softly (the user's wish on 2027-01-01).
 fn scroll_hint<T>(p: &egui::Painter, r: Rect, th: &Theme, out: &egui::scroll_area::ScrollAreaOutput<T>) {
     let above = out.state.clamped_offset().y;
     let below = out.content_size.y - out.inner_rect.height() - above;
     for (on, edge, dir) in [(above > 1.0, r.top(), 1.0), (below > 1.0, r.bottom(), -1.0)] {
-        if !on {
+        let t = p.ctx().animate_bool_with_time(out.id.with(("hint", dir > 0.0)), on, 0.2);
+        if t == 0.0 {
             continue;
         }
         let mut mesh = egui::Mesh::default();
-        for (y, col) in [(edge, th.bg), (edge + dir * FADE, Color32::TRANSPARENT)] {
+        for (y, col) in [(edge, th.bg.gamma_multiply(t)), (edge + dir * FADE, Color32::TRANSPARENT)] {
             mesh.colored_vertex(pos2(r.left(), y), col);
             mesh.colored_vertex(pos2(r.right(), y), col);
         }
@@ -2037,7 +2039,7 @@ fn scroll_hint<T>(p: &egui::Painter, r: Rect, th: &Theme, out: &egui::scroll_are
         // points to where the rest is
         let c = pos2(r.center().x, edge + dir * 10.0);
         let arrow = vec![c + vec2(-10.0, dir * 4.0), c - vec2(0.0, dir * 4.0), c + vec2(10.0, dir * 4.0)];
-        p.add(Shape::line(arrow, Stroke::new(2.0, th.accent)));
+        p.add(Shape::line(arrow, Stroke::new(2.0, th.accent.gamma_multiply(t))));
     }
 }
 
