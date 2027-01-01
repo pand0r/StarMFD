@@ -1834,7 +1834,7 @@ impl App {
         let paused = frame.and_then(|f| f.game.as_ref()).is_some_and(|g| g.menu_open);
         let dim = stale || paused || frame.is_none();
         let mut start_demo = false;
-        let mut change = None;
+        let (mut change, mut to) = (None, None);
         let lookup = [PageId::Blueprints, PageId::Mission].iter().position(|p| *p == page);
         let mut nav = lookup.map(|k| std::mem::take(&mut self.panels[i].browse[k])).unwrap_or_default();
         ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
@@ -1848,7 +1848,7 @@ impl App {
             } else {
                 let out = egui::ScrollArea::vertical().id_salt(("scroll", i, lookup, nav.key())).show(ui, |ui| {
                     if lookup.is_none() {
-                        self.page(ui, page, th, frame, dim, now, body.height());
+                        to = self.page(ui, page, th, frame, dim, now, body.height());
                         return;
                     }
                     if page == PageId::Mission && nav.at_start() && frame.is_some_and(|f| pages::contract(f).is_some()) {
@@ -1865,6 +1865,9 @@ impl App {
         if let Some(k) = lookup {
             self.panels[i].browse[k] = nav;
         }
+        if let Some(to) = to.filter(|p| pages.contains(p)) {
+            self.panels[i].chosen.insert(key, to);
+        }
         match change {
             Some(Change::Own(blueprint, on)) => self.mark_blueprint(blueprint, on),
             Some(Change::Plan(blueprint, count)) => self.plan_blueprint(blueprint, count),
@@ -1880,8 +1883,9 @@ impl App {
     }
 
     /// The page's tiles: `Deck` takes the input and says what each one shows, the skin arranges and paints.
+    /// Returns the page a tile led to.
     #[allow(clippy::too_many_arguments)]
-    fn page(&self, ui: &mut Ui, id: PageId, th: &Theme, frame: Option<&Frame>, dim: bool, now: f64, avail_h: f32) {
+    fn page(&self, ui: &mut Ui, id: PageId, th: &Theme, frame: Option<&Frame>, dim: bool, now: f64, avail_h: f32) -> Option<PageId> {
         let empty = Frame::default();
         let f = frame.unwrap_or(&empty);
         let tiles = self.deck.tiles(&self.session, id, f, self.skin.power_panel());
@@ -1898,7 +1902,7 @@ impl App {
             } else {
                 ui.label(egui::RichText::new(tr("No data")).color(th.text));
             }
-            return;
+            return None;
         }
         let favs = self.deck.starred(&tiles);
         let plan = self.skin.layout(Page { id, tiles, favs, room: vec2(ui.available_width(), avail_h) }, th);
@@ -1922,12 +1926,18 @@ impl App {
         for r in &plan.heroes {
             self.skin.hero(ui.painter(), id, r.translate(at), &data, th);
         }
+        let mut to = None;
         for (t, r) in &plan.tiles {
             let r = r.translate(at);
             let unit = plan.unit.unwrap_or(r.height());
             let view = self.deck.view(&self.session, ui, t, r, unit, self.skin.power_zones(t, r, unit), f, now);
             self.skin.tile(ui.painter(), &view, &data, th);
+            // requested by the user on 2027-01-01
+            if matches!(t.kind, pages::Kind::Widget(pages::Widget::Mission)) && ctx.read_response(view.id).is_some_and(|r| r.clicked()) && !self.deck.flicked(now) {
+                to = Some(PageId::Mission);
+            }
         }
+        to
     }
 
     /// Server mode: instead of the MFDs only what it takes to connect the iPad, and the game setup while offline.

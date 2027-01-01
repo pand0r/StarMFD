@@ -353,7 +353,7 @@ impl Skin for Console {
         let r = t.rect;
         match t.look {
             Look::Instrument(Widget::Warnings) => lamps(p, r, d),
-            Look::Instrument(Widget::Mission) => mission_card(p, r, d, th),
+            Look::Instrument(Widget::Mission) => mission_card(p, t, d, th),
             Look::Instrument(Widget::Quantum) => quantum(p, t, d, th),
             Look::Instrument(w) => {
                 // its charts are made for a dark screen in the maker's light
@@ -1392,9 +1392,12 @@ fn contract(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     }
 }
 
-fn mission_card(p: &Painter, r: Rect, d: &Data, th: &Theme) {
+fn mission_card(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
+    let r = t.rect;
     let Some(c) = d.contract() else { return };
-    let w = glass(p, r.shrink(4.0), 8.0).shrink2(vec2(12.0, 5.0));
+    let w = glass(p, r.shrink(4.0), 8.0);
+    p.rect_filled(w, 6.0, th.accent.gamma_multiply(t.felt()));
+    let w = w.shrink2(vec2(12.0, 5.0));
     let right = (w.width() * 0.28).min(140.0);
     let (y1, y2) = (w.top() + w.height() * 0.27, w.top() + w.height() * 0.75);
     let size = (w.height() * 0.42).min(23.0);

@@ -402,7 +402,7 @@ impl Skin for Manual {
         let r = t.rect;
         match t.look {
             Look::Instrument(Widget::Warnings) => lamps(p, r, d, th),
-            Look::Instrument(Widget::Mission) => mission_card(p, r, d, th),
+            Look::Instrument(Widget::Mission) => mission_card(p, t, d, th),
             Look::Instrument(Widget::Quantum) => quantum(p, t, d, th),
             Look::Instrument(w) => {
                 p.rect_filled(r, 0.0, th.panel);
@@ -1385,9 +1385,10 @@ fn order(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     }
 }
 
-fn mission_card(p: &Painter, r: Rect, d: &Data, th: &Theme) {
+fn mission_card(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
+    let r = t.rect;
     let Some(c) = d.contract() else { return };
-    p.rect_filled(r, 0.0, th.panel);
+    p.rect_filled(r, 0.0, th.panel.lerp_to_gamma(th.primary, t.felt()));
     let inner = r.shrink2(vec2(13.0, 6.0));
     let right = (inner.width() * 0.26).min(130.0);
     let k = (r.height() / 74.0).clamp(0.85, 1.25);

@@ -227,7 +227,7 @@ impl Skin for Glass {
     fn tile(&self, p: &Painter, t: &TileView, d: &Data, th: &Theme) {
         match t.look {
             Look::Instrument(Widget::Warnings) => lamps(p, t.rect, d, th),
-            Look::Instrument(Widget::Mission) => mission_card(p, t.rect, d, th),
+            Look::Instrument(Widget::Mission) => mission_card(p, t, d, th),
             Look::Instrument(Widget::Quantum) => {
                 frame(p, t, th);
                 quantum(p, t, d, th);
@@ -877,9 +877,10 @@ fn contract(p: &Painter, r: Rect, d: &Data, th: &Theme) {
 }
 
 /// The tracked contract in short, on the page of the player on foot.
-fn mission_card(p: &Painter, r: Rect, d: &Data, th: &Theme) {
+fn mission_card(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
+    let r = t.rect;
     let Some(c) = d.contract() else { return };
-    p.rect_filled(r, 8.0, th.bg.lerp_to_gamma(th.primary, 0.05));
+    p.rect_filled(r, 8.0, th.bg.lerp_to_gamma(th.primary, 0.05 + t.felt()));
     let r = r.shrink2(vec2(14.0, 10.0));
     let right = (r.width() * 0.3).min(130.0);
     let w = r.width() - right - 12.0;

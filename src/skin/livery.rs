@@ -287,7 +287,7 @@ impl Skin for Livery {
     fn tile(&self, p: &Painter, t: &TileView, d: &Data, th: &Theme) {
         match t.look {
             Look::Instrument(Widget::Warnings) => lamps(p, t.rect, d, th),
-            Look::Instrument(Widget::Mission) => mission_card(p, t.rect, d, th),
+            Look::Instrument(Widget::Mission) => mission_card(p, t, d, th),
             Look::Instrument(Widget::Quantum) => quantum(p, t, d, th),
             Look::Instrument(w) => {
                 p.rect_filled(t.rect, 0.0, th.panel);
@@ -828,9 +828,10 @@ fn contract(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     }
 }
 
-fn mission_card(p: &Painter, r: Rect, d: &Data, th: &Theme) {
+fn mission_card(p: &Painter, t: &TileView, d: &Data, th: &Theme) {
+    let r = t.rect;
     let Some(c) = d.contract() else { return };
-    p.rect_filled(r, 0.0, th.panel);
+    p.rect_filled(r, 0.0, th.panel.lerp_to_gamma(th.primary, t.felt()));
     let mut inner = r.shrink2(vec2(12.0, 6.0));
     if let Some((left, tone)) = c.time_left() {
         let time = Rect::from_min_max(pos2(r.right() - (r.width() * 0.26).min(170.0), r.top()), r.max);

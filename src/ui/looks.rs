@@ -546,6 +546,30 @@ fn looking_at_the_settings_sends_no_blueprints() {
     }
 }
 
+/// A tap on the contract on the SELF page opens the CONTRACT page in the same MFD, in every skin.
+#[test]
+fn a_tap_on_the_contract_opens_its_page() {
+    in_every_skin(|_, skin| {
+        let mut rig = Rig::dressed(vec2(632.0, 740.0), skin, Scenario::OnFoot, "Aegis");
+        rig.app.one_panel = true;
+        rig.settle();
+        rig.turn(0, PageId::SelfPage);
+        rig.settle();
+        let on = |rig: &Rig| *rig.app.panels[0].chosen.values().next().unwrap();
+        let at = rig.find("Cargo delivery to Everus Harbor");
+        rig.press(at, true);
+        assert_eq!(on(&rig), PageId::SelfPage, "only with the release");
+        rig.press(at, false);
+        assert_eq!(on(&rig), PageId::Mission, "{}", skin.id());
+        // there the same place leads nowhere
+        rig.settle();
+        rig.press(at, true);
+        rig.press(at, false);
+        assert_eq!(on(&rig), PageId::Mission);
+        vec![]
+    });
+}
+
 #[test]
 fn without_the_tracker_the_page_is_gone() {
     let mut rig = Rig::dressed(vec2(632.0, 740.0), SKINS[0], Scenario::OnFoot, "Aegis");

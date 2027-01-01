@@ -263,6 +263,11 @@ impl TileView {
         }
     }
 
+    /// How much the ground of an instrument that can be pressed goes towards the theme's colour under the pointer.
+    pub fn felt(&self) -> f32 {
+        0.3 * self.press + if self.hovered { 0.08 } else { 0.0 }
+    }
+
     /// 1 right after a discrete change, fading to 0 over `secs`.
     pub fn flash(&self, secs: f32) -> f32 {
         1.0 - (self.since / secs).clamp(0.0, 1.0)
@@ -483,7 +488,9 @@ impl Deck {
         let (label, cur_action) = t.current(f);
         let action = cur_action.and_then(|a| session.action(a));
         let id = ui.scope_id().with(t.label).with(t.action);
-        let resp = ui.interact(rect, id, if action.is_some() { Sense::click() } else { Sense::hover() });
+        // the contract leads to its page (`App::page`)
+        let pressable = action.is_some() || matches!(t.kind, Kind::Widget(Widget::Mission));
+        let resp = ui.interact(rect, id, if pressable { Sense::click() } else { Sense::hover() });
         let pressed = resp.is_pointer_button_down_on();
 
         if let (Some(a), Some(name)) = (&action, cur_action) {
@@ -647,7 +654,7 @@ impl Deck {
             on: ctx.animate_bool_with_time(id.with("on"), on, 0.3),
             press: ctx.animate_bool_with_time(id.with("press"), pressed, 0.12),
             hovered: resp.hovered(),
-            enabled: action.is_some(),
+            enabled: pressable,
             busy,
             blink: ((now * std::f64::consts::TAU * 1.2).sin() * 0.5 + 0.5) as f32,
             starter: matches!(t.kind, Kind::Ignition(_)),
