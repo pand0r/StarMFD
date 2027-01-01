@@ -1,0 +1,48 @@
+# Posts a version's entry of CHANGELOG.md to the community Discord: English into #news-en, German into #news-de.
+# release.yml calls it; by hand it posts a version again: gh workflow run discord.yml -f tag=v0.5.4
+# The webhook addresses are secrets: whoever has one can write into the channel.
+name: Discord
+
+on:
+  workflow_call:
+    inputs:
+      tag: { type: string, required: true }
+    secrets:
+      DISCORD_WEBHOOK_EN: { required: true }
+      DISCORD_WEBHOOK_DE: { required: true }
+  workflow_dispatch:
+    inputs:
+      tag: { type: string, required: true, description: "Release, such as v0.5.4" }
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+          EN: ${{ secrets.DISCORD_WEBHOOK_EN }}
+          DE: ${{ secrets.DISCORD_WEBHOOK_DE }}
+        run: |
+          $v = $env:TAG.TrimStart('v')
+          $entry = (Get-Content CHANGELOG.md -Raw) -split '(?m)^## ' | Where-Object { $_ -match "^$([regex]::Escape($v))\s" }
+          if (-not $entry) { throw "CHANGELOG.md has no entry for $v" }
+          $texts = ($entry -replace '^.*\r?\n', '') -split '(?m)^### Deutsch\s*$'
+          if ($texts.Count -ne 2) { throw "The entry for $v needs its lines in English and under '### Deutsch'" }
+          foreach ($post in @($env:EN, $texts[0]), @($env:DE, $texts[1])) {
+            if (-not $post[0]) { throw "A DISCORD_WEBHOOK secret is missing" }
+            $body = @{
+              embeds = @(@{
+                title = "StarMFD $v"
+                url = "https://github.com/pand0r/StarMFD/releases/tag/v$v"
+                description = $post[1].Trim()
+                color = 0x0087ff
+              })
+              allowed_mentions = @{ parse = @() }
+            } | ConvertTo-Json -Depth 5
+            Invoke-RestMethod $post[0] -Method Post -ContentType 'application/json; charset=utf-8' -Body $body
+          }
