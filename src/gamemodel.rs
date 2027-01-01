@@ -18,7 +18,7 @@ use crate::i18n::tr;
 use crate::model::{chain, mix, put, Part, Place, Point, Ship, STAY};
 
 /// Raise it when the models come out differently, so kept ones are made again.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 /// Steps of the gear's way that are kept, and of VTOL's.
 const STEPS: usize = 32;
@@ -503,6 +503,32 @@ fn full(path: &str) -> String {
     if path.starts_with("data\\") { path.into() } else { format!("data\\{path}") }
 }
 
+/// The sides a name tells ("rearTopLeft", "back_left_upper"), and whether it tells nothing else.
+fn sides(name: &str) -> (Vec<&'static str>, bool) {
+    const SIDES: [(&str, &str); 14] = [
+        ("left", "left"), ("right", "right"), ("front", "front"), ("rear", "rear"), ("back", "rear"), ("top", "top"), ("upper", "top"),
+        ("bottom", "bottom"), ("lower", "bottom"), ("side", "side"), ("center", "middle"), ("centre", "middle"), ("middle", "middle"), ("mid", "middle"),
+    ];
+    let (mut all, mut only) = (Vec::new(), true);
+    for word in name.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()) {
+        let (mut left, mut told) = (word, Vec::new());
+        while let Some((side, rest)) = SIDES.iter().find_map(|(w, side)| Some((*side, left.strip_prefix(w)?))) {
+            told.push(side);
+            left = rest;
+        }
+        if left.is_empty() { all.append(&mut told) } else { only = false }
+    }
+    all.sort();
+    all.dedup();
+    (all, only)
+}
+
+/// How many sides the tag of a form tells, if the port is on all of them.
+fn fits(tag: &str, port: &str) -> Option<usize> {
+    let ((tag, only), (port, _)) = (sides(tag), sides(port));
+    (only && !tag.is_empty() && tag.iter().all(|s| port.contains(s))).then_some(tag.len())
+}
+
 fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('.').unwrap_or((path, ""))
 }
@@ -811,6 +837,34 @@ impl Game {
         Some(self.db.text(at, "path"))
     }
 
+    /// ... and of what hangs on `port`: many parts have a form for each side, told by tags such as "left". Which
+    /// port has which tag is in a file the game encrypts, so the port's name tells. Some of these forms are those
+    /// of the ship the part was copied from (Carrack: 600i, Nox: Scythe): only one from the folder of the part's own
+    /// counts, or one with the name of the part's ship, and never one of another maker.
+    fn shape_on(&self, item: At, name: &str, port: &str) -> Option<String> {
+        let d = &self.db;
+        let own = self.shape(item)?;
+        let name = name.to_ascii_lowercase();
+        let words: Vec<&str> = name.split('_').collect();
+        let ship = words.iter().take(2).copied().collect::<Vec<_>>().join("_");
+        let theirs = |p: &str| {
+            let p = full(p);
+            // its coarse forms lie turned in the game's files, the left one fits better
+            if p.ends_with("aegs_redeemer_missilerack_right.cga") {
+                return false;
+            }
+            let (folder, file) = p.rsplit_once('\\').unwrap_or_default();
+            let maker = name.is_empty() || file.split('_').next().is_some_and(|m| words.contains(&m));
+            maker && (own.is_empty() || full(&own).rsplit_once('\\').is_some_and(|(f, _)| f == folder) || (words.len() > 1 && p.contains(&ship)))
+        };
+        let forms = d.objects(d.object(self.component(item, "SGeometryResourceParams")?, "Geometry")?, "SubGeometry");
+        let best = forms.into_iter().rev().filter_map(|f| {
+            let path = d.text(d.object(d.object(f, "Geometry")?, "Geometry")?, "path");
+            Some((fits(&d.text(f, "Tags"), port)?, path)).filter(|(_, p)| !p.is_empty() && theirs(p) && self.files.has(&full(p)))
+        });
+        best.max_by_key(|(n, _)| *n).map(|(_, p)| p).or(Some(own))
+    }
+
     /// The model of a ship by the name the telemetry gives it, and what had to be left out.
     pub fn ship(&self, class: &str) -> Result<(Ship, Vec<String>), String> {
         let mut most = FINE_HULL;
@@ -909,7 +963,7 @@ impl Game {
             let (true, Some(at)) = (OUTSIDE.contains(&kind.as_str()), on.joint(&d.text(e, "itemPortName"))) else { continue };
             // not the doors inside: nobody sees them, and a large ship has dozens
             let inside = |p: &str| kind == "Door" && p.to_ascii_lowercase().contains("interior");
-            let Some(path) = self.shape(item).filter(|p| !p.is_empty() && !inside(p)) else { continue };
+            let Some(path) = self.shape_on(item, &d.text(e, "entityClassName"), &d.text(e, "itemPortName")).filter(|p| !p.is_empty() && !inside(p)) else { continue };
             let Some(model) = known.entry(path.clone()).or_insert_with(|| self.model(&path, ITEM).map(Into::into)).clone() else { continue };
             if depth == 0 {
                 let spot = ways[at][0].map(|r| r[3]);
@@ -1137,6 +1191,19 @@ mod tests {
         b.extend([0x3F; 2 * 48 + 4]);
         b.extend(b"Animations/Leg/in.caf\0animations/leg/out.caf\0");
         assert_eq!(Game::movements(&b).unwrap(), [("data\\animations\\leg\\in.caf".to_string(), 52), ("data\\animations\\leg\\out.caf".to_string(), 92)]);
+    }
+
+    #[test]
+    fn a_part_has_the_form_of_its_side() {
+        assert_eq!(fits("right", "hardpoint_thruster_main_rear_right"), Some(1));
+        assert_eq!(fits("left", "hardpoint_thruster_main_rear_right"), None);
+        assert_eq!(fits("fronttopleft", "hardpoint_thruster_mav_front_upper_left"), Some(3));
+        assert_eq!(fits("rear_top_left", "hardpoint_thruster_back_left_top"), Some(3));
+        assert_eq!(fits("center", "hardpoint_engine_mid"), Some(1));
+        // not a side, or more than one
+        for tag in ["", "Destroyed", "Mustang_FrontL", "Paint_Left", "red right ext", "frontback"] {
+            assert_eq!(fits(tag, "door_front_right"), None, "{tag}");
+        }
     }
 
     #[test]
