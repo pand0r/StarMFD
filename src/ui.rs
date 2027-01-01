@@ -358,6 +358,9 @@ struct Host {
     texts: Texts,
     /// The player wants them at all.
     texts_on: bool,
+    /// They are written again by themselves after new blueprints, and some came since the last time.
+    texts_auto: bool,
+    texts_due: bool,
     text_options: gametext::Options,
 }
 
@@ -564,6 +567,8 @@ impl Host {
             // for all profiles: they share the game
             texts: Texts::new(eframe::storage_dir("StarMFD").map(|d| d.join("texts"))),
             texts_on: get("texts").as_deref() != Some("0"),
+            texts_auto: get("texts_auto").as_deref() != Some("0"),
+            texts_due: get("texts_due").as_deref() == Some("1"),
             text_options: gametext::Options::without(&get("texts_off").unwrap_or_default()),
         };
         // after a patch the game's texts have to be written again
@@ -723,11 +728,29 @@ impl Host {
     }
 
     /// Whether the player wants our texts in the game. Without them the original comes back at once; writing
-    /// takes a press of its own.
+    /// takes a press of its own the first time, then see `renew_texts`.
     fn want_texts(&mut self, on: bool) {
         self.texts_on = on;
         if !on && self.texts_written() {
             self.text_job(Job::Restore);
+        }
+    }
+
+    /// Writes our texts again once the game is closed, after the player received blueprints. Only where they are
+    /// in the game already, and only from data of this very game. Tried once: an error stands in the settings.
+    fn renew_texts(&mut self, game: &std::path::Path) {
+        let wanted = self.texts_due && self.texts_auto && self.texts_on && self.text_options != gametext::Options::from_text("");
+        if !wanted || self.demo || self.making.is_some() || !self.may_read(game) {
+            return;
+        }
+        let now = self.texts.now();
+        let Some(status) = now.status.filter(|_| !now.busy) else { return };
+        let new = gametext::fingerprint(catalogue(), self.text_options, &self.real_marks());
+        if !matches!(status, gametext::Status::Written { made_with, .. } if made_with != new) {
+            self.texts_due = false;
+        } else if !(self.playing)() {
+            self.texts_due = false;
+            self.text_job(Job::Renew(self.text_options));
         }
     }
 
@@ -768,6 +791,9 @@ impl Host {
             return;
         }
         self.glance = Some(std::time::Instant::now());
+        if let Some(game) = &game {
+            self.renew_texts(game);
+        }
         // the typefaces are wanted since the catalogue was made: it is made once more, with them
         if let Some(game) = game.as_ref().filter(|g| self.fonts && !self.fonts_tried && self.reading.is_none() && self.making.is_none() && self.may_read(g)) {
             self.fonts_tried = true;
@@ -1206,6 +1232,8 @@ impl eframe::App for App {
             storage.set_string("ships", flag(h.ships));
             storage.set_string("fonts", flag(h.fonts));
             storage.set_string("texts", flag(h.texts_on));
+            storage.set_string("texts_auto", flag(h.texts_auto));
+            storage.set_string("texts_due", flag(h.texts_due));
             storage.set_string("helmet_keys", keys::to_text(&h.helmet_keys));
             storage.set_string("scan_read", h.scan_read.to_string());
             let real = h.real(Collection::to_text);
@@ -1262,7 +1290,7 @@ impl eframe::App for App {
             self.host.track.store(!self.no_tracker, Ordering::Relaxed);
             if !self.no_tracker {
                 let finds = self.session.finds.borrow();
-                self.host.blueprints.send_if_modified(|b| b.absorb(&finds));
+                self.host.texts_due |= self.host.blueprints.send_if_modified(|b| b.absorb(&finds));
             }
             let ship = self.session.frame().and_then(|f| pages::veh(&f).map(|v| v.class_name.clone()));
             self.host.follow(&ship.unwrap_or_default());
@@ -2413,6 +2441,75 @@ mod tests {
             assert_eq!(*h.craft.borrow(), Craft { class: name.into(), ..Default::default() });
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// New blueprints get into the game's texts by themselves, once the game is closed and only where ours are.
+    #[test]
+    fn new_blueprints_renew_the_texts_in_the_game() {
+        let mut rig = looks::Rig::new(vec2(400.0, 600.0));
+        let h = &mut rig.app.host;
+        let root = std::env::temp_dir().join(format!("starmfd-renew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("LIVE");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Data.p4k"), crate::gamedata::tests::archive(&[(crate::gamedata::TEXTS, b"ui_hello=Hello\r\n")])).unwrap();
+        h.game = tokio::sync::watch::Sender::new(Game { dir: Some(dir.clone()), installed: Vec::new() }).subscribe();
+        h.texts = Texts::new(Some(root.join("keep")));
+        h.catalogue = Ok(Catalogue::read(format!("V\t{}", crate::gamedata::stamp(&dir).unwrap())));
+        (h.demo, h.kept, h.ships, h.fonts) = (false, None, false, false);
+        h.blueprints.send_replace(Collection::default());
+        let done = |h: &Host| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while h.texts.now().busy && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            h.texts.now().status
+        };
+        let look = |h: &mut Host| {
+            h.glance = None;
+            h.read_on();
+            done(h)
+        };
+        let fresh = |h: &Host| Some(gametext::Status::Written { made_with: gametext::fingerprint(catalogue(), h.text_options, &h.real_marks()), patched: false });
+        let mut names = catalogue().blueprints.iter().filter(|b| !b.starter).map(|b| b.name);
+        let mut receive = |h: &mut Host| {
+            h.change_real(|b| b.mark(names.next().unwrap(), true));
+            h.texts_due = true;
+        };
+
+        // never pressed: nothing gets into the game
+        h.text_job(Job::Look);
+        done(h);
+        receive(h);
+        assert_eq!(look(h), Some(gametext::Status::Untouched));
+        assert!(!h.texts_due && !dir.join("data").exists());
+
+        h.text_job(Job::Write(h.text_options));
+        assert_eq!(done(h), fresh(h));
+        // it waits for the end of the game
+        h.playing = || true;
+        receive(h);
+        assert_ne!(look(h), fresh(h));
+        assert!(h.texts_due);
+        h.playing = || false;
+        assert_eq!(look(h), fresh(h));
+        assert!(!h.texts_due);
+
+        // marked by hand, or switched off: that stays the button's
+        h.change_real(|b| b.mark("Made up", true));
+        h.text_options = gametext::Options::from_text("b");
+        assert_ne!(look(h), fresh(h));
+        h.texts_auto = false;
+        receive(h);
+        assert_ne!(look(h), fresh(h));
+        h.texts_auto = true;
+
+        // another program's file, written since the last look, stays
+        let file = dir.join("data/Localization/english/global.ini");
+        std::fs::write(&file, "theirs").unwrap();
+        assert_eq!(look(h), Some(gametext::Status::Untouched));
+        assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

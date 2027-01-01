@@ -618,11 +618,15 @@ fn german(en: &str) -> Option<&'static str> {
         "Blueprints that take it" => "Blueprints damit",
         // texts in the game
         "Texts in the game" => "Texte im Spiel",
-        "Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder, only when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced. The button also lets StarMFD read those texts in Data.p4k." => {
-            "Ergänzt die Texte im Spiel selbst, bei Aufträgen und Schiffskomponenten. Dafür legt StarMFD eine global.ini in den Ordner des Spiels, nur wenn du den Knopf drückst. Sie entsteht immer aus den Originaltexten des Spiels: Was andere Programme in dieser Datei geändert haben, wird ersetzt. Mit dem Knopf erlaubst du StarMFD auch, diese Texte in der Data.p4k zu lesen."
+        "Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced. The button also lets StarMFD read those texts in Data.p4k." => {
+            "Ergänzt die Texte im Spiel selbst, bei Aufträgen und Schiffskomponenten. Dafür legt StarMFD eine global.ini in den Ordner des Spiels, wenn du den Knopf drückst. Sie entsteht immer aus den Originaltexten des Spiels: Was andere Programme in dieser Datei geändert haben, wird ersetzt. Mit dem Knopf erlaubst du StarMFD auch, diese Texte in der Data.p4k zu lesen."
         }
         "Use StarMFD's texts" => "Texte von StarMFD verwenden",
         "switched off, the original comes back into the game" => "ausgeschaltet kommt das Original zurück ins Spiel",
+        "Write again by itself" => "Automatisch neu schreiben",
+        "after the game is closed, when you received new blueprints; the first time takes the button" => {
+            "nach dem Beenden des Spiels, wenn du neue Blueprints bekommen hast; beim ersten Mal braucht es den Knopf"
+        }
         "Nothing of StarMFD is in the game" => "Von StarMFD steht nichts im Spiel",
         "StarMFD's texts are still in the game" => "Die Texte von StarMFD stehen noch im Spiel",
         "Still in the game" => "Noch im Spiel",

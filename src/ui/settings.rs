@@ -567,12 +567,15 @@ impl App {
     /// What StarMFD adds to the texts in the game, and the buttons that write and undo it.
     fn texts_area(&mut self, ui: &mut Ui, th: &Theme) {
         use gametext::{Options, Status};
-        caption(ui, th, tr("Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder, only when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced. The button also lets StarMFD read those texts in Data.p4k."));
+        caption(ui, th, tr("Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced. The button also lets StarMFD read those texts in Data.p4k."));
         let up_to_date = self.up_to_date();
         let h = &mut self.host;
         let mut on = h.texts_on;
         if toggle(ui, th, &mut on, tr("Use StarMFD's texts"), Some(tr("switched off, the original comes back into the game"))) {
             h.want_texts(on);
+        }
+        if on {
+            toggle(ui, th, &mut h.texts_auto, tr("Write again by itself"), Some(tr("after the game is closed, when you received new blueprints; the first time takes the button")));
         }
         let now = h.texts.now();
         // the contracts of the game before a patch must not go into the texts of the new one

@@ -580,6 +580,8 @@ impl Place {
 pub enum Job {
     Look,
     Write(Options),
+    /// Writes again, only where ours are in the game: another program may have put its own there meanwhile.
+    Renew(Options),
     Restore,
 }
 
@@ -645,8 +647,9 @@ impl Texts {
             let result = match (job, &place) {
                 (Job::Look, _) => None,
                 (_, None) => Some(Err(tr("No game found").to_string())),
-                // both refuse by themselves while the game runs (`hands_off`)
-                (Job::Write(o), Some(p)) => Some(p.write(c, o, &marks).map(|()| "Written. The game shows it after its next start.")),
+                (Job::Renew(_), Some(p)) if p.status() == Status::Untouched => None,
+                // all refuse by themselves while the game runs (`hands_off`)
+                (Job::Write(o) | Job::Renew(o), Some(p)) => Some(p.write(c, o, &marks).map(|()| "Written. The game shows it after its next start.")),
                 (Job::Restore, Some(p)) => Some(p.restore().map(|()| "Restored. The game shows it after its next start.")),
             };
             let status = place.as_ref().map(Place::status);
