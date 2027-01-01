@@ -14,7 +14,7 @@ use crate::icons;
 use crate::pages::{self, PageId, Widget};
 use crate::paint::{arc, cut, display, ease, fitted, font, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::{Now, Paint, Shown, View};
-use crate::readings::{heartbeat, level_tone, split_distance, Data, Flight, Lamp};
+use crate::readings::{heartbeat, level_tone, split_distance, Data, Charge, Flight, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
 
@@ -686,38 +686,87 @@ fn plan(p: &Painter, r: Rect, d: &Data, f: &Flight, th: &Theme) {
         parts::vehicle(d)(p, c, long * s, Vec2::UP, th.panel, tinted(th), Stroke::new(1.8, th.text));
     } else {
         // without shields (NAV) it is larger, and the streaks of a jump have the sheet; else up to their gauges
-        let off = d.shields().is_some_and(|s| s.off);
-        let (size, reach) = ((50.0 + 22.0 * parts::grown(p, off)) * k, if off { parts::Reach::Rect(r) } else { parts::Reach::Ring(25.0 * k) });
+        let shields = d.shields();
+        let around = parts::around(p, shields.as_ref());
+        if let Some(sh) = shields.as_ref().filter(|_| around.join >= 1.0 && around.ring > 0.0) {
+            spool(p, r, c, s, around.ring, around.charge, &sh.charge, th);
+        }
+        let (size, reach) = ((50.0 + 22.0 * (1.0 - around.ring)) * k, if shields.as_ref().is_some_and(|s| s.free()) { parts::Reach::Rect(r) } else { parts::Reach::Ring(25.0 * k) });
         drawing(p, Rect::from_center_size(c, Vec2::splat(size)), d, parts::PLAN, Some(reach), th, || {
             p.add(Shape::closed_line(ship(c, k, d.industrial()), Stroke::new(2.0, th.text)));
             p.add(Shape::closed_line(cockpit(c, k, d), Stroke::new(1.3, th.text)));
         });
     }
-    // in NAV they fade away, and back
-    let fade = 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off));
-    let Some(sh) = d.shields().filter(|s| !s.faces.is_empty() && fade > 0.0) else { return };
+    // in NAV they run out and bend to one circle for the quantum drive, and back
+    let parts::Around { ring, join, levels, .. } = parts::around(p, d.shields().as_ref());
+    let fade = (1.0 - join) * ring;
+    let Some(sh) = d.shields().filter(|_| fade > 0.0) else { return };
     let off = 104.0 * s;
     let one = sh.faces.len() == 1;
-    let faces: Vec<f32> = if one { vec![sh.faces[0]; 4] } else { sh.faces.clone() };
+    let mut faces = if one { vec![sh.faces[0]; 4] } else { sh.ring() };
+    // the circle needs all four
+    faces.resize(if join > 0.0 { 4 } else { faces.len() }, 0.0);
     for (i, v) in faces.into_iter().enumerate() {
         let (len, thick) = (112.0 * s, 15.0 * s);
         let (at, across) = [(vec2(0.0, -off), true), (vec2(0.0, off), true), (vec2(-off, 0.0), false), (vec2(off, 0.0), false)][i.min(3)];
         let size = |l: f32| if across { vec2(l, thick) } else { vec2(thick, l) };
         let box_ = Rect::from_center_size(c + at, size(len));
-        p.rect_filled(box_, 0.0, th.panel.gamma_multiply(fade));
-        p.rect_filled(Rect::from_center_size(c + at, size(len * v.clamp(0.0, 1.0))), 0.0, if level_tone(v) == Tone::Normal { th.primary } else { YELLOW }.gamma_multiply(fade));
-        p.rect_stroke(box_, 0.0, Stroke::new(1.8, th.text.gamma_multiply(fade)), StrokeKind::Middle);
+        if join > 0.0 {
+            // a strip along the face that bends until its middle is the ship's
+            let (turn, grow) = ([-90.0f32, 90.0, 180.0, 0.0][i.min(3)].to_radians(), |a: f32, b: f32| (a + (b - a) * join) * s);
+            let (bow, half, wide) = (off / join, grow(56.0, 104.0 * std::f32::consts::FRAC_PI_4), grow(15.0, 13.0));
+            let o = c + Vec2::angled(turn) * (off - bow);
+            let edge = |side: f32| (0..=24).map(move |k| o + Vec2::angled(turn + (k as f32 / 12.0 - 1.0) * half / bow) * (bow + side * wide / 2.0)).collect::<Vec<_>>();
+            let (outer, inner) = (edge(1.0), edge(-1.0));
+            p.add(Shape::line(edge(0.0), Stroke::new(wide, th.panel.gamma_multiply(ring))));
+            for e in [&outer, &inner] {
+                p.add(Shape::line(e.clone(), Stroke::new(1.8, th.text.gamma_multiply(ring))));
+            }
+            for k in [0, 24] {
+                line(p, &[outer[k], inner[k]], 1.8, th.text.gamma_multiply(fade));
+            }
+        } else {
+            p.rect_filled(box_, 0.0, th.panel.gamma_multiply(fade));
+            p.rect_filled(Rect::from_center_size(c + at, size(len * v.clamp(0.0, 1.0))), 0.0, if level_tone(v) == Tone::Normal { th.primary } else { YELLOW }.gamma_multiply(fade));
+            p.rect_stroke(box_, 0.0, Stroke::new(1.8, th.text.gamma_multiply(fade)), StrokeKind::Middle);
+        }
         if one && i > 0 {
             continue;
         }
         let text = format!("{:.0}", v * 100.0);
         let (at, align) = if across { (box_.right_center() + vec2(9.0 * s, 0.0), Align2::LEFT_CENTER) } else { (box_.center_bottom() + vec2(0.0, 2.0), Align2::CENTER_TOP) };
-        let g = p.layout_no_wrap(text, display(type_size), th.text.gamma_multiply(fade));
+        let g = p.layout_no_wrap(text, display(type_size), th.text.gamma_multiply(levels));
         let plate = align.anchor_size(at, g.size());
-        p.rect_filled(plate.shrink2(vec2(-2.0, 5.0 * s)), 0.0, th.panel.gamma_multiply(fade));
+        p.rect_filled(plate.shrink2(vec2(-2.0, 5.0 * s)), 0.0, th.panel.gamma_multiply(levels));
         p.galley(plate.min, g, th.text);
     }
-    p.text(r.left_bottom() + vec2(12.0, -8.0), Align2::LEFT_BOTTOM, format!("{} %", tr("Shields")), font((16.0 * s).max(13.0)), th.ink.gamma_multiply(fade));
+    p.text(r.left_bottom() + vec2(12.0, -8.0), Align2::LEFT_BOTTOM, format!("{} %", tr("Shields")), font((16.0 * s).max(13.0)), th.ink.gamma_multiply(levels));
+}
+
+/// The quantum drive spooling up in NAV, as an angle around the ship on a scale of its own.
+#[allow(clippy::too_many_arguments)]
+fn spool(p: &Painter, r: Rect, c: Pos2, s: f32, ring: f32, fade: f32, q: &Charge, th: &Theme) {
+    let (rad, wide, ink) = (104.0 * s, 13.0 * s, th.text.gamma_multiply(fade));
+    let to = -90.0 + 360.0 * q.level;
+    p.circle_stroke(c, rad, Stroke::new(wide, th.panel.gamma_multiply(ring)));
+    arc(p, c, rad, -90.0, to, Stroke::new(wide, th.primary.gamma_multiply(fade)));
+    for side in [-0.5, 0.5] {
+        p.circle_stroke(c, rad + side * wide, Stroke::new(1.6, th.text.gamma_multiply(ring)));
+    }
+    for i in 0..40 {
+        let dir = Vec2::angled((i as f32 * 9.0 - 90.0).to_radians());
+        line(p, &[c + dir * (rad + 0.5 * wide), c + dir * (rad + if i % 10 == 0 { 16.0 } else { 11.0 } * s)], 1.1, ink);
+    }
+    if !q.ready {
+        let dir = Vec2::angled(to.to_radians());
+        line(p, &[c + dir * (rad - 14.0 * s), c + dir * (rad + 22.0 * s)], 2.2, ink);
+    }
+    if q.flash > 0.0 {
+        p.circle_stroke(c, rad + 26.0 * s * (1.0 - q.flash), Stroke::new(3.0, th.primary.gamma_multiply(fade * q.flash)));
+    }
+    let (at, small) = (r.left_bottom() + vec2(12.0, -8.0), (16.0 * s).max(13.0));
+    p.text(at, Align2::LEFT_BOTTOM, tr("Quantum drive"), font(small), th.ink.gamma_multiply(fade));
+    p.text(at - vec2(0.0, small * 1.2), Align2::LEFT_BOTTOM, q.text(), display((32.0 * s).max(18.0)), ink);
 }
 
 fn speed_text(f: &Flight) -> (String, String) {
@@ -1069,7 +1118,7 @@ fn parts_drawing(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         part(gun, 2);
     }
     // none in NAV, as on the pilot's page: they fade away
-    let fade = 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off));
+    let fade = 1.0 - parts::around(p, d.shields().as_ref()).join;
     let faces = d.shields().filter(|_| fade > 0.0).map(|s| s.faces).unwrap_or_default();
     for (k, (x, y, across)) in [(32.0, 4.5, true), (32.0, 58.2, true), (7.6, 31.3, false), (56.4, 31.3, false)].into_iter().enumerate() {
         let size = if across { vec2(18.0, 1.6) } else { vec2(1.6, 18.0) } * z;

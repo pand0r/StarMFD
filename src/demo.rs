@@ -475,8 +475,11 @@ impl Sim {
                     shield_emitters: self.power[3],
                 }),
                 shields: (!ground).then(|| {
+                    // on the way to NAV they run out within 2 s, and come back as fast
+                    let way = if self.nav_at == 0 { 1.0 } else { ((self.seq - self.nav_at) as f32 / 40.0).min(1.0) };
+                    let up = if self.nav { 1.0 - way } else { way };
                     // Front, Back, Left, Right; front takes hits in the demo
-                    let on = if self.power[3] { 1.0 } else { 0.0 };
+                    let on = if self.power[3] { up } else { 0.0 };
                     let faces = vec![0.15 + 0.8 * wave(9.0), 0.95, 0.7 + 0.25 * wave(13.0), 0.85] .into_iter().map(|x| x * on).collect::<Vec<f32>>();
                     VehicleShields { level: faces.iter().sum::<f32>() / 4.0, faces }
                 }),
@@ -487,7 +490,8 @@ impl Sim {
                 }),
                 quantum_travel: (!ground).then(|| VehicleQuantumTravel {
                     state: self.qt as i32,
-                    spool_ratio: 1.0,
+                    // 6 s to spool up in NAV; it starts while the shields run out
+                    spool_ratio: if self.nav && self.nav_at > 0 { ((self.seq - self.nav_at) as f32 / 120.0 - 0.25).clamp(0.0, 1.0) } else { 1.0 },
                     calibration_ratio: 1.0,
                     destination: Some(name("ArcCorp")),
                     // a 60 s jump over 32 Gm, repeating, so the widgets can derive a speed

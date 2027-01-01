@@ -9,7 +9,7 @@ use super::{Alarm, Face, Fonts, Page, Plan, Skin, Standby, Tab};
 use crate::i18n::tr;
 use crate::icons;
 use crate::pages::{PageId, Widget};
-use crate::paint::{arc, cut, display, fitted, font, heading_name, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
+use crate::paint::{self, arc, cut, display, fitted, font, heading_name, icon, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::Paint;
 use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
 use crate::theme::{legible, luminance, rgb, Corner, GaugeStyle, Theme, Tone};
@@ -492,14 +492,34 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let tight = half < rad * 0.92 + beside;
     let ring = if tight { rad - size * 0.6 } else { (rad - size * 0.6).min(half - beside) };
     let inner = ring - width / 2.0;
-    // in NAV the shields fade away and the ship grows into their room, and back
-    let off = d.shields().is_some_and(|s| s.off);
-    let grown = parts::grown(p, off);
-    let fade = 1.0 - grown;
-    p.circle_filled(c, ring, smoke(th, 0.42).gamma_multiply(fade));
-    if let Some(sh) = d.shields().filter(|_| fade > 0.0) {
+    // in NAV the shields run out and join to one ring for the quantum drive, then the ship grows into the room
+    let shields = d.shields();
+    let parts::Around { ring: shown, join, levels: fade, charge } = parts::around(p, shields.as_ref());
+    let grown = 1.0 - shown;
+    let free = shields.as_ref().is_some_and(|s| s.free());
+    let tank_w = (r.width() * 0.26).min(170.0 * s.max(1.0));
+    p.circle_filled(c, ring, smoke(th, 0.42).gamma_multiply(shown));
+    if let Some(sh) = shields.as_ref().filter(|_| shown > 0.0) {
         let ink = |v: f32| if level_tone(v) == Tone::Normal { Color32::WHITE } else { th.tone(level_tone(v)).lerp_to_gamma(Color32::WHITE, 0.25) };
-        parts::Ring { c, rad: ring, width, size, tight, glow: false, back: smoke(th, 0.55).gamma_multiply(fade) }.paint(p, &sh.faces, |v| lit(v, th).gamma_multiply(fade), |v| ink(v).gamma_multiply(fade));
+        // the name of the drive stands beside its number where the tanks leave room for both
+        let (large, name, small) = (size * 1.25, tr("Quantum drive"), px(14.0));
+        let half = parts::charge_room(p, tr("Ready"), large);
+        let name_w = paint::width(p, name, small, font) + 7.0;
+        let side = (c.x - r.left()).min(r.right() - c.x) - m - tank_w - 8.0;
+        let named = half + name_w / 2.0 <= side.min(ring * 0.7);
+        let room = half + if named { name_w / 2.0 } else { 0.0 };
+        let foot = (room / ring).to_degrees().min(42.0);
+        let back = smoke(th, 0.55).lerp_to_gamma(th.primary.gamma_multiply(0.2), join).gamma_multiply(shown);
+        parts::Ring { c, rad: ring, width, size, tight, glow: false, back, join, foot }.paint(p, &sh.ring(), |v| lit(v, th).gamma_multiply(fade), |v| ink(v).gamma_multiply(fade));
+        if charge > 0.0 {
+            // whiter than the shields, so nobody takes it for them
+            parts::charge_ring(p, c, ring, width, foot, th.accent.lerp_to_gamma(Color32::WHITE, 0.7).gamma_multiply(charge), &sh.charge, false);
+            let y = c.y + ring;
+            if named {
+                p.text(pos2(c.x - room + 5.0, y), Align2::LEFT_CENTER, name, font(small), SCALE.gamma_multiply(charge));
+            }
+            p.text(pos2(c.x + room - half, y), Align2::CENTER_CENTER, sh.charge.text(), display(large), Color32::WHITE.gamma_multiply(charge));
+        }
     }
     if f.ground {
         parts::vehicle(d)(p, c, inner * 1.3, Vec2::UP, th.text, plate(th), Stroke::new(1.0, plate(th)));
@@ -509,9 +529,9 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         // the wings may reach over the ring (picked by the user), up to the numbers
         let room = Rect::from_center_size(c, vec2(if tight { 1.7 * inner } else { 2.0 * (inner + width) }, 1.72 * inner));
         // without shields (NAV) it has all the space between the tapes, and so have the streaks of a jump
-        let free = Rect::from_x_y_ranges(inner_l..=inner_r, top..=bottom);
-        let room = room.lerp_towards(&free.shrink2(vec2(4.0, px(12.0))), grown);
-        let reach = if off { parts::Reach::Rect(free) } else { parts::Reach::Ring(inner) };
+        let all = Rect::from_x_y_ranges(inner_l..=inner_r, top..=bottom);
+        let room = room.lerp_towards(&all.shrink2(vec2(4.0, px(12.0))), grown);
+        let reach = if free { parts::Reach::Rect(all) } else { parts::Reach::Ring(inner) };
         parts::craft(p, room, d, paint, parts::TILTED, Some((th.primary, reach)), || icon(p, icons::ship(d.industrial()), at.size(), at, th.text));
     }
     // words that matter more than any number
@@ -523,7 +543,7 @@ fn flight_display(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     }
 
     // tanks along the lower edge
-    let w = (r.width() * 0.26).min(170.0 * s.max(1.0));
+    let w = tank_w;
     let mut at = r.left() + m;
     let tanks: Vec<_> = d.fuel().into_iter().filter(|t| t.name != "Boost").collect();
     // level and time left together; without the room for both in every tank, the time alone
@@ -643,7 +663,7 @@ fn synoptic(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let k = if around { 5.0 * s } else { ((r.height() - 92.0) / 57.0).min(r.width() / 70.0) };
     let rad = 28.5 * k;
     // no shields in NAV, here as on the pilot's page; the ship keeps its size (the user's wish)
-    let fade = 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off));
+    let fade = 1.0 - parts::around(p, d.shields().as_ref()).join;
     p.circle_stroke(c, rad, Stroke::new(2.0, th.panel.lerp_to_gamma(th.primary, 0.15).gamma_multiply(fade)));
     if let Some(sh) = d.shields().filter(|_| fade > 0.0) {
         let up = pw.as_ref().is_none_or(|w| w.groups[3]);

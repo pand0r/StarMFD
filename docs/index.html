@@ -826,7 +826,8 @@ const makers = {
 };
 const mfd = document.getElementById("mfd"), chips = document.querySelector(".chips");
 
-// The made-up ship in its shields. In NAV they fade and it grows into their room; in a quantum jump it is seen from
+// The made-up ship in its shields. In NAV they run out and join to one ring, the quantum drive spools up in it, then
+// the ship grows into its room; in a quantum jump it is seen from
 // behind, and streaks rush past it out of the point it flies towards: `shields` in src/skin/classic.rs, `craft` and
 // `streaks` in src/skin/parts.rs. ship.png has it in ten views, from above to behind (`cargo test site_ship`).
 const craft = (() => {
@@ -835,6 +836,8 @@ const craft = (() => {
   const ease = k => 1 - (1 - k) ** 3, mix = (a, b, k) => a + (b - a) * k;
   const chance = (i, n) => { const v = Math.sin(i * 127.1 + n * 311.7) * 43758.547; return v - Math.floor(v); };
   const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${n >> 8 & 255}, ${n & 255}, ${Math.max(0, Math.min(1, a))})`; };
+  // the way into NAV in seconds: when the shields are empty, joined, the drive ready, its ring on its way out, gone
+  const EMPTY = 1.5, JOINED = 2.3, FULL = 5.8, OUT = 6.8, GONE = 7.2;
   let nav = 0, jump = 0, want = [0, 0], tinted, tint, boxes, last = 0, raf = 0, seen = true;
 
   // the pictures in the maker's colour, and where the ship is in each
@@ -905,28 +908,37 @@ const craft = (() => {
     if (!w || !h) return;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-    const style = getComputedStyle(mfd), [mp, mt, red] = ["--mp", "--mt", "--off"].map(v => style.getPropertyValue(v).trim());
+    const style = getComputedStyle(mfd), [mp, mt, ma, red] = ["--mp", "--mt", "--ma", "--off"].map(v => style.getPropertyValue(v).trim());
     dress(mp);
     const c = { x: w / 2, y: h / 2 + 4 }, rad = Math.min(w, h) / 2 - 22, wide = rad * .11, inner = rad - wide / 2;
-    const grown = ease(nav), fade = 1 - grown, k = ease(jump), pitch = mix(.95, .18, k);
+    const part = (a, b) => Math.max(0, Math.min(1, (nav - a) / (b - a)));
+    const grown = ease(part(OUT, GONE)), fade = 1 - grown, left = 1 - part(0, EMPTY), meet = part(EMPTY, JOINED), join = meet * meet * (3 - 2 * meet), load = part(JOINED, FULL), k = ease(jump), pitch = mix(.95, .18, k);
     // its room: in the ring of its shields, or the tile without them
     const room = [mix(2 * (inner + wide), w - 20, grown), mix(1.74 * inner, h - 56, grown)];
-    if (jump > 0) streaks(now, c, Math.sin(pitch) * 1.3 * Math.max(...room) / Math.max(Math.cos(pitch), .05), want[0] ? [3, 3, w - 3, h - 3] : inner, jump, mp);
+    if (jump > 0) streaks(now, c, Math.sin(pitch) * 1.3 * Math.max(...room) / Math.max(Math.cos(pitch), .05), nav > OUT ? [3, 3, w - 3, h - 3] : inner, jump, mp);
     if (fade > 0) {
       const size = Math.max(12, rad * .14), deg = Math.PI / 180;
       g.font = `${size}px Orb, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = wide;
-      const half100 = g.measureText("100").width / 2;
+      const half100 = g.measureText("100").width / 2, ready = g.measureText("READY").width / 2, foot = (ready + 5) / rad / deg;
       // front, back, left, right: each lit from its middle outwards, a low one in red
-      [[.16, -128, -52], [.95, 52, 128], [.82, 142, 218], [.85, -38, 38]].forEach(([v, a0, a1], i) => {
-        const mid = (a0 + a1) / 2, half = (a1 - a0) / 2, side = i > 1, gap = side ? 0 : (half100 + 3) / rad / deg;
+      [[.16, -128, -52], [.95, 52, 128], [.82, 142, 218], [.85, -38, 38]].forEach(([full, a0, a1], i) => {
+        // they grow towards each other, and into the room of their numbers
+        const v = full * left, mid = (a0 + a1) / 2, half = mix((a1 - a0) / 2, 45, join), side = i > 1, gap = mix(side ? 0 : (half100 + 3) / rad / deg, i === 1 ? foot : 0, join);
         for (const s of [-1, 1]) [[1, rgba(mp, .15 * fade)], [v, rgba(v < .5 ? red : mp, (.35 + .65 * v) * fade)]].forEach(([part, colour]) => {
           const ends = [mid + s * gap, mid + s * (gap + (half - gap) * part)].sort((p, q) => p - q);
           g.strokeStyle = colour; g.beginPath(); g.arc(c.x, c.y, rad, ends[0] * deg, ends[1] * deg); g.stroke();
         });
         const out = rad + (side ? wide / 2 + half100 + 4 : 0);
-        g.fillStyle = rgba(v < .5 ? red : mt, fade);
+        g.fillStyle = rgba(v < .5 ? red : mt, fade * Math.max(0, 1 - 2 * join));
         g.fillText(Math.round(v * 100), c.x + Math.cos(mid * deg) * out, c.y + Math.sin(mid * deg) * out);
       });
+      if (join === 1) {
+        const long = (180 - foot) * load;
+        g.strokeStyle = rgba(ma, fade);
+        for (const s of [-1, 1]) { const ends = [90 + s * foot, 90 + s * (foot + long)].sort((p, q) => p - q); g.beginPath(); g.arc(c.x, c.y, rad, ends[0] * deg, ends[1] * deg); g.stroke(); }
+        g.fillStyle = rgba(mt, fade);
+        g.fillText(load < 1 ? `${Math.round(load * 100)} %` : "READY", c.x, c.y + rad);
+      }
     }
     if (tinted) {
       const f = Math.round(k * (N - 1)), fw = tinted.width / N, [x0, y0, x1, y1] = boxes[f], z = Math.min(room[0] / (x1 - x0), room[1] / (y1 - y0));
@@ -938,10 +950,11 @@ const craft = (() => {
     raf = 0;
     const dt = Math.min(.05, (t - last) / 1000 || 0), still = calm.matches;
     const step = (v, to, secs) => still ? to : v + Math.max(-dt / secs, Math.min(dt / secs, to - v));
-    last = t; nav = step(nav, want[0], .4); jump = step(jump, want[1], .7);
+    last = t; nav = step(nav, want[0] * GONE, want[0] ? 1 : .1); jump = step(jump, want[1], .7);
+    tile.classList.toggle("nav", nav > EMPTY);
     draw(still ? 0 : t / 1000);
     // only while something moves, and only where someone sees it
-    if (seen && !still && (nav !== want[0] || jump !== want[1] || jump > 0)) raf = requestAnimationFrame(frame);
+    if (seen && !still && (nav !== want[0] * GONE || jump !== want[1] || jump > 0)) raf = requestAnimationFrame(frame);
   }
   const wake = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
   strip.onload = wake; strip.src = "ship.png";
@@ -949,7 +962,7 @@ const craft = (() => {
   new IntersectionObserver(e => { seen = e[0].isIntersecting; if (seen) wake(); }).observe(cv);
   calm.addEventListener("change", wake);
   document.fonts.ready.then(wake);
-  return { wake, set(nav, jump) { want = [+nav, +jump]; tile.classList.toggle("nav", nav); wake(); } };
+  return { wake, set(on, jumps) { want = [+on, +jumps]; if (jumps) nav = Math.max(nav, OUT); wake(); } };
 })();
 
 function theme(name) {

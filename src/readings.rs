@@ -30,9 +30,65 @@ pub struct Shields {
     /// `None`: the vehicle has no shields.
     pub level: Option<f32>,
     pub hull: Option<f32>,
-    /// In NAV the game takes the shields down: the pilot's page leaves their levels out (the user's wish).
+    /// In NAV the game takes the shields down: once they ran out the pilot's page leaves their levels out (the
+    /// user's wish).
     pub off: bool,
+    /// What takes their place then, until the quantum drive is ready.
+    pub charge: Charge,
 }
+
+impl Shields {
+    /// The ship has all the room: neither shields nor the quantum drive's spool-up around it.
+    pub fn free(&self) -> bool {
+        self.off && !self.charge.on
+    }
+
+    /// The faces that join for the quantum drive; a ship without shields has empty ones then.
+    pub fn ring(&self) -> Vec<f32> {
+        if self.faces.is_empty() && self.off { vec![0.0; 4] } else { self.faces.clone() }
+    }
+}
+
+/// The quantum drive spooling up in NAV.
+#[derive(Clone, Copy, Default)]
+pub struct Charge {
+    /// It shows. What it showed last stays in `level` and `ready`, to fade away with.
+    pub on: bool,
+    pub level: f32,
+    pub ready: bool,
+    /// 1 when it became ready, 0 a moment later.
+    pub flash: f32,
+}
+
+impl Charge {
+    pub fn text(&self) -> String {
+        if self.ready { tr("Ready").to_owned() } else { format!("{:.0} %", self.level * 100.0) }
+    }
+}
+
+/// What the way into NAV needs to know of the frames before.
+#[derive(Clone, Copy)]
+struct Nav {
+    /// When it was asked last.
+    seen: f64,
+    on: bool,
+    off: bool,
+    /// Sum of the faces, and when it changed last.
+    level: f32,
+    moved: f64,
+    full: bool,
+    /// When the drive became ready before the player's eyes.
+    done: f64,
+    shown: Charge,
+}
+
+/// Shields that stand still this long in NAV are left out too, in s. That the game takes their levels down to 0
+/// is not checked.
+const SHIELDS_STILL: f64 = 3.0;
+/// How long empty shields wait for the quantum drive to begin, in s: they turn into its ring.
+const SPOOL_WAIT: f64 = 1.0;
+/// How long "Ready" stays, in s.
+const READY_TIME: f64 = 1.4;
 
 #[derive(Clone, Copy)]
 pub struct Boost {
@@ -273,12 +329,54 @@ impl<'a> Data<'a> {
 
     pub fn shields(&self) -> Option<Shields> {
         let v = veh(self.f)?;
+        let faces = v.shields.as_ref().map(|s| if s.faces.is_empty() { vec![s.level] } else { s.faces.clone() }).unwrap_or_default();
+        let (off, charge) = self.nav(faces.iter().sum());
         Some(Shields {
-            faces: v.shields.as_ref().map(|s| if s.faces.is_empty() { vec![s.level] } else { s.faces.clone() }).unwrap_or_default(),
+            faces,
             level: v.shields.as_ref().map(|s| s.level),
             hull: v.health,
-            off: pages::nav(self.f),
+            off,
+            charge,
         })
+    }
+
+    /// Whether the shields ran out on the way into NAV, and how far the quantum drive is. Asked more than once in a
+    /// frame, it answers the same.
+    fn nav(&self, level: f32) -> (bool, Charge) {
+        let key = Id::unique("nav_shields");
+        let last = self.ctx.data(|d| d.get_temp::<Nav>(key));
+        let shown = last.map_or(Charge::default(), |m| m.shown);
+        let keep = |m: Nav| self.ctx.data_mut(|d| d.insert_temp(key, m));
+        let spool = veh(self.f).and_then(|v| v.quantum_travel.as_ref()).map_or(0.0, |q| q.spool_ratio);
+        let full = spool >= 0.995;
+        let fresh = Nav { seen: self.now, on: false, off: false, level, moved: self.now, full, done: f64::MIN, shown: Charge { on: false, ..shown } };
+        if !pages::nav(self.f) {
+            keep(fresh);
+            return (false, fresh.shown);
+        }
+        // no frame of the time before: a page that was opened in NAV
+        let first = !last.is_some_and(|m| m.on || self.now - m.seen < 1.0);
+        let mut m = last.filter(|m| m.on).unwrap_or(Nav { on: true, ..fresh });
+        if (level - m.level).abs() > 0.001 {
+            (m.level, m.moved) = (level, self.now);
+        }
+        let travelling = pages::travelling(self.f);
+        let still = self.now - m.moved;
+        let off = m.off || travelling || level <= 0.01 && (first || spool > 0.005 || still > SPOOL_WAIT) || still > SHIELDS_STILL;
+        // ready now, or already when the shields made room for it; not for a page opened later
+        if full && (!m.full || off && !m.off && !first) {
+            m.done = self.now;
+        }
+        (m.off, m.full, m.seen) = (off, full, self.now);
+        // a drive that reports no progress shows none
+        let on = off && !travelling && if full { self.now - m.done < READY_TIME } else { spool > 0.005 };
+        if on {
+            let flash = if full { (1.0 - (self.now - m.done) / 0.9).max(0.0) as f32 } else { 0.0 };
+            m.shown = Charge { on, level: spool.clamp(0.0, 1.0), ready: full, flash };
+        }
+        m.shown.on = on;
+        keep(m);
+        (off, m.shown)
     }
 
     /// Name and maker of the vehicle.
@@ -387,6 +485,8 @@ impl<'a> Data<'a> {
         let q = veh(self.f)?.quantum_travel.as_ref()?;
         let (word, tone) = match q.state() {
             QuantumTravelState::Off => ("Off", Tone::Muted),
+            // the game calls it idle already while it spools up
+            QuantumTravelState::Idle if pages::nav(self.f) && (0.005..0.995).contains(&q.spool_ratio) => ("Spooling", Tone::Warn),
             QuantumTravelState::Idle => ("Ready", Tone::Normal),
             QuantumTravelState::Aligning => ("Aligning", Tone::Warn),
             QuantumTravelState::Traveling => ("Travelling", Tone::Accent),
@@ -637,6 +737,38 @@ mod tests {
         assert_eq!(weapon_name("KLWE_LaserRepeater_S3_1003628084142"), "KLWE Laser Repeater S3");
         assert_eq!(weapon_name("APAR_BallisticGatling_S4"), "APAR Ballistic Gatling S4");
         assert_eq!(weapon_name("CF-227 Badger Laser Repeater"), "CF-227 Badger Laser Repeater");
+    }
+
+    /// What `shields` says at each time: whether they are off, and the drive's progress while it shows.
+    fn on_the_way(frames: &[(f64, bool, f32, f32)]) -> Vec<(bool, Option<(u8, bool)>)> {
+        let (ctx, mon) = (Context::default(), Monitor::default());
+        let mut f = crate::demo::Sim::new();
+        f.scenario = crate::demo::Scenario::Pilot;
+        let mut f = f.frame();
+        let mut ask = |(now, nav, level, spool): (f64, bool, f32, f32)| {
+            let v = f.vehicle.as_mut().unwrap().state.as_mut().unwrap();
+            v.master_mode.as_mut().unwrap().mode = if nav { crate::proto::v1::VehicleMasterMode::Navigation } else { crate::proto::v1::VehicleMasterMode::Scm } as i32;
+            v.shields.as_mut().unwrap().faces = vec![level; 4];
+            v.quantum_travel.as_mut().unwrap().spool_ratio = spool;
+            let d = Data::new(&f, &ctx, &mon, now, false);
+            d.shields();
+            let s = d.shields().unwrap();
+            (s.off, s.charge.on.then(|| ((s.charge.level * 100.0).round() as u8, s.charge.ready)))
+        };
+        frames.iter().map(|x| ask(*x)).collect()
+    }
+
+    #[test]
+    fn shields_run_out_before_the_quantum_drive_shows() {
+        let seen = on_the_way(&[(0.0, false, 0.9, 1.0), (0.1, true, 0.9, 0.0), (1.0, true, 0.4, 0.1), (2.0, true, 0.0, 0.2), (3.0, true, 0.0, 0.6), (4.0, true, 0.0, 1.0), (5.0, true, 0.0, 1.0), (6.0, true, 0.0, 1.0), (7.0, false, 0.2, 1.0)]);
+        assert_eq!(seen, [(false, None), (false, None), (false, None), (true, Some((20, false))), (true, Some((60, false))), (true, Some((100, true))), (true, Some((100, true))), (true, None), (false, None)]);
+        // a drive that begins late is waited for, one that tells nothing shows nothing
+        assert_eq!(on_the_way(&[(0.0, false, 0.9, 0.0), (0.1, true, 0.0, 0.0), (0.6, true, 0.0, 0.0), (1.2, true, 0.0, 0.0)])[1..], [(false, None), (false, None), (true, None)]);
+        // levels the game leaves standing go after a while
+        let seen = on_the_way(&[(0.0, false, 0.9, 1.0), (0.1, true, 0.9, 1.0), (2.0, true, 0.9, 1.0), (3.2, true, 0.9, 1.0), (5.0, true, 0.9, 1.0)]);
+        assert_eq!(seen, [(false, None), (false, None), (false, None), (true, Some((100, true))), (true, None)]);
+        // in NAV from the start and ready: nothing to tell
+        assert_eq!(on_the_way(&[(0.0, true, 0.0, 1.0)]), [(true, None)]);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::icons;
 use crate::pages::{PageId, Widget};
 use crate::paint::{cut, display, ease, fitted, font, heading_name, icon_turned, lines, outline, remembered, star, text_in, MIN_TEXT};
 use crate::model::{Paint, View};
-use crate::readings::{heartbeat, level_tone, split_distance, Data, Lamp};
+use crate::readings::{heartbeat, level_tone, split_distance, Charge, Data, Lamp};
 use crate::theme::{legible, rgb, Corner, GaugeStyle, Theme, Tone};
 use crate::tiles::{Look, TileView};
 
@@ -482,6 +482,38 @@ fn level(p: &Painter, r: Rect, name: &str, note: Option<&str>, held: bool, v: f3
     }
 }
 
+/// The quantum drive spooling up: a block that fills from the left, with the slant of the bands.
+fn drive(p: &Painter, r: Rect, s: &Charge, fade: f32, th: &Theme) {
+    p.rect_filled(r, 0.0, bare(th));
+    if fade <= 0.0 {
+        return;
+    }
+    let paint = th.text.lerp_to_gamma(th.accent, s.flash);
+    let (h, lean) = (r.height(), r.height() * 0.35);
+    let edge = r.left() + (r.width() + lean) * s.level;
+    p.add(Shape::convex_polygon(vec![r.left_top(), pos2(edge, r.top()), pos2(edge - lean, r.bottom()), pos2(r.left() - lean, r.bottom())], paint.gamma_multiply(fade), Stroke::NONE));
+    let text = |p: &Painter, col: Color32| {
+        let col = col.gamma_multiply(fade);
+        text_in(p, r.left_top() + vec2(10.0, 7.0), Align2::LEFT_TOP, &th.label(tr("Quantum drive")), h * 0.2, r.width() - 20.0, display, col);
+        based(p, r.left() + 10.0, r.bottom() - h * 0.12, -1, &th.word(&s.text()), h * 0.62, r.width() - 20.0, display, col);
+    };
+    if s.ready {
+        return text(p, Theme::over(paint));
+    }
+    // dark where the paint covers it: in strips, because what cuts off a text is never slanted
+    let n = (h / 3.0).ceil();
+    for i in 0..n as usize {
+        let (y0, y1) = (r.top() + h * i as f32 / n, r.top() + h * (i + 1) as f32 / n);
+        let x = (edge - lean * (i as f32 + 0.5) / n).max(r.left());
+        for (clip, col) in [(Rect::from_min_max(pos2(r.left(), y0), pos2(x, y1)), Theme::over(paint)), (Rect::from_min_max(pos2(x, y0), pos2(r.right(), y1)), th.text)] {
+            let clip = clip.intersect(p.clip_rect());
+            if clip.is_positive() {
+                text(&p.with_clip_rect(clip), col);
+            }
+        }
+    }
+}
+
 /// Speed as large as it gets; shields, hull and tanks as filled blocks below.
 fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     let Some(f) = d.flight() else { return };
@@ -583,11 +615,10 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         faces = hull.len();
         hull.extend(s.hull.map(|h| ("Hull", None, false, h)));
     }
-    // in NAV the bars of the shields slide shut and the others take their room, and back
-    let open = 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off));
-    if open == 0.0 {
-        hull.drain(..std::mem::take(&mut faces));
-    }
+    // in NAV the bars of the shields run out and join to one for the quantum drive; then it slides shut and the
+    // others take its room, and back
+    let shields = d.shields();
+    let parts::Around { ring: open, join, charge, .. } = parts::around(p, shields.as_ref());
     let tanks: Vec<_> = d.fuel().into_iter().map(|t| (t.name, t.left, t.held, t.level)).collect();
     let n = hull.len() + tanks.len();
     if n == 0 {
@@ -595,17 +626,32 @@ fn flight(p: &Painter, r: Rect, d: &Data, th: &Theme) {
     }
     let joint = if hull.is_empty() || tanks.is_empty() { 0.0 } else { 8.0 };
     // a bar of the shields counts for as much as it is open
-    let units = (n - faces) as f32 + faces as f32 * open;
+    let wide = faces as f32 + (faces.max(3) - faces) as f32 * join;
+    let units = (n - faces) as f32 + wide * open;
     let bw = (r.width() - joint - 4.0 * (units - 1.0)) / units;
     let split = hull.len();
     let mut x = r.left();
-    for (k, (name, note, held, v)) in hull.into_iter().chain(tanks).enumerate() {
-        let part = if k < faces { open } else { 1.0 };
-        x += if k == split { joint } else { 0.0 };
-        let at = Rect::from_min_size(pos2(x, r.bottom() - low), vec2(bw * part, low));
+    if open > 0.0 && wide > 0.0 {
+        let all = Rect::from_min_size(pos2(x, r.bottom() - low), vec2((bw + 4.0) * wide - 4.0, low));
         // what is written on it is cut off, not squeezed
-        level(&p.with_clip_rect(at.intersect(p.clip_rect())), at.with_max_x(x + bw), tr(name), note.as_deref(), held, v, th);
-        x += (bw + 4.0) * part;
+        let p = p.with_clip_rect(all.with_max_x(x + all.width() * open).intersect(p.clip_rect()));
+        if join < 1.0 {
+            let part = (all.width() + 4.0) / faces as f32;
+            for (i, (name, note, held, v)) in hull.iter().take(faces).enumerate() {
+                level(&p, Rect::from_min_size(all.min + vec2(i as f32 * part, 0.0), vec2(part - 4.0, low)), tr(name), note.as_deref(), *held, *v, th);
+            }
+        }
+        // their ground rises over joints and names
+        if let Some(sh) = shields.filter(|_| join > 0.0) {
+            drive(&p.with_clip_rect(all.with_min_y(all.bottom() - low * join).intersect(p.clip_rect())), all, &sh.charge, charge, th);
+        }
+        x += (bw + 4.0) * wide * open;
+    }
+    for (k, (name, note, held, v)) in hull.into_iter().chain(tanks).enumerate().skip(faces) {
+        x += if k == split { joint } else { 0.0 };
+        let at = Rect::from_min_size(pos2(x, r.bottom() - low), vec2(bw, low));
+        level(p, at, tr(name), note.as_deref(), held, v, th);
+        x += bw + 4.0;
     }
 }
 

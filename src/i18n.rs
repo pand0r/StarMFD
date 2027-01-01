@@ -77,6 +77,8 @@ fn german(en: &str) -> Option<&'static str> {
         "Missiles" => "Raketen",
         "Refuel" => "Tanken",
         "Ready" => "Bereit",
+        "Spooling" => "Spult hoch",
+        "Quantum drive" => "Quantumdrive",
         "Aligning" => "Ausrichten",
         "Travelling" => "Sprung",
         "Cal" => "Kal",

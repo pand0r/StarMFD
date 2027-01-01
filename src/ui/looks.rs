@@ -1260,9 +1260,54 @@ fn shields_are_left_out_in_nav() {
         // they do not vanish at once: each skin lets them go in its own way
         (0..2).for_each(|_| drop(rig.step(vec![])));
         let going = shown(&rig.step(vec![]));
+        // levels that the game does not take down go too, after a while
+        (0..60).for_each(|_| drop(rig.step(vec![])));
         let nav = shown(&rig.settle());
         // Livery writes each twice
         if scm < 4 || going < 4 || nav != 0 { vec![format!("{}: {scm} levels of the shields in SCM, {going} on the way to NAV, {nav} in NAV", skin.id())] } else { vec![] }
+    });
+}
+
+/// On the way into NAV the shields run out, join to one for the quantum drive, and go once that is ready. Every
+/// skin reads at each of these moments.
+#[test]
+fn the_quantum_drive_spools_up_in_the_place_of_the_shields() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        for (k, size) in [vec2(372.0, 660.0), vec2(620.0, 760.0), vec2(1024.0, 768.0)].into_iter().enumerate() {
+            for page in [PageId::Pilot, PageId::Ship] {
+                let german = (k + n) % 2 == 0;
+                i18n::set_german(german);
+                let maker = theme::THEMES[(k * 5 + n) % theme::THEMES.len()].1.name;
+                let mut rig = Rig::dressed(size, skin, if k == 1 { Scenario::Space } else { Scenario::Pilot }, maker);
+                rig.app.one_panel = true;
+                rig.app.host.craft.send_replace(crate::model::Craft::sample());
+                rig.sim.apply("v_toggle_landing_system");
+                rig.step(vec![]);
+                rig.step(vec![]);
+                rig.turn(0, page);
+                rig.settle();
+                let named = |shapes: &[ClippedShape]| texts(shapes).iter().any(|t| [" %", "QD "].iter().any(|w| t.1.galley.text().contains(w)) && t.1.galley.text().contains("50"));
+                rig.sim.apply("v_master_mode_cycle");
+                let mut seen = false;
+                for step in 1..=200 {
+                    let shapes = rig.step(vec![]);
+                    seen |= named(&shapes);
+                    // spooling, ready, gone
+                    if [90, 172, 200].contains(&step) {
+                        let at = format!("{} {page:?} {maker} {size:?}{} step {step}", skin.id(), if german { " de" } else { "" });
+                        let mut found = Vec::new();
+                        check_page(&rig, shapes, &at, &mut found);
+                        // the needle of the Switch panel's dial lies over its numbers at some speeds
+                        bad.extend(found.into_iter().filter(|f| !f.contains(" contrast ") || ["QD", "Quantum", i18n::tr("Ready"), "%"].iter().any(|w| f.contains(w))));
+                    }
+                }
+                if page == PageId::Pilot && !seen {
+                    bad.push(format!("{} {size:?}: no progress of the drive", skin.id()));
+                }
+            }
+        }
+        bad
     });
 }
 

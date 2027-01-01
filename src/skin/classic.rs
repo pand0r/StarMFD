@@ -267,8 +267,11 @@ fn tile(ui: &Painter, t: &TileView, d: &Data, th: &Theme) {
     match t.look {
         Look::Instrument(w) => {
             // the tile of the shields has no name while they are down (NAV): only the ship is in it then
-            let named = if matches!(w, Widget::Shields) { 1.0 - parts::grown(p, d.shields().is_some_and(|s| s.off)) } else { 1.0 };
-            p.text(inner.left_top(), Align2::LEFT_TOP, &label, font(small), fade(th.primary).gamma_multiply(named));
+            // and that of the quantum drive while it spools up there
+            let (named, drive) = if matches!(w, Widget::Shields) { let a = parts::around(p, d.shields().as_ref()); (a.levels, a.charge) } else { (1.0, 0.0) };
+            for (name, k) in [(&label, named), (&th.label(tr("Quantum drive")), drive)].into_iter().filter(|n| n.1 > 0.0) {
+                p.text(inner.left_top(), Align2::LEFT_TOP, name, font(small), fade(th.primary).gamma_multiply(k));
+            }
             instrument(w, p, body, d, &faded(th, d.dim), h, &t.keys);
         }
         Look::Button => {
@@ -600,12 +603,18 @@ fn shields(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
     let tight = body.width() / 2.0 < rad + size * 2.6;
     // a low side shows in its number: a wing may cover the little light that is left in the middle
     let ink = |v: f32| if v < 0.5 { level_col(th, v) } else { th.text };
-    // in NAV they fade away and the ship grows into their room, and back
-    let grown = parts::grown(p, v.off);
-    let fade = 1.0 - grown;
-    if fade > 0.0 {
-        parts::Ring { c, rad, width, size, tight, glow: true, back: track(th).gamma_multiply(fade) }
-            .paint(p, &v.faces, |v| level_col(th, v).gamma_multiply((0.35 + 0.65 * v) * fade), |v| ink(v).gamma_multiply(fade));
+    // in NAV they run out and join to one ring for the quantum drive, then the ship grows into the room
+    let parts::Around { ring, join, levels: fade, charge } = parts::around(p, Some(&v));
+    let grown = 1.0 - ring;
+    let large = size * 1.25;
+    let foot = (parts::charge_room(p, &th.word(tr("Ready")), large) / rad).to_degrees().min(42.0);
+    if ring > 0.0 {
+        parts::Ring { c, rad, width, size, tight, glow: true, back: track(th).gamma_multiply(ring), join, foot }
+            .paint(p, &v.ring(), |v| level_col(th, v).gamma_multiply((0.35 + 0.65 * v) * fade), |v| ink(v).gamma_multiply(fade));
+    }
+    if charge > 0.0 {
+        parts::charge_ring(p, c, rad, width, foot, th.accent.gamma_multiply(charge), &v.charge, true);
+        p.text(c + vec2(0.0, rad), Align2::CENTER_CENTER, th.word(&v.charge.text()), display(large), th.text.gamma_multiply(charge));
     }
 
     // the ship, our rover or, without a model, the official icon, coloured by hull health
@@ -620,7 +629,7 @@ fn shields(p: &Painter, body: Rect, d: &Data, th: &Theme, s: &Sizes) {
         let room = Rect::from_center_size(c, vec2(if tight { 1.7 * inner } else { 2.0 * (inner + width) }, 1.74 * inner));
         // without shields (NAV) it has the tile, and the streaks of a jump all of it
         let room = room.lerp_towards(&body.shrink2(vec2(2.0, size)), grown);
-        let reach = if v.off { parts::Reach::Rect(body) } else { parts::Reach::Ring(inner) };
+        let reach = if v.free() { parts::Reach::Rect(body) } else { parts::Reach::Ring(inner) };
         let at = Rect::from_center_size(c, Vec2::splat(inner * 1.4));
         let solid = th.panel.lerp_to_gamma(tint.to_opaque(), 0.4 + 0.6 * tint.a() as f32 / 255.0);
         let paint = Paint { dark: th.bg.lerp_to_gamma(solid, 0.25), light: solid.lerp_to_gamma(Color32::WHITE, 0.3), line: th.bg };

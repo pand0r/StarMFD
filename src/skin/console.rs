@@ -926,6 +926,9 @@ fn scale_for(ctx: &Context, speed: f32, ground: bool) -> f32 {
     want
 }
 
+/// A lamp of the shields that is off.
+const SOCKET: Color32 = Color32::from_rgb(0x22, 0x2B, 0x2E);
+
 /// A large dial with the ship and its shields, and beside it the tanks, the speed, a heading drum and a small
 /// display; on a narrow panel these stand below it.
 fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
@@ -970,22 +973,39 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
         let c = pos2(r.left() + rad + 2.0, if low { cy } else { r.center().y });
         let ring = dial(p, c, rad);
         let s = rad / 114.0;
-        // in NAV the lamps go out towards the middle of each face, then their sockets fade; and back
-        let gone = parts::grown(p, sh.off);
-        let (glow, fade) = ((1.0 - 2.0 * gone).max(0.0), (2.0 - 2.0 * gone).min(1.0));
-        let lamps = if fade > 0.0 { &sh.faces[..] } else { &[][..] };
+        // in NAV they run out, the lamps move together to one ring and the quantum drive lights them, from the
+        // engines up both sides; amber until it is ready
+        let parts::Around { ring: shown, join, levels: fade, charge } = parts::around(p, Some(sh));
+        let load = &sh.charge;
+        let amber = if load.ready { th.accent } else { YELLOW };
+        let vals = sh.ring();
+        let lamps = if shown > 0.0 { &vals[..] } else { &[][..] };
+        // middle and width of every lamp, and its colour for the shields
+        let mut all = Vec::new();
         for (v, (a0, a1)) in lamps.iter().zip(faces(lamps.len())) {
             // an odd number, so a face has a middle one
             let n = ((a1 - a0) / 11.4) as i32 | 1;
             let step = (a1 - a0) / n as f32;
-            let lit = ((v * n as f32).round().max(if *v > 0.0 { 1.0 } else { 0.0 }) * glow).ceil() as i32;
+            let lit = (v * n as f32).round().max(if *v > 0.0 { 1.0 } else { 0.0 }) as i32;
             let col = if level_tone(*v) == Tone::Normal { th.accent } else { YELLOW };
             for k in 0..n {
-                // the light goes out from the edges towards the middle of a face
                 let on = (2 * k + 1 - n).abs() < lit;
-                let a = a0 + k as f32 * step;
-                arc(p, c, ring * 0.9, a + 1.3, a + step - 1.3, Stroke::new(18.0 * s, if on { col } else { rgb(0x222B2E) }.gamma_multiply(fade)));
+                // counted from the foot of the dial, once round
+                all.push(((a0 + (k as f32 + 0.5) * step - 89.0).rem_euclid(360.0) + 89.0, step, if on { col } else { SOCKET }));
             }
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let even = 360.0 / all.len().max(1) as f32;
+        // one stands at the foot, or the foot is between two
+        let first = if all.first().is_some_and(|l| l.0 < 92.0) { 90.0 } else { 90.0 + even / 2.0 };
+        for (i, (at, step, col)) in all.into_iter().enumerate() {
+            let (to, mix) = (first + i as f32 * even, |a: f32, b: f32| a + (b - a) * join);
+            // the display covers those at the foot
+            let far = ((180.0 - (to - 270.0).abs() - 21.0) / (159.0 - even)).max(0.0);
+            let on = far <= load.level && load.level > 0.0 && (load.flash * 4.0).fract() <= 0.55;
+            let col = col.lerp_to_gamma(SOCKET, join).lerp_to_gamma(if on { amber } else { SOCKET }, charge);
+            let (at, half) = (mix(at, to), mix(step, even) / 2.0 - 1.3);
+            arc(p, c, ring * 0.9, at - half, at + half, Stroke::new(18.0 * s, col.gamma_multiply(shown)));
         }
         if f.ground {
             parts::vehicle(d)(p, c, rad * 0.95, Vec2::UP, rgb(0xEEF5F7), DARK, Stroke::new(1.0, DARK));
@@ -993,10 +1013,15 @@ fn dials(p: &Painter, r: Rect, d: &Data, th: &Theme) {
             // an enamelled model behind the glass; its wings may reach over the lamps (picked by the user)
             let at = Rect::from_center_size(c, Vec2::splat(rad)).round_ui();
             let paint = Paint { dark: rgb(0x2C373B), light: rgb(0xF4FAFB), line: DARK };
-            parts::craft(p, Rect::from_center_size(c, vec2(1.68, 1.42) * rad), d, paint, parts::TILTED, Some((th.accent, parts::Reach::Ring(if sh.off { ring } else { ring * 0.9 - 11.0 * s }))), || icon(p, icons::ship(d.industrial()), at.size(), at, rgb(0xEEF5F7)));
+            parts::craft(p, Rect::from_center_size(c, vec2(1.68, 1.42) * rad), d, paint, parts::TILTED, Some((th.accent, parts::Reach::Ring(if sh.free() { ring } else { ring * 0.9 - 11.0 * s }))), || icon(p, icons::ship(d.industrial()), at.size(), at, rgb(0xEEF5F7)));
+        }
+        if charge > 0.0 {
+            let w = Rect::from_center_size(c + vec2(0.0, rad * 0.84), vec2(0.66, 0.22) * rad);
+            p.rect(w, 5.0, rgb(0x05080A).gamma_multiply(charge), Stroke::new(1.5, rgb(0x50595D).gamma_multiply(charge)), StrokeKind::Outside);
+            dots(p, w.center(), Align2::CENTER_CENTER, &format!("QD {}", load.text()), (21.0 * s).max(MIN_TEXT), w.width() - 6.0, amber.gamma_multiply(charge));
         }
         // the numbers between lamps and rim, where nothing covers them
-        for (v, (a0, a1)) in lamps.iter().zip(faces(lamps.len())) {
+        for (v, (a0, a1)) in lamps.iter().zip(faces(lamps.len())).filter(|_| fade > 0.0) {
             let at = c + Vec2::angled(((a0 + a1) / 2.0).to_radians()) * rad * 0.913;
             let size = (12.0 * s).max(10.5) * if *v >= 0.995 { 0.86 } else { 1.0 };
             p.text(at, Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), display(size), if level_tone(*v) == Tone::Normal { rgb(0xEEF5F7) } else { YELLOW }.gamma_multiply(fade));

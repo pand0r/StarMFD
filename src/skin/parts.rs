@@ -12,7 +12,7 @@ use crate::i18n::tr;
 use crate::gpu;
 use crate::icons;
 use crate::model::{self, Ship, Shown, View};
-use crate::readings::{Data, Lamp};
+use crate::readings::{Charge, Data, Lamp, Shields};
 use crate::paint::{arc, display, ease, glow_arc, fitted, font, icon, left_of, shine, text_in, width, MIN_TEXT};
 use crate::theme::{Theme, Tone};
 use crate::tiles::{is_emote, Look, TileView};
@@ -85,11 +85,19 @@ pub struct Ring {
     pub tight: bool,
     pub glow: bool,
     pub back: Color32,
+    /// How far the faces have joined to a closed ring (`Around::join`), which leaves `foot` degrees to either side
+    /// of its foot free.
+    pub join: f32,
+    pub foot: f32,
 }
 
 impl Ring {
     pub fn paint(&self, p: &Painter, vals: &[f32], lit: impl Fn(f32) -> Color32, ink: impl Fn(f32) -> Color32) {
         let wide = p.layout_no_wrap("100".into(), display(self.size), Color32::WHITE).size().x / 2.0;
+        if self.join >= 1.0 {
+            return arc(p, self.c, self.rad, 90.0 + self.foot, 450.0 - self.foot, Stroke::new(self.width, self.back));
+        }
+        let closer = |from: f32, to: f32| from + (to - from) * self.join;
         for (k, (v, (a0, a1))) in vals.iter().zip(faces(vals.len())).enumerate() {
             let (mid, half) = ((a0 + a1) / 2.0, (a1 - a0) / 2.0);
             let (side, dir) = (k >= 2, Vec2::angled(((a0 + a1) / 2.0).to_radians()));
@@ -98,6 +106,9 @@ impl Ring {
                 (true, true) => (self.size * 0.8 / self.rad).to_degrees(),
                 (true, false) => 0.0,
             };
+            // they grow towards each other, and into the room of their numbers
+            let gap = closer(gap, if k == 1 { self.foot } else { 0.0 });
+            let half = closer(half, match vals.len() { 1 => 180.0 - self.foot, 2 => 90.0, _ => 45.0 });
             for s in [-1.0, 1.0] {
                 let piece = |to: f32, col: Color32, glow: bool| {
                     let (from, to) = (mid + s * gap, mid + s * (gap + (half - gap) * to));
@@ -121,10 +132,55 @@ pub const TILTED: View = View { turn: 0.0, pitch: 0.95 };
 /// the 0.3 of the drafts (2026-12-31).
 pub const CHASE: View = View { turn: 0.0, pitch: 0.18 };
 
-/// How far the ship has grown into the room its shields left (NAV), from 0 to 1: it takes a moment, in both
-/// directions (the user's wish).
-pub fn grown(p: &Painter, off: bool) -> f32 {
-    ease(p.ctx().animate_bool_with_time(Id::unique("no_shields"), off, 0.4))
+/// What stands around the ship, each from 0 to 1 and never at once (the user's wish).
+pub struct Around {
+    /// Shields or the quantum drive spooling up; the ship grows into their room when neither is there.
+    pub ring: f32,
+    /// How far the parts of the shields have joined for the quantum drive: nothing fades in between (the user's
+    /// wish on 2027-01-01, who picked the ring from three drafts).
+    pub join: f32,
+    /// What the ring tells of the shields: gone when the parts are half way.
+    pub levels: f32,
+    /// What it tells of the quantum drive, from then on.
+    pub charge: f32,
+}
+
+pub fn around(p: &Painter, s: Option<&Shields>) -> Around {
+    let part = |id: &str, on: bool, time: f32| p.ctx().animate_bool_with_time(Id::unique(id), on, time);
+    // slow at both ends, so one sees the parts set off and meet
+    let join = part("nav_join", s.is_some_and(|s| s.off), 0.8);
+    let join = join * join * (3.0 - 2.0 * join);
+    let ring = 1.0 - ease(part("nav_free", s.is_some_and(|s| s.free()), 0.4));
+    Around {
+        ring,
+        join,
+        levels: (1.0 - 2.0 * join).max(0.0) * ring,
+        charge: ease(part("nav_charge", s.is_some_and(|s| s.charge.on), 0.4)) * (2.0 * join - 1.0).max(0.0),
+    }
+}
+
+/// The quantum drive's spool-up in the ring of the joined shields: it fills from the engines up both sides to the
+/// nose. At its foot `gap` degrees to either side stay free for the number.
+#[allow(clippy::too_many_arguments)]
+pub fn charge_ring(p: &Painter, c: Pos2, rad: f32, width: f32, gap: f32, col: Color32, s: &Charge, glow: bool) {
+    let draw = if glow { glow_arc } else { |p: &Painter, c, r, a0, a1, w, col| arc(p, c, r, a0, a1, Stroke::new(w, col)) };
+    for side in [-1.0, 1.0] {
+        let (a, b) = (90.0 + side * gap, 90.0 + side * (gap + (180.0 - gap) * s.level));
+        draw(p, c, rad, a.min(b), a.max(b), width, col);
+        if !s.ready {
+            // its head is the brightest
+            let b0 = b - side * 3.0;
+            arc(p, c, rad, b.min(b0), b.max(b0), Stroke::new(width, Color32::WHITE.gamma_multiply(col.a() as f32 / 255.0)));
+        }
+    }
+    if s.flash > 0.0 {
+        p.circle_stroke(c, rad + width * 2.2 * (1.0 - s.flash), Stroke::new(width * (0.4 + s.flash), col.gamma_multiply(0.55 * s.flash)));
+    }
+}
+
+/// Half the room its number takes, as wide as it gets, so the gap of the ring keeps its size.
+pub fn charge_room(p: &Painter, word: &str, size: f32) -> f32 {
+    ["100 %", word].into_iter().map(|t| width(p, t, size, display)).fold(0.0, f32::max) / 2.0 + 5.0
 }
 /// From right above, for a drawing.
 pub const PLAN: View = View { turn: 0.0, pitch: std::f32::consts::FRAC_PI_2 };
