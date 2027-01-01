@@ -1,5 +1,5 @@
 //! The player's ship in 3D: a small model the desktop app makes out of the game (`gamemodel.rs`),
-//! how far its gear is out, and its picture.
+//! how far its gear is out and its thrusters are turned for VTOL, and its picture.
 //!
 //! The graphics card draws the picture (`gpu.rs`). `picture` does the same without one, for the tests.
 
@@ -36,12 +36,42 @@ fn cross(a: Point, b: Point) -> Point {
 }
 
 /// A piece of the ship that keeps its form.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Part {
     /// Where it is while the gear goes out, in even steps; a single one for a part that stays.
     pub way: Vec<Place>,
     /// Gone while the gear is up: a leg lies behind its doors then.
     pub leg: bool,
+    /// How VTOL moves it on from there, in even steps: with the gear up, and with it down where that differs.
+    /// Empty for a part VTOL leaves alone.
+    pub hover: [Vec<Place>; 2],
+    /// `hover` is seen from the part itself, not from the ship: for one that hangs on what the gear moves.
+    pub inner: bool,
+}
+
+impl Part {
+    /// With the gear and VTOL so far `out`, each from 0 to 1.
+    pub fn at(&self, [gear, hover]: [f32; 2]) -> Place {
+        let at = along(&self.way, gear);
+        let [up, down] = &self.hover;
+        if up.is_empty() || hover <= 0.0 {
+            return at;
+        }
+        // shortcut: exact with the gear up or down; halfway a part that both move takes the mean of the two
+        let on = if down.is_empty() { along(up, hover) } else { mix(&along(up, hover), &along(down, hover), gear.clamp(0.0, 1.0)) };
+        if self.inner { chain(&at, &on) } else { chain(&on, &at) }
+    }
+}
+
+/// Between two places that are near each other: a straight line is close enough.
+pub fn mix(a: &Place, b: &Place, k: f32) -> Place {
+    std::array::from_fn(|r| std::array::from_fn(|c| a[r][c] + (b[r][c] - a[r][c]) * k))
+}
+
+/// So far (0 to 1) along a way of even steps.
+fn along(way: &[Place], k: f32) -> Place {
+    let x = k.clamp(0.0, 1.0) * (way.len() - 1) as f32;
+    mix(&way[x as usize], &way[(x as usize + 1).min(way.len() - 1)], x.fract())
 }
 
 /// x is right, y ahead, z up, in metres.
@@ -58,24 +88,32 @@ pub struct Ship {
     pub guns: Vec<Point>,
     /// Time the gear takes; 0 for a ship without one that moves.
     pub secs: f32,
+    /// Time its thrusters take to turn for VTOL; 0 for a ship where nothing turns.
+    pub hover_secs: f32,
+    /// They turn for landing too, with the gear.
+    pub hover_lands: bool,
 }
 
 /// Raise it when the bytes mean something else.
-const MARK: &[u8; 8] = b"SMFDsh01";
+const MARK: &[u8; 8] = b"SMFDsh02";
+/// Up to 0.6.0, without VTOL: still read, such a model serves until the new ones are made.
+const MARK_1: &[u8; 8] = b"SMFDsh01";
 
 impl Ship {
     pub fn write(&self) -> Vec<u8> {
         let far = self.points.iter().flat_map(|p| p.0).fold(0.001f32, |m, v| m.max(v.abs()));
         let mut b = MARK.to_vec();
-        for v in [self.secs, far] {
+        for v in [self.secs, far, self.hover_secs] {
             b.extend(v.to_le_bytes());
         }
+        b.push(self.hover_lands as u8);
         for n in [self.parts.len(), self.points.len(), self.faces.len()] {
             b.extend((n as u32).to_le_bytes());
         }
         for part in &self.parts {
-            b.extend([part.leg as u8, part.way.len() as u8]);
-            part.way.iter().flatten().flatten().for_each(|v| b.extend(v.to_le_bytes()));
+            let [up, down] = &part.hover;
+            b.extend([part.leg as u8 | (part.inner as u8) << 1, part.way.len() as u8, up.len() as u8, down.len() as u8]);
+            part.way.iter().chain(up).chain(down).flatten().flatten().for_each(|v| b.extend(v.to_le_bytes()));
         }
         for (p, part) in &self.points {
             p.iter().for_each(|v| b.extend(((v / far * 32767.0).round() as i16).to_le_bytes()));
@@ -92,7 +130,8 @@ impl Ship {
 
     /// `None` for anything `write` did not make.
     pub fn read(b: &[u8]) -> Option<Self> {
-        let mut rest = b.strip_prefix(MARK)?;
+        let old = b.starts_with(MARK_1);
+        let mut rest = b.strip_prefix(if old { MARK_1 } else { MARK })?;
         let mut take = |n: usize| {
             let (a, r) = rest.split_at_checked(n)?;
             rest = r;
@@ -100,17 +139,24 @@ impl Ship {
         };
         let float = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
         let short = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]);
-        let head = take(20)?;
-        let (secs, far) = (float(head), float(&head[4..]));
-        let count = |i: usize| u32::from_le_bytes([head[8 + i * 4], head[9 + i * 4], head[10 + i * 4], head[11 + i * 4]]) as usize;
-        let mut ship = Self { secs, ..Default::default() };
+        let (secs, far) = (float(take(4)?), float(take(4)?));
+        let hover_secs = if old { 0.0 } else { float(take(4)?) };
+        let hover_lands = !old && take(1)?[0] != 0;
+        let head = take(12)?;
+        let count = |i: usize| u32::from_le_bytes([head[i * 4], head[1 + i * 4], head[2 + i * 4], head[3 + i * 4]]) as usize;
+        let mut ship = Self { secs, hover_secs, hover_lands, ..Default::default() };
         for _ in 0..count(0) {
-            let [leg, n] = *take(2)? else { return None };
-            let way: Vec<Place> = take(n as usize * 48)?.chunks_exact(48).map(|m| std::array::from_fn(|r| std::array::from_fn(|c| float(&m[(r * 4 + c) * 4..])))).collect();
-            if way.is_empty() || way.iter().flatten().flatten().any(|v| !v.is_finite()) {
+            let [kind, n] = *take(2)? else { return None };
+            let [up, down] = if old { [0, 0] } else { take(2)?.try_into().ok()? };
+            let mut ways = |n: u8| -> Option<Vec<Place>> {
+                let way: Vec<Place> = take(n as usize * 48)?.chunks_exact(48).map(|m| std::array::from_fn(|r| std::array::from_fn(|c| float(&m[(r * 4 + c) * 4..])))).collect();
+                way.iter().flatten().flatten().all(|v| v.is_finite()).then_some(way)
+            };
+            let (way, hover) = (ways(n)?, [ways(up)?, ways(down)?]);
+            if way.is_empty() {
                 return None;
             }
-            ship.parts.push(Part { way, leg: leg != 0 });
+            ship.parts.push(Part { way, leg: kind & 1 != 0, hover, inner: kind & 2 != 0 });
         }
         for p in take(count(1).checked_mul(8)?)?.chunks_exact(8) {
             ship.points.push((std::array::from_fn(|k| short(&p[k * 2..]) as i16 as f32 / 32767.0 * far), short(&p[6..])));
@@ -122,7 +168,7 @@ impl Ship {
             let n = take(1)?[0] as usize;
             list.extend(take(n * 12)?.chunks_exact(12).map(|p| std::array::from_fn::<f32, 3, _>(|k| float(&p[k * 4..]))));
         }
-        let whole = rest.is_empty() && secs.is_finite() && far.is_finite() && !ship.faces.is_empty();
+        let whole = rest.is_empty() && secs.is_finite() && hover_secs.is_finite() && far.is_finite() && !ship.faces.is_empty();
         let known = ship.points.iter().all(|p| (p.1 as usize) < ship.parts.len()) && ship.faces.iter().flatten().all(|i| (*i as usize) < ship.points.len());
         (whole && known).then(|| {
             ship.soften();
@@ -162,17 +208,9 @@ impl Ship {
         n.map(|v| v / len)
     }
 
-    /// Where every part is with the gear `out` (0 up, 1 down); `None` for a leg that is away.
-    fn posed(&self, out: f32) -> Vec<Option<Place>> {
-        self.parts
-            .iter()
-            .map(|p| {
-                let x = out.clamp(0.0, 1.0) * (p.way.len() - 1) as f32;
-                let (a, b) = (&p.way[x as usize], &p.way[(x as usize + 1).min(p.way.len() - 1)]);
-                // the steps are small, so a straight line between them is near enough
-                (!p.leg || out > 0.0).then(|| std::array::from_fn(|r| std::array::from_fn(|c| a[r][c] + (b[r][c] - a[r][c]) * x.fract())))
-            })
-            .collect()
+    /// Where every part is with the gear and VTOL so far `out` (0 up, 1 down); `None` for a leg that is away.
+    fn posed(&self, out: [f32; 2]) -> Vec<Option<Place>> {
+        self.parts.iter().map(|p| (!p.leg || out[0] > 0.0).then(|| p.at(out))).collect()
     }
 
     /// A made-up ship for the demo, the tests and the screenshots.
@@ -262,7 +300,7 @@ pub struct Framed {
 }
 
 impl Framed {
-    pub fn new(ship: &Ship, out: f32, view: View, fine: usize, size: [usize; 2]) -> Self {
+    pub fn new(ship: &Ship, out: [f32; 2], view: View, fine: usize, size: [usize; 2]) -> Self {
         let axes = view.axes();
         let eye: Place = axes.map(|a| [a[0], a[1], a[2], 0.0]);
         let seen_as: Vec<Option<Place>> = ship.posed(out).iter().map(|w| w.as_ref().map(|w| chain(&eye, w))).collect();
@@ -304,7 +342,7 @@ impl Framed {
 
 /// The ship as large as fits into `w` × `h`, drawn by the processor. The app has the graphics card do it
 /// (`gpu.rs`), by the same rules.
-pub fn picture(ship: &Ship, out: f32, view: View, paint: Paint, fine: usize, [w, h]: [usize; 2]) -> (ColorImage, Shown) {
+pub fn picture(ship: &Ship, out: [f32; 2], view: View, paint: Paint, fine: usize, [w, h]: [usize; 2]) -> (ColorImage, Shown) {
     let (fw, fh) = (w * fine, h * fine);
     let mut f = Framed::new(ship, out, view, fine, [fw, fh]);
     let (middle, scale, far, shown) = (f.middle, f.scale, f.far() * f.scale, f.shown());
@@ -415,11 +453,13 @@ pub fn picture(ship: &Ship, out: f32, view: View, paint: Paint, fine: usize, [w,
     (ColorImage::new([w, h], pixels), shown)
 }
 
-/// How far the gear is, and with it the view: the game tells only that it moves, not how far it got.
+/// How far the gear and VTOL are, and with the gear the view: the game tells only that they move, not how far they got.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Gear {
     /// 0 up, 1 down.
     pub out: f32,
+    /// VTOL: 0 off, 1 its thrusters are turned.
+    pub hover: f32,
     /// 0: seen as in flight, 1: the eye has come down to the ship's own height, where its gear shows.
     pub tilt: f32,
     /// 0: as in flight, 1: in quantum travel, where the eye is behind the ship and streaks rush past it.
@@ -433,24 +473,28 @@ const TILT: f32 = 0.7;
 
 impl Gear {
     /// As the ship is found: nothing moves yet.
-    pub fn new(down: bool, now: f64) -> Self {
-        let out = if down { 1.0 } else { 0.0 };
-        Self { out, tilt: out, jump: 0.0, at: now }
+    pub fn new(down: bool, hover: bool, now: f64) -> Self {
+        let [out, hover] = [down, hover].map(|on| if on { 1.0 } else { 0.0 });
+        Self { out, hover, tilt: out, jump: 0.0, at: now }
     }
 
-    /// On to `now`; `secs`: what the whole way takes; `jump`: the ship travels through quantum.
-    pub fn step(&mut self, down: bool, jump: bool, secs: f32, now: f64) {
+    /// On to `now`; `secs`: what the whole way takes, for the gear and for VTOL; `jump`: the ship travels
+    /// through quantum.
+    pub fn step(&mut self, down: bool, hover: bool, jump: bool, secs: [f32; 2], now: f64) {
         // a window that was hidden for long goes on from where it was, not at once to the end
         let dt = (now - self.at).clamp(0.0, 0.25) as f32;
         self.at = now;
-        let to = if down { 1.0 } else { 0.0 };
-        self.out = if secs > 0.0 { toward(self.out, to, dt / secs) } else { to };
+        let go = |v: f32, on: bool, secs: f32| {
+            let to = if on { 1.0 } else { 0.0 };
+            if secs > 0.0 { toward(v, to, dt / secs) } else { to }
+        };
+        (self.out, self.hover) = (go(self.out, down, secs[0]), go(self.hover, hover, secs[1]));
         self.tilt = toward(self.tilt, self.down_here(), dt / TILT);
         self.jump = toward(self.jump, if jump { 1.0 } else { 0.0 }, dt / TILT);
     }
 
     pub fn moves(&self) -> bool {
-        self.out.fract() != 0.0 || self.tilt != self.down_here() || self.jump.fract() != 0.0
+        self.out.fract() != 0.0 || self.hover.fract() != 0.0 || self.tilt != self.down_here() || self.jump.fract() != 0.0
     }
 
     /// Where the eye goes to: it stays behind the ship until the gear is all the way up.
@@ -485,8 +529,8 @@ impl Craft {
 #[derive(Clone)]
 pub struct Now {
     pub ship: Arc<Ship>,
-    /// The gear: 0 up, 1 down.
-    pub out: f32,
+    /// The gear: 0 up, 1 down; and VTOL: 0 off, 1 on.
+    pub out: [f32; 2],
     /// How far the eye has come down.
     pub tilt: f32,
     /// ... and to which pitch (`View`): 0 is right behind the ship.
@@ -502,6 +546,8 @@ struct Held {
     class: String,
     ship: Option<Arc<Ship>>,
     gear: Option<Gear>,
+    /// What the game said last about VTOL.
+    vtol: bool,
 }
 
 // like the stats: the window sets it once per frame, the instruments read it
@@ -511,17 +557,19 @@ thread_local! {
 
 /// Another ship.
 pub fn set(craft: &Craft) {
-    HELD.set(Held { class: craft.class.clone(), ship: Ship::read(&craft.ship).map(Arc::new), gear: None });
+    HELD.set(Held { class: craft.class.clone(), ship: Ship::read(&craft.ship).map(Arc::new), ..Default::default() });
 }
 
-/// Moves the gear on to `now`; `down`: where it is or goes to, unset when the game does not say; `jump`: the
-/// ship travels through quantum. True while something moves.
-pub fn step(down: Option<bool>, jump: bool, now: f64) -> bool {
+/// Moves the gear and VTOL on to `now`; `down`, `hover`: where they are or go to, unset when the game does not
+/// say; `jump`: the ship travels through quantum. True while something moves.
+pub fn step(down: Option<bool>, hover: Option<bool>, jump: bool, now: f64) -> bool {
     HELD.with_borrow_mut(|h| {
         let Some(ship) = &h.ship else { return false };
         let down = down.unwrap_or(h.gear.is_some_and(|g| g.out >= 0.5));
-        let gear = h.gear.get_or_insert(Gear::new(down, now));
-        gear.step(down, jump, ship.secs, now);
+        h.vtol = hover.unwrap_or(h.vtol);
+        let hover = h.vtol || ship.hover_lands && down;
+        let gear = h.gear.get_or_insert(Gear::new(down, hover, now));
+        gear.step(down, hover, jump, [ship.secs, ship.hover_secs], now);
         gear.moves()
     })
 }
@@ -532,7 +580,7 @@ pub fn now(class: &str) -> Option<Now> {
         let (ship, g) = (h.ship.as_ref().filter(|_| h.class == class)?, h.gear?);
         let down = landed(class);
         let lies = |v: f32| if down.is_some() { v } else { 0.0 };
-        Some(Now { ship: Arc::clone(ship), out: g.out, tilt: lies(g.tilt), down: down.unwrap_or(0.0), jump: g.jump, behind: lies(g.jump) })
+        Some(Now { ship: Arc::clone(ship), out: [g.out, g.hover], tilt: lies(g.tilt), down: down.unwrap_or(0.0), jump: g.jump, behind: lies(g.jump) })
     })
 }
 
@@ -559,7 +607,7 @@ pub fn sample_or_file() -> Arc<Ship> {
 
 /// Fuselage, wings, engines, and three legs behind their doors.
 fn sample() -> Ship {
-    let mut s = Ship { secs: 3.0, ..Default::default() };
+    let mut s = Ship { secs: 3.0, hover_secs: 2.0, ..Default::default() };
     // a tube through rings: place along the ship, half width, half height, height of its middle
     fn tube(s: &mut Ship, part: Part, x: f32, rings: &[[f32; 4]], sides: usize) {
         let n = s.parts.len() as u16;
@@ -585,11 +633,17 @@ fn sample() -> Ship {
             (1..k - 1).for_each(|i| s.faces.push([at(ring, 0), at(ring, i), at(ring, i + 1)]));
         }
     }
-    let still = || Part { way: vec![STAY], leg: false };
+    let still = || Part { way: vec![STAY], ..Default::default() };
     tube(&mut s, still(), 0.0, &[[9.5, 0.25, 0.15, -0.1], [6.0, 0.9, 0.6, 0.0], [2.0, 1.4, 0.95, 0.1], [-4.0, 1.5, 1.0, 0.1], [-6.5, 1.0, 0.7, 0.2]], 8);
     tube(&mut s, still(), 0.0, &[[5.2, 0.1, 0.1, 0.55], [3.8, 0.5, 0.45, 0.8], [1.6, 0.5, 0.4, 1.0], [0.2, 0.15, 0.1, 1.05]], 6);
     for side in [-1.0f32, 1.0] {
-        tube(&mut s, still(), 2.1 * side, &[[1.5, 0.45, 0.4, 0.1], [-1.0, 0.7, 0.65, 0.1], [-6.0, 0.7, 0.65, 0.1], [-7.6, 0.45, 0.45, 0.1]], 8);
+        tube(&mut s, still(), 2.1 * side, &[[1.5, 0.45, 0.4, 0.1], [-1.0, 0.7, 0.65, 0.1], [-6.0, 0.7, 0.65, 0.1]], 8);
+        // the nozzle turns down for VTOL
+        let turn = (0..=24).map(|k| {
+            let (sin, cos) = (k as f32 / 24.0 * 1.4).sin_cos();
+            chain(&[[1.0, 0.0, 0.0, 0.0], [0.0, cos, -sin, -6.0], [0.0, sin, cos, 0.1]], &[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 6.0], [0.0, 0.0, 1.0, -0.1]])
+        });
+        tube(&mut s, Part { hover: [turn.collect(), Vec::new()], ..still() }, 2.1 * side, &[[-6.0, 0.7, 0.65, 0.1], [-7.6, 0.45, 0.45, 0.1]], 8);
         // a wing and a fin: flat, swept back
         for (tip, root) in [([[7.5, -4.0, -0.4], [7.5, -5.8, -0.4]], [[2.4, 0.5, 0.1], [2.4, -5.0, 0.1]]), ([[3.6, -6.6, 2.6], [3.6, -7.8, 2.6]], [[2.3, -4.0, 0.5], [2.3, -6.8, 0.5]])] {
             let n = s.parts.len() as u16;
@@ -616,14 +670,14 @@ fn sample() -> Ship {
             let (sin, cos) = ((1.0 - ((k - 0.25) / 0.75).clamp(0.0, 1.0)) * 1.5).sin_cos();
             [[1.0, 0.0, 0.0, 0.0], [0.0, cos, -sin, 0.0], [0.0, sin, cos, 0.0]]
         });
-        tube(&mut s, Part { way: leg.clone(), leg: true }, 0.0, &[[0.1, 0.1, 0.9, -0.9], [-0.1, 0.1, 0.9, -0.9]], 4);
-        tube(&mut s, Part { way: leg, leg: true }, 0.0, &[[0.45, 0.22, 0.12, -1.85], [-0.45, 0.22, 0.12, -1.85]], 4);
+        tube(&mut s, Part { way: leg.clone(), leg: true, ..Default::default() }, 0.0, &[[0.1, 0.1, 0.9, -0.9], [-0.1, 0.1, 0.9, -0.9]], 4);
+        tube(&mut s, Part { way: leg, leg: true, ..Default::default() }, 0.0, &[[0.45, 0.22, 0.12, -1.85], [-0.45, 0.22, 0.12, -1.85]], 4);
         for side in [-1.0f32, 1.0] {
             let door = swing([at[0] + 0.4 * side, at[1] + 0.8, at[2] - 0.32], &|k| {
                 let (sin, cos) = ((k / 0.3).clamp(0.0, 1.0) * 1.7 * side).sin_cos();
                 [[cos, 0.0, -sin, 0.0], [0.0, 1.0, 0.0, 0.0], [sin, 0.0, cos, 0.0]]
             });
-            tube(&mut s, Part { way: door, leg: false }, -0.2 * side, &[[1.1, 0.19, 0.03, 0.0], [-1.1, 0.19, 0.03, 0.0]], 4);
+            tube(&mut s, Part { way: door, ..Default::default() }, -0.2 * side, &[[1.1, 0.19, 0.03, 0.0], [-1.1, 0.19, 0.03, 0.0]], 4);
         }
     }
     s.engines = vec![[-2.1, -6.0, 0.1], [2.1, -6.0, 0.1]];
@@ -644,7 +698,7 @@ mod tests {
         let ship = Ship::sample();
         let bytes = ship.write();
         let back = Ship::read(&bytes).unwrap();
-        assert_eq!((&back.parts, &back.faces, back.secs), (&ship.parts, &ship.faces, ship.secs));
+        assert_eq!((&back.parts, &back.faces, back.secs, back.hover_secs), (&ship.parts, &ship.faces, ship.secs, ship.hover_secs));
         assert!(back.points.iter().zip(&ship.points).all(|(a, b)| a.1 == b.1 && (0..3).all(|k| (a.0[k] - b.0[k]).abs() < 0.001)));
         // cut off, with something behind it, and with every byte of the head changed
         assert!((0..bytes.len()).step_by(97).all(|n| Ship::read(&bytes[..n]).is_none()));
@@ -653,21 +707,21 @@ mod tests {
             let mut bad = bytes.clone();
             bad[i] ^= 0xff;
             if let Some(s) = Ship::read(&bad) {
-                picture(&s, 0.5, ABOVE, PLAIN, FINE, [8, 8]);
+                picture(&s, [0.5; 2], ABOVE, PLAIN, FINE, [8, 8]);
             }
         }
     }
 
     #[test]
     fn from_above_the_nose_is_up_and_the_picture_is_filled() {
-        let img = picture(&Ship::sample(), 1.0, ABOVE, PLAIN, FINE, [60, 80]).0;
+        let img = picture(&Ship::sample(), [1.0, 0.0], ABOVE, PLAIN, FINE, [60, 80]).0;
         let wide = |img: &ColorImage, y: usize| (0..60).filter(|x| img.pixels()[y * 60 + x].a() > 128).count();
         let rows: Vec<usize> = (0..80).filter(|y| wide(&img, *y) > 0).collect();
         let (nose, long) = (rows[0], rows.len());
         assert!(wide(&img, nose + 3) < 8 && wide(&img, nose + long * 3 / 4) > 40, "{:?}", rows.iter().map(|y| wide(&img, *y)).collect::<Vec<_>>());
         assert!(long > 60 || (0..80).any(|y| wide(&img, y) > 54), "it fills the picture");
         // to the right for a skin that wants it lying
-        let right = picture(&Ship::sample(), 1.0, View { turn: std::f32::consts::FRAC_PI_2, ..ABOVE }, PLAIN, FINE, [80, 60]).0;
+        let right = picture(&Ship::sample(), [1.0, 0.0], View { turn: std::f32::consts::FRAC_PI_2, ..ABOVE }, PLAIN, FINE, [80, 60]).0;
         let high = |x: usize| (0..60).filter(|y| right.pixels()[y * 80 + x].a() > 128).count();
         let cols: Vec<usize> = (0..80).filter(|x| high(*x) > 0).collect();
         assert!(high(cols[cols.len() - 4]) < 8 && high(cols[cols.len() / 4]) > 40, "{:?}", cols.iter().map(|x| high(*x)).collect::<Vec<_>>());
@@ -675,15 +729,15 @@ mod tests {
 
     #[test]
     fn the_gear_takes_its_time_and_turns_back_on_the_way() {
-        let mut g = Gear::new(true, 10.0);
-        g.step(true, false, 3.0, 10.05);
+        let mut g = Gear::new(true, false, 10.0);
+        g.step(true, false, false, [3.0, 2.0], 10.05);
         assert_eq!((g.out, g.tilt, g.moves()), (1.0, 1.0, false), "found with its gear down, nothing moves");
         let mut now = 10.05;
         let mut run = |g: &mut Gear, down: bool, secs: f64| {
             let end = now + secs;
             while now < end - 1e-9 {
                 now += 0.05;
-                g.step(down, false, 3.0, now);
+                g.step(down, false, false, [3.0, 2.0], now);
             }
         };
         run(&mut g, false, 1.5);
@@ -697,24 +751,75 @@ mod tests {
         run(&mut g, false, 1.0);
         assert!(g.out == 0.0 && g.tilt == 0.0 && !g.moves(), "{g:?}");
         // a ship without gear that moves
-        let mut g = Gear::new(true, 0.0);
-        (1..20).for_each(|k| g.step(false, false, 0.0, k as f64 * 0.1));
+        let mut g = Gear::new(true, false, 0.0);
+        (1..20).for_each(|k| g.step(false, false, false, [0.0; 2], k as f64 * 0.1));
         assert!(g.out == 0.0 && g.tilt == 0.0 && !g.moves());
     }
 
     #[test]
+    fn vtol_turns_the_thrusters_in_its_own_time_and_lets_the_view_alone() {
+        set(&Craft { class: "A".into(), ..Craft::sample() });
+        let at = |t: f64, on: Option<bool>| {
+            let moves = step(Some(false), on, false, t);
+            (now("A").unwrap().out, moves)
+        };
+        // found with VTOL on: nothing moves
+        assert_eq!(at(0.0, Some(true)), ([0.0, 1.0], false));
+        (1..=10).for_each(|k| _ = at(k as f64 * 0.1, Some(false)));
+        let (out, moves) = at(1.0, Some(false));
+        assert!((out[1] - 0.5).abs() < 0.01 && moves, "{out:?}");
+        (11..=25).for_each(|k| _ = at(k as f64 * 0.1, Some(false)));
+        assert_eq!(at(2.5, None), ([0.0, 0.0], false), "the game says nothing: it stays");
+        assert_eq!(now("A").unwrap().tilt, 0.0);
+        // one that turns them for landing too: with the gear, and back with it, whatever the game says
+        for (lands, out) in [(true, 1.0), (false, 0.0)] {
+            set(&Craft { class: "A".into(), ship: Ship { hover_lands: lands, ..sample() }.write() });
+            step(Some(true), None, false, 0.0);
+            assert_eq!(now("A").unwrap().out, [1.0, out]);
+            (1..=40).for_each(|k| _ = step(Some(false), None, false, k as f64 * 0.1));
+            assert_eq!(now("A").unwrap().out, [0.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn a_part_that_gear_and_vtol_move_does_both() {
+        let to = |x: f32, z: f32| -> Place { [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, z]] };
+        // a quarter turn about the way ahead
+        let turned: Place = [[0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]];
+        let mut part = Part { way: vec![STAY, to(4.0, 0.0)], leg: false, hover: [vec![STAY, turned], Vec::new()], inner: false };
+        let at = |p: &Part, out| put(&p.at(out), [1.0, 0.0, 0.0]);
+        assert_eq!([at(&part, [0.0, 0.0]), at(&part, [1.0, 0.0])], [[1.0, 0.0, 0.0], [5.0, 0.0, 0.0]]);
+        assert_eq!(at(&part, [1.0, 1.0]), [0.0, 0.0, -5.0], "about the ship");
+        part.inner = true;
+        assert_eq!(at(&part, [1.0, 1.0]), [4.0, 0.0, -1.0], "about itself");
+        part.hover[1] = vec![STAY, to(0.0, 2.0)];
+        assert_eq!([at(&part, [0.0, 1.0]), at(&part, [1.0, 1.0])], [[0.0, 0.0, -1.0], [5.0, 0.0, 2.0]], "another way with the gear down");
+        // it is kept, and a model from before VTOL is still read
+        let ship = Ship { parts: vec![part], points: vec![([1.0, 0.0, 0.0], 0); 3], faces: vec![[0, 1, 2]], secs: 3.0, hover_secs: 2.0, ..Default::default() };
+        assert_eq!(Ship::read(&ship.write()).unwrap().parts, ship.parts);
+        let mut old = b"SMFDsh01".to_vec();
+        [3.0f32, 1.0].iter().for_each(|v| old.extend(v.to_le_bytes()));
+        [1u32, 1, 1].iter().for_each(|v| old.extend(v.to_le_bytes()));
+        old.extend([1, 1]);
+        STAY.iter().flatten().for_each(|v| old.extend(v.to_le_bytes()));
+        old.extend([0; 8 + 6 + 2]);
+        let read = Ship::read(&old).unwrap();
+        assert_eq!((read.secs, read.hover_secs, &read.parts), (3.0, 0.0, &vec![Part { way: vec![STAY], leg: true, ..Default::default() }]));
+    }
+
+    #[test]
     fn quantum_travel_takes_the_eye_behind_the_ship_and_back() {
-        let mut g = Gear::new(false, 0.0);
-        g.step(false, true, 3.0, 0.2);
+        let mut g = Gear::new(false, false, 0.0);
+        g.step(false, false, true, [3.0, 2.0], 0.2);
         assert!(g.jump > 0.0 && g.jump < 1.0 && g.moves() && g.out == 0.0, "{g:?}");
-        (3..30).for_each(|k| g.step(false, true, 3.0, k as f64 * 0.1));
+        (3..30).for_each(|k| g.step(false, false, true, [3.0, 2.0], k as f64 * 0.1));
         assert!(g.jump == 1.0 && !g.moves(), "{g:?}");
-        (30..60).for_each(|k| g.step(false, false, 3.0, k as f64 * 0.1));
+        (30..60).for_each(|k| g.step(false, false, false, [3.0, 2.0], k as f64 * 0.1));
         assert!(g.jump == 0.0 && !g.moves(), "{g:?}");
         // a ship that stands upright is seen from above all the same, with the streaks around it
         for (class, behind) in [("AEGS_Gladius", 1.0), ("GAMA_Hyun", 1.0), ("GAMA_Syulen", 0.0)] {
             set(&Craft { class: class.into(), ..Craft::sample() });
-            (0..30).for_each(|k| _ = step(Some(false), true, k as f64 * 0.1));
+            (0..30).for_each(|k| _ = step(Some(false), None, true, k as f64 * 0.1));
             assert!(now(class).is_some_and(|n| n.jump == 1.0 && n.behind == behind), "{class}");
         }
     }
@@ -722,31 +827,31 @@ mod tests {
     #[test]
     fn only_the_ship_of_this_name_shows() {
         set(&Craft { class: "A".into(), ..Craft::sample() });
-        assert!(now("A").is_none() && !step(Some(true), false, 1.0), "found with its gear down");
-        assert!(now("A").is_some_and(|n| n.out == 1.0) && now("B").is_none());
-        assert!(step(Some(false), false, 1.1));
+        assert!(now("A").is_none() && !step(Some(true), None, false, 1.0), "found with its gear down");
+        assert!(now("A").is_some_and(|n| n.out == [1.0, 0.0]) && now("B").is_none());
+        assert!(step(Some(false), None, false, 1.1));
         set(&Craft { class: "A".into(), ..Default::default() });
-        assert!(!step(None, false, 2.0) && now("A").is_none());
+        assert!(!step(None, None, false, 2.0) && now("A").is_none());
     }
 
     #[test]
     fn a_gatac_ship_that_stands_upright_is_always_seen_from_above() {
         for (class, tilt, down) in [("GAMA_Syulen", 0.0, 0.0), ("GAMA_Hyun", 1.0, 1.3), ("GAMA_Railen", 1.0, 0.0), ("gama_tyilui_PU_AI", 1.0, 0.0), ("AEGS_Gladius", 1.0, 0.0)] {
             set(&Craft { class: class.into(), ..Craft::sample() });
-            step(Some(true), false, 1.0);
-            assert!(now(class).is_some_and(|n| n.out == 1.0 && n.tilt == tilt && n.down == down), "{class}");
+            step(Some(true), None, false, 1.0);
+            assert!(now(class).is_some_and(|n| n.out == [1.0, 0.0] && n.tilt == tilt && n.down == down), "{class}");
         }
     }
 
     #[test]
     fn a_picture_tells_where_something_is() {
         let ship = Ship::sample();
-        let (_, shown) = picture(&ship, 0.0, ABOVE, PLAIN, FINE, [60, 80]);
+        let (_, shown) = picture(&ship, [0.0, 0.0], ABOVE, PLAIN, FINE, [60, 80]);
         let [l, r] = shown.sides(&ship.engines).unwrap();
         assert!((l[0] + r[0] - 1.0).abs() < 0.01 && l[0] < 0.45 && l[1] > 0.6 && l[1] < 1.0, "{l:?} {r:?}");
         assert!(shown.sides(&[]).is_none());
         // straight from behind: right is right, up is up, and its length does not show
-        let (_, shown) = picture(&ship, 1.0, View { turn: 0.0, pitch: 0.0 }, PLAIN, FINE, [60, 80]);
+        let (_, shown) = picture(&ship, [1.0, 0.0], View { turn: 0.0, pitch: 0.0 }, PLAIN, FINE, [60, 80]);
         let ([x, y], from) = (shown.at([0.0; 3]), |p| shown.at(p));
         assert!(from([1.0, 0.0, 0.0])[0] > x && from([0.0, 0.0, 1.0])[1] < y && from([0.0, 5.0, 0.0]) == [x, y]);
         assert_eq!(shown.sides(&[[0.0, 1.0, 0.0]]).map(|[a, b]| a == b), Some(true));
@@ -754,7 +859,7 @@ mod tests {
         let mut odd = sample();
         let tip = odd.points.iter_mut().max_by(|a, b| a.0[0].total_cmp(&b.0[0])).unwrap();
         tip.0[0] *= 2.0;
-        let (_, shown) = picture(&odd, 1.0, ABOVE, PLAIN, FINE, [60, 80]);
+        let (_, shown) = picture(&odd, [1.0, 0.0], ABOVE, PLAIN, FINE, [60, 80]);
         assert_eq!(shown.at([0.0; 3])[0], 0.5);
     }
 
@@ -763,7 +868,7 @@ mod tests {
     fn the_ship_keeps_its_size_when_its_gear_begins_and_ends_to_move() {
         let ship = Ship::sample();
         let wide = |out, fine, view| {
-            let shown = picture(&ship, out, view, PLAIN, fine, [100, 100]).1;
+            let shown = picture(&ship, [out, 0.0], view, PLAIN, fine, [100, 100]).1;
             shown.at([1.0, 0.0, 0.0])[0] - shown.at([0.0; 3])[0]
         };
         for (still, moving, view) in [(0.0, 0.002, ABOVE), (1.0, 0.998, View { turn: 0.0, pitch: 0.0 })] {
@@ -775,7 +880,7 @@ mod tests {
     #[test]
     fn a_leg_is_gone_while_the_gear_is_up() {
         let ship = Ship::sample();
-        let away = |out| ship.posed(out).iter().filter(|p| p.is_none()).count();
+        let away = |out| ship.posed([out, 0.0]).iter().filter(|p| p.is_none()).count();
         assert_eq!([away(0.0), away(0.01), away(1.0)], [6, 0, 0]);
     }
 }

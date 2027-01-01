@@ -377,13 +377,17 @@ fn deployment(s: Option<i32>) -> Option<Switch> {
         D::Unspecified => return None,
     })
 }
+/// Whether it is out or on its way out.
+fn out(s: Option<i32>) -> Option<bool> {
+    deployment(s).map(|s| matches!(s, Switch::On | Switch::Moving { to_on: true }))
+}
 /// Whether the landing gear is down or on its way down.
 pub fn gear(f: &Frame) -> Option<bool> {
-    Some(match deployment(flight(f)?.state.as_ref()?.gear)? {
-        Switch::On => true,
-        Switch::Off => false,
-        Switch::Moving { to_on } => to_on,
-    })
+    out(flight(f)?.state.as_ref()?.gear)
+}
+/// Whether the thrusters are turned for VTOL or on their way there; unset where the game does not say.
+pub fn vtol(f: &Frame) -> Option<bool> {
+    out(flight(f)?.state.as_ref()?.vtol)
 }
 fn power(f: &Frame) -> Option<&VehiclePowerState> {
     veh(f)?.power.as_ref()

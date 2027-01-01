@@ -1342,7 +1342,7 @@ impl App {
         if self.host.craft_seen.has_changed().unwrap_or(false) {
             model::set(&self.host.craft_seen.borrow_and_update());
         }
-        if model::step(frame.as_ref().and_then(pages::gear), frame.as_ref().is_some_and(pages::travelling), now) {
+        if model::step(frame.as_ref().and_then(pages::gear), frame.as_ref().and_then(pages::vtol), frame.as_ref().is_some_and(pages::travelling), now) {
             ctx.request_repaint();
         }
         let seq = frame.as_ref().and_then(|f| f.header.as_ref()).map(|h| h.sequence);

@@ -15,12 +15,12 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use crate::gamedata::{broken, num, Archive, At, Db, DATABASE};
 use crate::i18n::tr;
-use crate::model::{chain, put, Part, Place, Point, Ship, STAY};
+use crate::model::{chain, mix, put, Part, Place, Point, Ship, STAY};
 
 /// Raise it when the models come out differently, so kept ones are made again.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
-/// Steps of the gear's way that are kept.
+/// Steps of the gear's way that are kept, and of VTOL's.
 const STEPS: usize = 32;
 /// The finest model with at most this many faces is taken: for the hull, one leg, one thing it carries.
 const HULL: usize = 45_000;
@@ -324,18 +324,28 @@ fn order(joints: &[Joint]) -> Vec<usize> {
 }
 
 impl Model {
-    /// Where every joint is at every step of the way; `end` in frames.
-    fn way(&self, clip: Option<&Clip>, end: f32) -> Vec<Vec<Place>> {
-        let mut out = vec![vec![STAY; STEPS + 1]; self.joints.len()];
+    /// Where every joint is at every step of the way (`poses`); `end_of_gear` in frames.
+    fn way(&self, clip: Option<&Clip>, end_of_gear: f32, hover: Option<&Clip>) -> Vec<Vec<Place>> {
+        let poses = poses();
+        let mut out = vec![vec![STAY; poses.len()]; self.joints.len()];
         for i in &self.order {
             let j = &self.joints[*i];
             let rest = j.on.map_or(j.rest, |on| chain(&back(&self.joints[on].rest), &j.rest));
             let track = clip.and_then(|c| c.tracks.get(&j.sum));
-            for k in 0..=STEPS {
-                let own = match track {
-                    Some(t) => moved(&rest, t, k as f32 / STEPS as f32 * end),
+            let turn = hover.and_then(|c| Some((c.end, c.tracks.get(&j.sum)?)));
+            for (k, [gear, hover]) in poses.iter().enumerate() {
+                let mut own = match track {
+                    Some(t) => moved(&rest, t, gear * end_of_gear),
                     None => rest,
                 };
+                if let Some((end, t)) = turn {
+                    let turned = moved(&rest, t, hover * end);
+                    // off is where VTOL's movement begins: the files of some ships (MPUV, Terrapin, Reclaimer) show
+                    // them turned at rest. Only a joint the gear really moves begins where the gear has it, and goes
+                    // over to VTOL's way within the first steps
+                    let geared = track.is_some_and(|t| !near(&moved(&rest, t, 0.0), &moved(&rest, t, end_of_gear)));
+                    own = if geared { mix(&own, &turned, (hover * 8.0).min(1.0)) } else { turned };
+                }
                 out[*i][k] = j.on.map_or(own, |on| chain(&out[on][k], &own));
             }
         }
@@ -345,6 +355,13 @@ impl Model {
     fn joint(&self, name: &str) -> Option<usize> {
         self.joints.iter().position(|j| j.name.eq_ignore_ascii_case(name))
     }
+}
+
+/// How far the gear is out and VTOL is on at every step that is worked out: the gear's way, then VTOL's with the
+/// gear up, then VTOL's with the gear down; last both half way.
+fn poses() -> Vec<[f32; 2]> {
+    let steps = || (0..=STEPS).map(|k| k as f32 / STEPS as f32);
+    steps().map(|k| [k, 0.0]).chain(steps().map(|k| [0.0, k])).chain(steps().map(|k| [1.0, k])).chain([[0.5; 2]]).collect()
 }
 
 /// `rest` with what the track tells at a frame; what it does not tell stays, also its size.
@@ -838,17 +855,20 @@ impl Game {
         let doors = gear
             .and_then(|g| self.out_by_list(&hull.clips, &theirs, &list, &d.text(g, "fragment"), &d.text(g, "fragmentDeploy")))
             .or_else(|| self.out_by_name(&hull.clips, true));
+        let hover = self.out_by_list(&hull.clips, &[], &list, "VTOL", "");
         let end = legs.iter().filter_map(|l| l.3.as_ref()).chain(&doors).map(|c| c.end).fold(0.0, f32::max);
 
-        let mut build = Build { ship: Ship { secs: end / FRAMES, parts: vec![Part { way: vec![STAY], leg: false }], ..Default::default() }, ..Default::default() };
-        let ways = hull.way(doors.as_ref(), end);
+        // the database lacks the controller of one ship only, the MPUV with cargo: its sisters turn them to land
+        let (secs, hover_lands) = self.hover(ship).unwrap_or((0.0, true));
+        let mut build = Build { ship: Ship { secs: end / FRAMES, hover_secs: hover.as_ref().map_or(0.0, |h| if secs > 0.0 { secs } else { h.end / FRAMES }), hover_lands, parts: vec![Part { way: vec![STAY], ..Default::default() }], ..Default::default() }, ..Default::default() };
+        let ways = hull.way(doors.as_ref(), end, hover.as_ref());
         let long = hull.form.points.iter().map(|(p, on)| put(&ways[*on][0], *p)[1]).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
         build.grain = ((long.1 - long.0) * GRAIN).max(0.002);
         if !build.add(&hull.form, &ways, false) {
             return finer.map(|f| Ok(Err(f))).unwrap_or_else(|| Err(broken()));
         }
         for (on, stays, model, clip) in &legs {
-            let own: Vec<Vec<Place>> = model.way(clip.as_ref(), end).iter().map(|w| w.iter().zip(&ways[*on]).map(|(own, on)| chain(on, own)).collect()).collect();
+            let own: Vec<Vec<Place>> = model.way(clip.as_ref(), end, None).iter().map(|w| w.iter().zip(&ways[*on]).map(|(own, on)| chain(on, own)).collect()).collect();
             if !build.add(&model.form, &own, !stays && clip.is_some()) {
                 notes.push("too many points for a leg".into());
             }
@@ -864,12 +884,26 @@ impl Game {
         Ok(Ok((build.ship, notes)))
     }
 
+    /// Seconds the thrusters take to turn for VTOL, and whether they do so for landing too: the ship's flight
+    /// controller tells.
+    fn hover(&self, ship: At) -> Option<(f32, bool)> {
+        let d = &self.db;
+        let loadout = d.object(self.component(ship, "SEntityComponentDefaultLoadoutParams")?, "loadout")?;
+        let c = d.objects(loadout, "entries").into_iter().find_map(|e| self.component(self.item(e)?, "SCItemFlightControllerParams"))?;
+        Some((d.num(c, "hoverAnimPlaybackDuration") as f32, d.num(c, "hoverAnimPlayInLandingMode") != 0.0))
+    }
+
+    /// What an entry of a loadout puts on its port.
+    fn item(&self, entry: At) -> Option<At> {
+        let named = self.entities.get(&self.db.text(entry, "entityClassName").to_ascii_lowercase()).copied();
+        named.or_else(|| self.db.follow(entry, "entityClassReference"))
+    }
+
     /// Adds what hangs on a model as the maker delivers it, and what hangs on that.
     fn carried(&self, loadout: At, on: &Model, ways: &[Vec<Place>], depth: usize, known: &mut HashMap<String, Option<std::rc::Rc<Model>>>, build: &mut Build) {
         let d = &self.db;
         for e in d.objects(loadout, "entries") {
-            let named = self.entities.get(&d.text(e, "entityClassName").to_ascii_lowercase()).copied();
-            let Some(item) = named.or_else(|| d.follow(e, "entityClassReference")) else { continue };
+            let Some(item) = self.item(e) else { continue };
             let kind = self.component(item, "SAttachableComponentParams").and_then(|c| d.object(c, "AttachDef")).map(|a| d.text(a, "Type")).unwrap_or_default();
             // shortcut: a port is taken for the joint of the same name; the few that name another one are left out
             let (true, Some(at)) = (OUTSIDE.contains(&kind.as_str()), on.joint(&d.text(e, "itemPortName"))) else { continue };
@@ -885,7 +919,7 @@ impl Game {
                     _ => {}
                 }
             }
-            let own: Vec<Vec<Place>> = model.way(None, 0.0).iter().map(|w| w.iter().zip(&ways[at]).map(|(own, on)| chain(on, own)).collect()).collect();
+            let own: Vec<Vec<Place>> = model.way(None, 0.0, None).iter().map(|w| w.iter().zip(&ways[at]).map(|(own, on)| chain(on, own)).collect()).collect();
             // full: the rest would not fit either
             if !build.add(&model.form, &own, false) {
                 return;
@@ -918,9 +952,8 @@ impl Build {
                 let (p, on) = form.points[i];
                 let way = &ways[on];
                 let part = *part_of.entry(on).or_insert_with(|| {
-                    let still = way.iter().all(|w| w.iter().flatten().zip(way[0].iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-3));
-                    (leg || !still).then(|| {
-                        self.ship.parts.push(Part { way: if still { vec![way[0]] } else { way.clone() }, leg });
+                    (leg || !still(way)).then(|| {
+                        self.ship.parts.push(part(way, leg));
                         self.ship.parts.len() as u16 - 1
                     })
                 });
@@ -949,10 +982,46 @@ impl Build {
     }
 }
 
+fn apart(a: &Place, b: &Place) -> f32 {
+    a.iter().flatten().zip(b.iter().flatten()).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+}
+
+/// Whether two places are the same, as far as one could see.
+fn near(a: &Place, b: &Place) -> bool {
+    apart(a, b) < 1e-3
+}
+
+fn still(way: &[Place]) -> bool {
+    way.iter().all(|w| near(w, &way[0]))
+}
+
+/// A piece that moves the way of its joint (`poses`). How VTOL moves it on may be seen from the ship, which is the
+/// same with the gear up and down for a leg on a wing that turns, or from the piece, for a flap in a nacelle that
+/// the gear moves: the one that is nearer to where it really is with both half way.
+fn part(way: &[Place], leg: bool) -> Part {
+    let (gear, turned) = way.split_at(STEPS + 1);
+    let plain = Part { way: if still(gear) { vec![gear[0]] } else { gear.to_vec() }, leg, ..Default::default() };
+    let (up, down) = (&turned[..=STEPS], &turned[STEPS + 1..2 * (STEPS + 1)]);
+    if still(up) && still(down) {
+        return plain;
+    }
+    let seen = |inner: bool| {
+        let [up, down] = [up, down].map(|way| {
+            let back = back(&way[0]);
+            way.iter().map(|w| if inner { chain(&back, w) } else { chain(w, &back) }).collect::<Vec<_>>()
+        });
+        let same = up.iter().zip(&down).all(|(a, b)| near(a, b));
+        Part { hover: [up, if same { Vec::new() } else { down }], inner, ..plain.clone() }
+    };
+    let off = |p: &Part| apart(&p.at([0.5; 2]), &way[way.len() - 1]);
+    let (ship, own) = (seen(false), seen(true));
+    if off(&own) < off(&ship) { own } else { ship }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{picture, Paint, View, FINE};
+    use crate::model::{picture, Framed, Paint, View, FINE};
     use eframe::egui::Color32;
 
     fn put32(b: &mut Vec<u8>, v: &[u32]) {
@@ -1079,7 +1148,7 @@ mod tests {
         let model = Model { order: order(&joints), joints, form, clips: Clips::default() };
         let (clip, end) = Clip::read(&movement(), 0).unwrap();
         assert_eq!((clip.end, end, clip.tracks.len()), (10.0, 40, 1));
-        let way = model.way(Some(&clip), 10.0);
+        let way = model.way(Some(&clip), 10.0, None);
         let near = |a: Point, b: Point| (0..3).all(|k| (a[k] - b[k]).abs() < 0.01);
         // from the body, which stays at 1: 0.5 further, 7 ahead, then 2 more to the right
         assert!(near(put(&way[1][0], [0.0; 3]), [1.5, 7.0, 0.0]) && near(put(&way[1][STEPS], [0.0; 3]), [3.5, 7.0, 0.0]), "{:?}", way[1]);
@@ -1092,15 +1161,40 @@ mod tests {
         // as a list of movements may play it: backwards at half the speed takes twice as long and begins at the end
         let slow = clip.clone().at_speed(-0.5);
         assert_eq!(slow.end, 20.0);
-        assert!(near(put(&model.way(Some(&slow), 20.0)[1][0], [0.0; 3]), [3.5, 7.0, 0.0]) && near(put(&model.way(Some(&slow), 20.0)[1][STEPS], [0.0; 3]), [1.5, 7.0, 0.0]));
-        let back = model.way(Some(&clip.backwards()), 10.0);
+        assert!(near(put(&model.way(Some(&slow), 20.0, None)[1][0], [0.0; 3]), [3.5, 7.0, 0.0]) && near(put(&model.way(Some(&slow), 20.0, None)[1][STEPS], [0.0; 3]), [1.5, 7.0, 0.0]));
+        let back = model.way(Some(&clip.clone().backwards()), 10.0, None);
         assert!(near(put(&back[1][0], [0.0; 3]), [3.5, 7.0, 0.0]) && near(put(&back[1][STEPS], [0.0; 3]), [1.5, 7.0, 0.0]));
         // without a movement every piece is where the file says
-        assert!(near(put(&model.way(None, 0.0)[1][3], [0.0; 3]), [1.5, 0.0, 0.0]));
+        assert!(near(put(&model.way(None, 0.0, None)[1][3], [0.0; 3]), [1.5, 0.0, 0.0]));
 
-        let mut build = Build { ship: Ship { parts: vec![Part { way: vec![STAY], leg: false }], ..Default::default() }, grain: 0.01, ..Default::default() };
+        let mut build = Build { ship: Ship { parts: vec![Part { way: vec![STAY], ..Default::default() }], ..Default::default() }, grain: 0.01, ..Default::default() };
         assert!(build.add(&model.form, &way, false));
         assert_eq!((build.ship.parts.len(), build.ship.faces.len(), build.ship.points.len()), (2, 2, 6), "what stays and the door");
+    }
+
+    /// A door that VTOL moves, on a body that the gear moves, and the other way round.
+    #[test]
+    fn gear_and_vtol_move_what_hangs_on_each_other() {
+        let track = |turn: f32, x: f32| Track { turns: vec![(0.0, [0.0, 0.0, 0.0, 1.0]), (10.0, [0.0, 0.0, (turn / 2.0).sin(), (turn / 2.0).cos()])], ways: vec![(0.0, [x, 0.0, 0.0])] };
+        let clip = |name: &str, track| Clip { end: 10.0, tracks: [(crc(name), track)].into() };
+        let quarter = std::f32::consts::FRAC_PI_2;
+        for (gear, vtol, inner) in [("Body", "Door", true), ("Door", "Body", false)] {
+            let joints = joints(&pieces()).unwrap();
+            let model = Model { order: order(&joints), joints, form: form(&points(), None).unwrap(), clips: Clips::default() };
+            let x = |name| if name == "Body" { 1.0 } else { 0.5 };
+            let ways = model.way(Some(&clip(gear, track(quarter, x(gear)))), 10.0, Some(&clip(vtol, track(quarter, x(vtol)))));
+            let mut build = Build { ship: Ship { parts: vec![Part { way: vec![STAY], ..Default::default() }], ..Default::default() }, grain: 0.01, ..Default::default() };
+            assert!(build.add(&model.form, &ways, false));
+            let door = &build.ship.parts[2];
+            assert_eq!((door.inner, door.hover[0].len(), door.hover[1].len()), (inner, STEPS + 1, 0), "{gear}: the same for both");
+            // both turned: half round, the door half a metre beyond the body, which is at 1
+            let at = |out| {
+                let points: Vec<Point> = Framed::new(&build.ship, out, View { turn: 0.0, pitch: quarter }, 1, [99, 99]).seen_as.iter().map(|m| put(&m.unwrap(), [1.0, 0.0, 0.0])).collect();
+                points[2]
+            };
+            let is = |a: Point, b: Point| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+            assert!(is(at([0.0, 0.0]), [2.5, 0.0, 0.0]) && is(at([1.0, 1.0]), [0.0, 0.5, 0.0]), "{gear}: {:?} {:?}", at([0.0, 0.0]), at([1.0, 1.0]));
+        }
     }
 
     #[test]
@@ -1242,6 +1336,7 @@ mod tests {
             for _ in 0..8 {
                 s.spawn(|| {
                     while let Some(name) = names.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        assert!(!crate::gamedata::playing(), "the game was started");
                         let at = std::time::Instant::now();
                         let got = make(game, name);
                         made.lock().unwrap().push((name.clone(), got, at.elapsed()));
@@ -1252,6 +1347,18 @@ mod tests {
         let mut made = made.into_inner().unwrap();
         made.sort_by(|a, b| a.0.cmp(&b.0));
         made
+    }
+
+    /// The gear's way as the app shows it: with what VTOL does for landing.
+    fn landing(mut ship: Ship) -> Ship {
+        if ship.hover_lands {
+            for p in &mut ship.parts {
+                let way: Vec<Place> = (0..=STEPS).map(|k| p.at([k as f32 / STEPS as f32; 2])).collect();
+                p.way = if still(&way) { vec![way[0]] } else { way };
+                p.hover = Default::default();
+            }
+        }
+        ship
     }
 
     /// What looks odd about the way a ship's gear goes out; nothing for one that moves as expected.
@@ -1386,7 +1493,7 @@ mod tests {
     fn real_gear() {
         let game = Game::open(&crate::gamedata::tests::real_game()).unwrap();
         let all = std::env::var("GEAR_ALL").is_ok();
-        for (name, got, _) in real(&game, |game, name| game.ship(name).map(|(ship, notes)| (odd(&ship), ship.secs, notes))) {
+        for (name, got, _) in real(&game, |game, name| game.ship(name).map(|(ship, notes)| (ship.secs, odd(&landing(ship)), notes)).map(|(secs, odd, notes)| (odd, secs, notes))) {
             match got {
                 Err(e) => println!("{name}: {e}"),
                 Ok((odd, _, notes)) if odd.is_empty() && notes.is_empty() && !all => {}
@@ -1400,12 +1507,16 @@ mod tests {
 
     /// `SHIPS=aegs_gladius,krig SHIP_OUT=sheet.png cargo test real_ships -- --ignored --nocapture`: the ships
     /// of this PC's game whose name has one of the words (none: all), from above and from below, gear up and down.
+    /// `SHIP_VTOL=1`: only the ships that turn something for VTOL, on its way.
     #[test]
     #[ignore]
     fn real_ships() {
         let game = Game::open(&crate::gamedata::tests::real_game()).unwrap();
         let words = std::env::var("SHIPS").unwrap_or_default().to_lowercase();
-        let made = real(&game, |game, name| game.ship(name));
+        let mut made = real(&game, |game, name| game.ship(name));
+        if std::env::var("SHIP_VTOL").is_ok() {
+            made.retain(|m| m.1.as_ref().is_ok_and(|s| s.0.hover_secs > 0.0));
+        }
         let paint = Paint { dark: Color32::from_rgb(20, 45, 60), light: Color32::from_rgb(170, 230, 255), line: Color32::from_rgb(5, 15, 22) };
         let w: usize = std::env::var("SHIP_SIZE").map_or(230, |s| s.parse().unwrap());
         let h = w;
@@ -1417,21 +1528,26 @@ mod tests {
                     let bytes = ship.write();
                     assert_eq!(Ship::read(&bytes).map(|s| s.faces), Some(ship.faces.clone()), "{name}");
                     let legs = ship.parts.iter().filter(|p| p.leg).count();
-                    println!("{name}: {} faces, {} parts, {legs} of legs, {:.1} s, {} KB, {took:.0?} {}", ship.faces.len(), ship.parts.len(), ship.secs, bytes.len() / 1024, notes.join("; "));
+                    println!("{name}: {} faces, {} parts, {legs} of legs, {:.1} s, {} for VTOL in {:.1} s{}, {} KB, {took:.0?} {}", ship.faces.len(), ship.parts.len(), ship.secs, ship.parts.iter().filter(|p| !p.hover[0].is_empty()).count(), ship.hover_secs, if ship.hover_lands { ", also to land" } else { "" }, bytes.len() / 1024, notes.join("; "));
                     // for `SNAP_SHIP`
                     if let Ok(folder) = std::env::var("SHIP_BIN") {
                         std::fs::write(Path::new(&folder).join(format!("{name}.bin")), &bytes).unwrap();
                     }
                     if words != "" {
                         let at = std::time::Instant::now();
-                        (0..20).for_each(|k| _ = picture(ship, k as f32 / 20.0, View { turn: 0.0, pitch: 0.4 }, paint, 1 + k % 2, [300, 300]));
+                        (0..20).for_each(|k| _ = picture(ship, [k as f32 / 20.0, 0.0], View { turn: 0.0, pitch: 0.4 }, paint, 1 + k % 2, [300, 300]));
                         println!("  300 x 300 points take {:.1?}", at.elapsed() / 20);
                     }
                     if std::env::var("SHIP_OUT").is_ok() {
                         let above = View { turn: 0.0, pitch: std::env::var("SHIP_PITCH").map_or(0.95, |s| s.parse().unwrap()) };
                         let behind = View { pitch: 0.0, ..above };
                         // `SHIP_UP`: from above with the gear up
-                        rows.push([(std::env::var("SHIP_UP").map_or(1.0, |_| 0.0), above), (1.0, behind), (0.5, behind), (0.0, behind)].map(|(out, view)| picture(ship, out, view, paint, FINE, [w, h]).0));
+                        rows.push(if std::env::var("SHIP_VTOL").is_ok() {
+                            // VTOL from above, off, half way and on, and from behind on
+                            [([0.0, 0.0], above), ([0.0, 0.5], above), ([0.0, 1.0], above), ([1.0, 1.0], behind)]
+                        } else {
+                            [([std::env::var("SHIP_UP").map_or(1.0, |_| 0.0), 0.0], above), ([1.0, 0.0], behind), ([0.5, 0.0], behind), ([0.0; 2], behind)]
+                        }.map(|([gear, hover], view)| picture(ship, [gear, if ship.hover_lands { f32::max(hover, gear) } else { hover }], view, paint, FINE, [w, h]).0));
                     }
                 }
             }

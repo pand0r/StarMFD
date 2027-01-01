@@ -132,7 +132,7 @@ pub const PLAN: View = View { turn: 0.0, pitch: std::f32::consts::FRAC_PI_2 };
 /// A picture of the ship that was drawn before.
 struct Drawn {
     ship: Arc<Ship>,
-    how: (f32, View, model::Paint, usize, [usize; 2]),
+    how: ([f32; 2], View, model::Paint, usize, [usize; 2]),
     pic: Pic,
     shown: Shown,
     /// Frame that used it last.
@@ -249,7 +249,7 @@ pub fn craft(p: &Painter, r: Rect, d: &Data, paint: model::Paint, view: View, ru
     if size.min_elem() < 4.0 {
         return None;
     }
-    let fine = if !gpu::ready() && (out.fract() != 0.0 || tilt.fract() != 0.0 || behind.fract() != 0.0) { 1 } else { model::FINE };
+    let fine = if !gpu::ready() && (out.iter().any(|o| o.fract() != 0.0) || tilt.fract() != 0.0 || behind.fract() != 0.0) { 1 } else { model::FINE };
     let how = (out, view, paint, fine, [size.x.round() as usize, size.y.round() as usize]);
     let now = p.ctx().cumulative_pass_nr();
     let all = p.ctx().data_mut(|m| Arc::clone(m.get_temp_mut_or_default::<Arc<Mutex<Vec<Drawn>>>>(Id::unique("ships"))));
@@ -939,7 +939,7 @@ mod tests {
         let mut rgba = vec![0u8; N * w * h * 4];
         for k in 0..N {
             let pitch = TILTED.pitch + (CHASE.pitch - TILTED.pitch) * k as f32 / (N - 1) as f32;
-            let img = picture(&Ship::sample(), 0.0, View { turn: 0.0, pitch }, paint, FINE, [w, h]).0;
+            let img = picture(&Ship::sample(), [0.0; 2], View { turn: 0.0, pitch }, paint, FINE, [w, h]).0;
             for (i, c) in img.pixels().iter().enumerate() {
                 let at = ((i / w) * N * w + k * w + i % w) * 4;
                 rgba[at..at + 4].copy_from_slice(&c.to_srgba_unmultiplied());

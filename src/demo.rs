@@ -73,6 +73,8 @@ pub struct Sim {
     gear: bool,
     /// Frame number of the last gear / master-mode switch, to play the in-between state.
     gear_at: u64,
+    vtol: bool,
+    vtol_at: u64,
     nav_at: u64,
     lights: bool,
     power: [bool; 4],
@@ -120,6 +122,8 @@ impl Sim {
             seq: 0,
             gear: shot("FLYING").is_none(),
             gear_at: 0,
+            vtol: false,
+            vtol_at: 0,
             nav_at: 0,
             lights: false,
             power: [true; 4],
@@ -146,6 +150,10 @@ impl Sim {
             "v_toggle_landing_system" => {
                 self.gear = !self.gear;
                 self.gear_at = self.seq;
+            }
+            "v_vtol_toggle" => {
+                self.vtol = !self.vtol;
+                self.vtol_at = self.seq;
             }
             "v_lights" => self.lights = !self.lights,
             "v_power_toggle" => self.power[0] = !self.power[0],
@@ -355,6 +363,13 @@ impl Sim {
         let deploy = |on: bool| {
             Some(if on { VehicleComponentDeploymentState::Deployed } else { VehicleComponentDeploymentState::Retracted } as i32)
         };
+        let moving = |on: bool, at: u64, frames: u64| {
+            if at > 0 && self.seq - at < frames {
+                Some(if on { VehicleComponentDeploymentState::Deploying } else { VehicleComponentDeploymentState::Retracting } as i32)
+            } else {
+                deploy(on)
+            }
+        };
         let av = |on: bool| Some(Availability { enabled: true, active: on });
         let on = |action: &str, default: bool| default != self.toggled.contains(action);
         let ground = matches!(s, Scenario::Ground | Scenario::Hover);
@@ -410,13 +425,9 @@ impl Sim {
                 flight: Some(VehicleFlight {
                     state: Some(VehicleFlightState {
                         is_landed: landed,
-                        // 3 s of moving gear (60 frames at 20 Hz) after each toggle
-                        gear: if self.gear_at > 0 && self.seq - self.gear_at < 60 {
-                            Some(if self.gear { VehicleComponentDeploymentState::Deploying } else { VehicleComponentDeploymentState::Retracting } as i32)
-                        } else {
-                            deploy(self.gear)
-                        },
-                        vtol: None,
+                        // 3 s of moving gear (60 frames at 20 Hz) after each toggle, 2 s for VTOL
+                        gear: moving(self.gear, self.gear_at, 60),
+                        vtol: if ground { None } else { moving(self.vtol, self.vtol_at, 40) },
                         transformation: None,
                     }),
                     settings: (!ground).then(|| VehicleFlightSettings {
@@ -609,6 +620,13 @@ mod tests {
             sim.frame();
         }
         assert_eq!(gear(&sim.frame()), Some(VehicleComponentDeploymentState::Retracted as i32));
+        // VTOL has a state of its own; a ground vehicle has none
+        let vtol = |f: TelemetryStreamResponse| crate::pages::vtol(&f.into());
+        assert_eq!(vtol(sim.frame()), Some(false));
+        sim.apply("v_vtol_toggle");
+        assert_eq!(vtol(sim.frame()), Some(true), "on its way");
+        sim.scenario = Scenario::Ground;
+        assert_eq!(vtol(sim.frame()), None);
     }
 
     #[test]

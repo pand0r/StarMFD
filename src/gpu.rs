@@ -71,7 +71,7 @@ pub fn ready() -> bool {
 }
 
 /// The ship as large as fits into `size`, into `old` if that has the size. `None` without a graphics card.
-pub fn draw(ship: &Arc<Ship>, out: f32, view: View, paint: Paint, size: [usize; 2], old: Option<Canvas>) -> Option<(Canvas, Shown)> {
+pub fn draw(ship: &Arc<Ship>, out: [f32; 2], view: View, paint: Paint, size: [usize; 2], old: Option<Canvas>) -> Option<(Canvas, Shown)> {
     GPU.with_borrow_mut(|g| {
         let g = g.as_mut()?;
         let canvas = old.filter(|c| c.size == size).unwrap_or_else(|| g.canvas(size));
@@ -182,7 +182,7 @@ impl Gpu {
         self.ships.len() - 1
     }
 
-    fn draw(&mut self, ship: &Arc<Ship>, out: f32, view: View, paint: Paint, canvas: &Canvas) -> Shown {
+    fn draw(&mut self, ship: &Arc<Ship>, out: [f32; 2], view: View, paint: Paint, canvas: &Canvas) -> Shown {
         let mesh = self.mesh(ship);
         let mesh = &self.ships[mesh];
         let fine = canvas.size.map(|s| s * FINE);
@@ -258,7 +258,7 @@ mod tests {
         // a row takes a multiple of 256 bytes
         let size = [192, 160];
         let mut old = None;
-        for (out, pitch, turn) in [(0.0, 0.95, 0.0), (0.4, 0.3, 0.0), (1.0, 0.0, 0.0), (1.0, 0.55, 1.57)] {
+        for (out, pitch, turn) in [([0.0, 0.0], 0.95, 0.0), ([0.4, 0.6], 0.3, 0.0), ([1.0, 0.0], 0.0, 0.0), ([1.0, 1.0], 0.55, 1.57)] {
             let view = View { turn, pitch };
             let (canvas, shown) = draw(&ship, out, view, paint, size, old.take()).unwrap();
             let (want, at) = picture(&ship, out, view, paint, FINE, size);
@@ -273,8 +273,8 @@ mod tests {
             let got = buffer.slice(..).get_mapped_range().unwrap().to_vec();
             let off: Vec<u32> = got.chunks(4).zip(want.pixels()).map(|(g, w)| g.iter().zip(w.to_array()).map(|(a, b)| a.abs_diff(b) as u32).max().unwrap()).collect();
             let (mean, wrong) = (off.iter().sum::<u32>() as f32 / off.len() as f32, off.iter().filter(|o| **o > 40).count());
-            eprintln!("out {out} pitch {pitch}: {mean:.2} off on average, {wrong} points by more than 40");
-            assert!(mean < 1.5 && wrong * 50 < off.len(), "out {out} pitch {pitch}: {mean} off on average, {wrong} points by more than 40");
+            eprintln!("out {out:?} pitch {pitch}: {mean:.2} off on average, {wrong} points by more than 40");
+            assert!(mean < 1.5 && wrong * 50 < off.len(), "out {out:?} pitch {pitch}: {mean} off on average, {wrong} points by more than 40");
             assert!(off.iter().zip(want.pixels()).any(|(_, w)| w.a() > 0));
             old = Some(canvas);
         }
