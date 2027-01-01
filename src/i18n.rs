@@ -546,14 +546,18 @@ fn german(en: &str) -> Option<&'static str> {
         "Blueprints, materials, places and scan signatures come from the game on this PC. For them StarMFD has to read the game's file Data.p4k once." => {
             "Blueprints, Materialien, Fundorte und Scan-Signaturen kommen aus dem Spiel auf diesem PC. Dafür muss StarMFD die Datei Data.p4k des Spiels einmal lesen."
         }
-        "From the same file StarMFD can make 3D models of all ships, so that the instruments show the very ship you sit in. That takes about half a minute and 120 MB. Without them you see a plain drawing of a ship." => {
-            "Aus derselben Datei kann StarMFD 3D-Modelle aller Schiffe erzeugen. Dann zeigen die Instrumente genau das Schiff, in dem du sitzt. Das dauert etwa eine halbe Minute und braucht 120 MB. Ohne sie siehst du eine einfache Schiffsgrafik."
+        "StarMFD reads only while Star Citizen is closed, and never changes that file. What it finds stays on this PC and goes to your own tablet only." => {
+            "StarMFD liest nur, solange Star Citizen geschlossen ist, und ändert nie etwas an der Datei. Was es findet, bleibt auf diesem PC und geht nur an dein eigenes Tablet."
         }
-        "StarMFD reads only while Star Citizen is closed, and changes nothing in the game. What it finds stays on this PC and goes to your own tablet only." => {
-            "StarMFD liest nur, solange Star Citizen geschlossen ist, und ändert nichts am Spiel. Was es findet, bleibt auf diesem PC und geht nur an dein eigenes Tablet."
+        "What else do you want to use?" => "Was möchtest du außerdem nutzen?",
+        "Yes, read them" => "Ja, lesen",
+        "Typefaces for the signature scanner" => "Schriften für den Signatur-Scanner",
+        "the digits as the game draws them, to read the scanner's number off the picture once you switch that on under ⚙ › Game & channel" => {
+            "die Ziffern, wie das Spiel sie zeichnet, um die Zahl des Scanners vom Bild abzulesen, sobald du das unter ⚙ › Spiel & Kanal einschaltest"
         }
-        "Yes, with all ships in 3D" => "Ja, mit allen Schiffen in 3D",
-        "Yes, without ships" => "Ja, ohne Schiffe",
+        "more in contract titles and names of ship components, once you press the button under ⚙ › Texts in the game; switched off, the original comes back" => {
+            "mehr in Auftragstiteln und Namen von Schiffskomponenten, sobald du den Knopf unter ⚙ › Texte im Spiel drückst; ausgeschaltet kommt das Original zurück"
+        }
         "Waiting until Star Citizen is closed" => "Wartet, bis Star Citizen geschlossen ist",
         "Star Citizen is running. Close it first." => "Star Citizen läuft. Bitte zuerst schließen.",
         "All ships in 3D" => "Alle Schiffe in 3D",
@@ -567,7 +571,7 @@ fn german(en: &str) -> Option<&'static str> {
         }
         "The last try failed:" => "Der letzte Versuch ist gescheitert:",
         "Not now" => "Jetzt nicht",
-        "You find this again under ⚙ › Game & channel." => "Du findest das später unter ⚙ › Spiel & Kanal.",
+        "You find all of this again under ⚙." => "Du findest das alles später unter ⚙.",
         "The game's data" => "Spieldaten",
         "They are from before the last update." => "Sie stammen von vor dem letzten Update.",
         "Not read yet: blueprints, materials and scan signatures are missing." => "Noch nicht gelesen: Blueprints, Materialien und Scan-Signaturen fehlen.",
@@ -616,6 +620,11 @@ fn german(en: &str) -> Option<&'static str> {
         "Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder, only when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced. The button also lets StarMFD read those texts in Data.p4k." => {
             "Ergänzt die Texte im Spiel selbst, bei Aufträgen und Schiffskomponenten. Dafür legt StarMFD eine global.ini in den Ordner des Spiels, nur wenn du den Knopf drückst. Sie entsteht immer aus den Originaltexten des Spiels: Was andere Programme in dieser Datei geändert haben, wird ersetzt. Mit dem Knopf erlaubst du StarMFD auch, diese Texte in der Data.p4k zu lesen."
         }
+        "Use StarMFD's texts" => "Texte von StarMFD verwenden",
+        "switched off, the original comes back into the game" => "ausgeschaltet kommt das Original zurück ins Spiel",
+        "Nothing of StarMFD is in the game" => "Von StarMFD steht nichts im Spiel",
+        "StarMFD's texts are still in the game" => "Die Texte von StarMFD stehen noch im Spiel",
+        "Still in the game" => "Noch im Spiel",
         "Blueprints in the title" => "Blueprints im Titel",
         "[BP 2/7]: you have two of the seven; [~BP 2/7]: not every time" => "[BP 2/7]: du hast zwei von sieben; [~BP 2/7]: nicht garantiert",
         "Reputation in the title" => "Ruf im Titel",

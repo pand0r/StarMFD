@@ -1354,8 +1354,8 @@ pub fn kept(kept: &Path, stamp: &str) -> Option<(String, bool)> {
 }
 
 /// Reads the game's archive and makes the catalogue out of it, also into the file `kept`. Only with the
-/// player's word (`Host::allow`).
-pub fn make(game: &Path, kept: &Path) -> Result<String, String> {
+/// player's word (`Host::allow`), and the typefaces only if `fonts` are wanted.
+pub fn make(game: &Path, kept: &Path, fonts: bool) -> Result<String, String> {
     let stamp = stamp(game).ok_or_else(|| tr("No game found").to_string())?;
     let archive = Archive::open(&game.join("Data.p4k"), |n| [TEXTS, DATABASE, crate::fonts::LIBRARY].iter().any(|w| n.eq_ignore_ascii_case(w.as_bytes())))?;
     let words = texts(&archive.get(TEXTS)?);
@@ -1363,8 +1363,13 @@ pub fn make(game: &Path, kept: &Path) -> Result<String, String> {
     // it may fail: without the file the next start only takes longer
     let _ = keep(kept, text.as_bytes());
     // the digits of the game's typefaces, for the reader of the scanner's number; without them Windows reads
-    let digits = archive.get(crate::fonts::LIBRARY).map(|library| crate::fonts::patterns(&library)).unwrap_or_default();
-    let _ = keep(&digits_beside(kept), &digits);
+    if fonts {
+        let digits = archive.get(crate::fonts::LIBRARY).map(|library| crate::fonts::patterns(&library)).unwrap_or_default();
+        let _ = keep(&digits_beside(kept), &digits);
+    } else {
+        // those of the game before a patch: a missing file tells that they are still to be read
+        let _ = std::fs::remove_file(digits_beside(kept));
+    }
     Ok(text)
 }
 
@@ -1615,7 +1620,7 @@ pub mod tests {
         let _ = std::fs::remove_file(&out);
         let game = real_game();
         let at = std::time::Instant::now();
-        let text = make(&game, &out).unwrap();
+        let text = make(&game, &out, true).unwrap();
         println!("built {} KB in {:?}", text.len() / 1024, at.elapsed());
         let at = std::time::Instant::now();
         assert_eq!(kept(&out, &stamp(&game).unwrap()), Some((text.clone(), true)));

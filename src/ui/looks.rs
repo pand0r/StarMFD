@@ -319,6 +319,7 @@ fn the_settings_read() {
                 (rig.app.host.ships, rig.app.host.waits) = (j != 1, j == 0);
                 rig.app.host.export_error = (j == 2).then(|| "Data.p4k is not laid out as expected".into());
                 rig.app.host.export = (j == 1).then(|| Export { done: std::sync::mpsc::channel().1, progress: Arc::new(crate::gamemodel::Progress { done: 120.into(), all: 335.into() }), stop: Default::default() });
+                rig.app.host.texts_on = j != 1;
                 rig.app.deck.helmet_key = j != 1;
                 rig.app.settings.listening = (j == 2).then(Vec::new);
                 rig.app.settings.unfolded = if (j + n) % 2 == 0 { !0 } else { 0 };
@@ -344,7 +345,81 @@ fn here() -> tokio::sync::watch::Receiver<gamelog::Game> {
 }
 
 fn asked(again: bool) -> Ask {
-    Ask { stamp: "6 LIVE 100".into(), game: "C:/Games/StarCitizen/LIVE".into(), again, failed: again.then(|| "Data.p4k is not laid out as expected".into()) }
+    Ask { stamp: "6 LIVE 100".into(), game: "C:/Games/StarCitizen/LIVE".into(), again, failed: again.then(|| "Data.p4k is not laid out as expected".into()), uses: None }
+}
+
+/// The switches of the question count once the player says yes, and a no changes nothing. The first time the
+/// ships are proposed, later it is what the player has.
+#[test]
+fn the_question_asks_what_the_data_are_for() {
+    let mut rig = Rig::new(vec2(1280.0, 1000.0));
+    rig.app.host.demo = false;
+    assert_eq!(rig.app.host.uses(), Uses { ships: false, fonts: true, texts: true });
+    rig.app.host.ask = Some(asked(false));
+    rig.settle();
+    rig.tap("Texts in the game");
+    rig.tap("Typefaces for the signature scanner");
+    assert_eq!(rig.app.host.uses(), Uses { ships: false, fonts: true, texts: true }, "not before the yes");
+    rig.tap("Yes, read them");
+    assert_eq!(rig.app.host.uses(), Uses { ships: true, fonts: false, texts: false });
+    assert!(rig.app.host.reading.take().is_some() && rig.app.host.ask.is_none());
+    // after a patch
+    rig.app.host.ask = Some(asked(true));
+    rig.settle();
+    rig.tap("All ships in 3D");
+    rig.tap("Not now");
+    assert_eq!(rig.app.host.uses(), Uses { ships: true, fonts: false, texts: false });
+    rig.app.host.refused.clear();
+    rig.app.host.ask = Some(asked(true));
+    rig.settle();
+    rig.tap("Typefaces for the signature scanner");
+    rig.tap("Yes, read them");
+    assert_eq!(rig.app.host.uses(), Uses { ships: true, fonts: true, texts: false });
+}
+
+/// Without our texts there is nothing to write, but what is still in the game can be taken out.
+#[test]
+fn the_texts_in_the_game_are_switched_off_as_a_whole() {
+    let mut rig = Rig::dressed(vec2(1280.0, 1000.0), SKINS[0], Scenario::OnFoot, "Aegis");
+    rig.app.show_settings = true;
+    rig.app.settings.area = Area::Texts;
+    rig.app.host.game = here();
+    rig.app.host.texts.show(written(false));
+    let shows = |rig: &mut Rig, what: &str| texts(&rig.settle()).iter().any(|(_, t)| t.galley.text().eq_ignore_ascii_case(what));
+    assert!(shows(&mut rig, "Write into the game") && shows(&mut rig, "Route in the title"));
+    rig.app.host.texts_on = false;
+    assert!(!shows(&mut rig, "Write into the game") && !shows(&mut rig, "Route in the title"));
+    assert!(shows(&mut rig, "Restore the original") && shows(&mut rig, "Still in the game"));
+    rig.app.host.texts.show(gametext::Now { status: Some(gametext::Status::Untouched), ..written(false) });
+    assert!(!shows(&mut rig, "Restore the original") && shows(&mut rig, "Off"));
+}
+
+/// The hint that a page scrolls fades in and out at the edges.
+#[test]
+fn the_scroll_hint_comes_and_goes_softly() {
+    let mut rig = Rig::dressed(vec2(1280.0, 400.0), SKINS[0], Scenario::OnFoot, "Aegis");
+    rig.app.show_settings = true;
+    // how strong the hints are, the upper one first
+    let hints = |shapes: &[ClippedShape]| {
+        let mut all: Vec<(f32, u8)> = shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Mesh(m) if m.vertices.len() == 4 && (m.calc_bounds().height() - FADE).abs() < 0.1 => Some((m.calc_bounds().top(), m.vertices[0].color.a())),
+                _ => None,
+            })
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().map(|h| h.1).collect::<Vec<_>>()
+    };
+    assert_eq!(hints(&rig.settle()), [255], "only below");
+    rig.step(vec![egui::Event::PointerMoved(pos2(800.0, 250.0))]);
+    let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };
+    let mut seen = hints(&rig.step(vec![wheel]));
+    for _ in 0..30 {
+        seen.extend(hints(&rig.step(vec![])));
+    }
+    assert!(seen.iter().filter(|a| (1..255).contains(*a)).count() >= 4, "{seen:?}");
+    assert_eq!(hints(&rig.settle()), [255], "only above");
 }
 
 /// A no holds for the game as it is, but without any data only until the next version of StarMFD.

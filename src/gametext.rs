@@ -975,7 +975,7 @@ mod tests {
         let game = crate::gamedata::tests::real_game();
         let at = std::time::Instant::now();
         let stock = unpack(&game.join("Data.p4k"), TEXTS).unwrap();
-        let c = Catalogue::read(crate::gamedata::make(&game, &out.join("catalogue.tsv")).unwrap());
+        let c = Catalogue::read(crate::gamedata::make(&game, &out.join("catalogue.tsv"), false).unwrap());
         println!("read {} bytes in {:?}", stock.len(), at.elapsed());
         let p = Place { game, keep: out.clone() };
         let theirs = fs::read(p.target()).ok();

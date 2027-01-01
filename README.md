@@ -64,7 +64,7 @@
 
 ## ◢ Contract texts in the game
 
-Switched on under ⚙ › *Texts in the game*, written only when you press the button. Every part has a switch of its own. These titles are made up; the tags look exactly like this.
+Switched on under ⚙ › *Texts in the game*, written only when you press the button. Every part has a switch of its own, and one switches all of it off and brings the original back. These titles are made up; the tags look exactly like this.
 
 | Before | With StarMFD | What it tells |
 |---|---|---|
@@ -99,7 +99,7 @@ Switch them any time under ⚙ › *Display* › *Theme*. Every picture shows th
    ```
 3. **Connect:** start the game, copy the passphrase from *Options › Comms, FOIP, VR & Head Tracking*, paste it in StarMFD under ⚙ and press *Connect*.
 
-At the first start StarMFD asks whether it may read the game's data on your PC. That is for blueprints, materials and scan signatures, and, if you like, for 3D models of all ships. It reads only while Star Citizen is closed. Everything else works without it, and you can allow it later under ⚙ › *Game & channel*.
+At the first start StarMFD asks whether it may read the game's data on your PC. That is for blueprints, materials and scan signatures. Three switches in the question choose what else you want to use: 3D models of all ships, the game's typefaces for reading the signature scanner, and StarMFD's texts in the game. It reads only while Star Citizen is closed. Everything else works without it, and you can change all of it later under ⚙.
 
 No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo mode* and pick a situation and a manufacturer.
 
@@ -142,7 +142,7 @@ StarMFD asks GitHub for the latest release at start and then every hour. When a 
 - Where your helmet is comes from the game's own log file (`Game.log`), because the telemetry does not say it. StarMFD finds the folder through the RSI Launcher's log. The blueprints you receive come from the same log and the older ones beside it. All of them are only read, and nothing in them leaves your PC except the helmet's place and your blueprints, to your own iPad.
 - The lists of blueprints, minerals and contracts, and the 3D models of the ships, come from your own `Data.p4k`. StarMFD asks before it reads that file, the first time and again after every patch; it changes nothing in it, and reading takes a few seconds in the background. The result stays on your PC and goes only to your own iPad. You choose whether it also makes 3D models of all ships: about half a minute and 120 MB in `%APPDATA%\StarMFD\data\ships`. No model comes with StarMFD.
 - StarMFD opens `Data.p4k` only while Star Citizen is closed. If the game runs, it waits, and it stops when you start the game. During play it only reads the log, `Game.log`, and looks whether its own `global.ini` is still in place.
-- StarMFD changes nothing in the game's folder on its own. Only when you press *Write into the game* does it put a `global.ini` into `data\Localization\english`, the place Cloud Imperium opened for community translations, and the line `g_language = english` into `user.cfg` if it is missing. The original texts are read from your own `Data.p4k`, which stays untouched. A file that was there before is kept and comes back with *Restore the original*. Press that before you uninstall StarMFD: the texts would stay in the game, and new ones would show as raw keys after its next patch.
+- StarMFD changes nothing in the game's folder on its own. Only when you press *Write into the game* does it put a `global.ini` into `data\Localization\english`, the place Cloud Imperium opened for community translations, and the line `g_language = english` into `user.cfg` if it is missing. The original texts are read from your own `Data.p4k`, which stays untouched. A file that was there before is kept and comes back with *Restore the original*, or when you switch the texts off. Do that before you uninstall StarMFD: the texts would stay in the game, and new ones would show as raw keys after its next patch.
 - The only outside connection is the update check to `api.github.com` (and the download from GitHub when you click update). It sends nothing about you or the game. You can turn it off.
 - The iPad server is off by default. When on, it listens on port 8942, answers only devices from your local network (private, loopback and link-local addresses) and only under the secret link. The passphrase is never sent to the iPad.
 - Actions go through the telemetry service of the game, with one exception: a tap on the helmet tile presses the game's helmet key once, and only in Star Citizen. Cloud Imperium has not said whether programs may do that; ⚙ › *Game & channel* › *Helmet* switches it off. Nothing else presses keys, and no keys are recorded: StarMFD looks at the keyboard only while you set that key.

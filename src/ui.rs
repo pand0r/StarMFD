@@ -329,6 +329,10 @@ struct Host {
     reading: Option<Ask>,
     /// The player wants a 3D model of every ship, made from the game; else the skins draw their plain one.
     ships: bool,
+    /// And the digits of the game's typefaces, for the reader of the scanner's number (`screen::set_patterns`).
+    fonts: bool,
+    /// They were looked for since the player wanted them: not again and again.
+    fonts_tried: bool,
     /// They are being made.
     export: Option<Export>,
     /// `gamemodel::stamp` of the game nothing is left to do for: all are made, or it came to nothing.
@@ -352,6 +356,8 @@ struct Host {
     craft_of: Option<(String, bool, Option<String>)>,
     /// The contract texts in the game itself, and what goes into them.
     texts: Texts,
+    /// The player wants them at all.
+    texts_on: bool,
     text_options: gametext::Options,
 }
 
@@ -368,10 +374,17 @@ enum Question {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Word {
-    /// Also for the models of all ships.
-    WithShips,
-    WithoutShips,
+    Yes(Uses),
     No,
+}
+
+/// What the player wants besides the catalogue, each on its own.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Uses {
+    ships: bool,
+    fonts: bool,
+    texts: bool,
 }
 
 /// The models of all ships while they are being made. Dropped, it ends after the ship it is at.
@@ -414,13 +427,21 @@ struct Ask {
     again: bool,
     /// Why the last try came to nothing.
     failed: Option<String>,
+    /// How the switches of the question stand; they count once the player says yes.
+    uses: Option<Uses>,
+}
+
+/// Where the catalogue made from this game is kept in our `folder`.
+#[cfg(not(target_arch = "wasm32"))]
+fn catalogue_file(folder: &std::path::Path, game: &std::path::Path) -> std::path::PathBuf {
+    folder.join(format!("catalogue-{}.tsv", gamelog::channel(game)))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Ask {
     /// `usable`: there are data from before to go on with.
     fn new(stamp: String, game: std::path::PathBuf, again: bool, usable: bool) -> Self {
-        Self { stamp: if usable { stamp } else { format!("{stamp} v{}", env!("CARGO_PKG_VERSION")) }, game, again, failed: None }
+        Self { stamp: if usable { stamp } else { format!("{stamp} v{}", env!("CARGO_PKG_VERSION")) }, game, again, failed: None, uses: None }
     }
 }
 
@@ -527,6 +548,8 @@ impl Host {
             ask: None,
             reading: None,
             ships: get("ships").as_deref() == Some("1"),
+            fonts: get("fonts").as_deref() != Some("0"),
+            fonts_tried: false,
             export: None,
             exported: None,
             export_error: None,
@@ -540,6 +563,7 @@ impl Host {
             craft_of: None,
             // for all profiles: they share the game
             texts: Texts::new(eframe::storage_dir("StarMFD").map(|d| d.join("texts"))),
+            texts_on: get("texts").as_deref() != Some("0"),
             text_options: gametext::Options::without(&get("texts_off").unwrap_or_default()),
         };
         // after a patch the game's texts have to be written again
@@ -580,6 +604,7 @@ impl Host {
         self.making = None;
         (self.ask, self.reading) = (None, None);
         self.want_ships(self.ships);
+        self.want_fonts(self.fonts);
         self.look_for_catalogue(false);
         self.text_job(Job::Look);
         if !self.demo {
@@ -623,20 +648,22 @@ impl Host {
         let Some(folder) = eframe::storage_dir("StarMFD").filter(|_| self.making.is_none()) else { return };
         let game = self.game_dir();
         let (tx, rx) = std::sync::mpsc::channel();
-        let ctx = self.ctx.clone();
+        let (ctx, fonts) = (self.ctx.clone(), self.fonts);
         self.making = Some(rx);
         std::thread::spawn(move || {
             let made = match game.and_then(|g| Some((crate::gamedata::stamp(&g)?, g))) {
                 None => Made::Failed(tr("No game found").into()),
                 Some((stamp, game)) => {
-                    let file = folder.join(format!("catalogue-{}.tsv", gamelog::channel(&game)));
+                    let file = catalogue_file(&folder, &game);
+                    let digits = crate::gamedata::digits_beside(&file);
                     let made = match crate::gamedata::kept(&file, &stamp) {
-                        Some((text, true)) => Made::Catalogue(text),
-                        _ if allowed => crate::gamedata::make(&game, &file).map_or_else(Made::Failed, Made::Catalogue),
+                        // the player may want the typefaces only now
+                        Some((text, true)) if !allowed || !fonts || digits.exists() => Made::Catalogue(text),
+                        _ if allowed => crate::gamedata::make(&game, &file, fonts).map_or_else(Made::Failed, Made::Catalogue),
                         old => Made::Ask(Ask::new(stamp, game, file.exists(), old.is_some()), old.map(|o| o.0)),
                     };
                     // the digits made with it, for the reader of the scanner's number
-                    crate::screen::set_patterns(&std::fs::read(crate::gamedata::digits_beside(&file)).unwrap_or_default());
+                    crate::screen::set_patterns(&if fonts { std::fs::read(digits).unwrap_or_default() } else { Vec::new() });
                     made
                 }
             };
@@ -667,13 +694,46 @@ impl Host {
     /// Takes the player's word; `read_on` does what it allows.
     fn allow(&mut self, word: Word) {
         let Some(ask) = self.ask.as_ref() else { return };
-        if word == Word::No {
+        let Word::Yes(uses) = word else {
             self.refused = ask.stamp.clone();
             return;
-        }
+        };
         self.reading = self.ask.take();
         self.making = None;
-        self.want_ships(word == Word::WithShips);
+        self.want_ships(uses.ships);
+        self.want_fonts(uses.fonts);
+        self.want_texts(uses.texts);
+    }
+
+    fn uses(&self) -> Uses {
+        Uses { ships: self.ships, fonts: self.fonts, texts: self.texts_on }
+    }
+
+    /// Whether the player wants the game's typefaces. Those read before serve at once, else `read_on` gets them.
+    fn want_fonts(&mut self, on: bool) {
+        (self.fonts, self.fonts_tried, self.glance) = (on, false, None);
+        let kept = self.digits().filter(|_| on).and_then(|f| std::fs::read(f).ok());
+        crate::screen::set_patterns(&kept.unwrap_or_default());
+    }
+
+    /// Where the typefaces of this channel's game are kept. The file is missing as long as they were not read.
+    fn digits(&self) -> Option<std::path::PathBuf> {
+        let (folder, game) = eframe::storage_dir("StarMFD").zip(self.game_dir())?;
+        Some(crate::gamedata::digits_beside(&catalogue_file(&folder, &game)))
+    }
+
+    /// Whether the player wants our texts in the game. Without them the original comes back at once; writing
+    /// takes a press of its own.
+    fn want_texts(&mut self, on: bool) {
+        self.texts_on = on;
+        if !on && self.texts_written() {
+            self.text_job(Job::Restore);
+        }
+    }
+
+    /// Texts of ours are in the game.
+    fn texts_written(&self) -> bool {
+        matches!(self.texts.now().status, Some(gametext::Status::Written { .. }))
     }
 
     /// Whether the player wants the models. Begins anew with them, also after an error; without them the
@@ -708,6 +768,13 @@ impl Host {
             return;
         }
         self.glance = Some(std::time::Instant::now());
+        // the typefaces are wanted since the catalogue was made: it is made once more, with them
+        if let Some(game) = game.as_ref().filter(|g| self.fonts && !self.fonts_tried && self.reading.is_none() && self.making.is_none() && self.may_read(g)) {
+            self.fonts_tried = true;
+            if self.digits().is_some_and(|f| !f.exists()) {
+                self.reading = crate::gamedata::stamp(game).map(|s| Ask::new(s, game.clone(), true, true));
+            }
+        }
         let catalogue = self.reading.is_some() && self.making.is_none();
         let ships = game.filter(|g| self.ships_due(g)).zip(eframe::storage_dir("StarMFD"));
         self.waits = (catalogue || ships.is_some()) && (self.playing)();
@@ -1137,6 +1204,8 @@ impl eframe::App for App {
             storage.set_string("channel", h.pick.borrow().clone());
             storage.set_string("refused", h.refused.clone());
             storage.set_string("ships", flag(h.ships));
+            storage.set_string("fonts", flag(h.fonts));
+            storage.set_string("texts", flag(h.texts_on));
             storage.set_string("helmet_keys", keys::to_text(&h.helmet_keys));
             storage.set_string("scan_read", h.scan_read.to_string());
             let real = h.real(Collection::to_text);
@@ -1445,7 +1514,10 @@ impl App {
                 ui.set_width(w - 40.0);
                 match question {
                     Question::Update => said = settings::offer(ui, th, &self.host.updater.state(), window.height()),
-                    Question::Read => word = self.host.ask.as_ref().and_then(|a| settings::ask(ui, th, a)),
+                    Question::Read => {
+                        let now = self.host.uses();
+                        word = self.host.ask.as_mut().and_then(|a| settings::ask(ui, th, a, now, window.height()));
+                    }
                     Question::Discord => join = settings::invite(ui, th),
                 }
             });
@@ -2274,6 +2346,7 @@ mod tests {
         let stamp = crate::gamedata::stamp(&dir).unwrap();
         let ask = || Ask::new(stamp.clone(), dir.clone(), false, false);
         h.catalogue = Err(Catalogue::UNREAD.into());
+        h.fonts = false;
 
         // not asked yet, and after a no
         h.ships = true;
@@ -2285,7 +2358,7 @@ mod tests {
 
         // yes, but the game runs: it waits
         h.playing = || true;
-        h.allow(Word::WithoutShips);
+        h.allow(Word::Yes(Uses { ships: false, fonts: false, texts: true }));
         look(h);
         assert!(h.waits && h.making.is_none() && h.reading.is_some() && !h.ships);
         assert_eq!(h.catalogue.as_ref().err().map(String::as_str), Some(Catalogue::WAITS));
@@ -2309,6 +2382,25 @@ mod tests {
         // it does not try the same again and again
         look(h);
         assert!(h.export.is_none() && h.export_error.is_some());
+
+        // the typefaces are wanted later: one more read, also only while the game is closed, and only one
+        h.want_ships(false);
+        h.want_fonts(true);
+        h.playing = || true;
+        look(h);
+        assert!(h.waits && h.reading.is_some() && h.making.is_none());
+        h.playing = || false;
+        look(h);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while h.making.is_some() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            h.take_catalogue();
+        }
+        assert!(h.ask.take().is_some_and(|a| a.failed.is_some()) && h.catalogue.is_ok(), "the one there stays in use");
+        look(h);
+        assert!(h.reading.is_none() && h.making.is_none());
+        h.fonts = false;
+
         // from before a patch: not without a new yes
         h.want_ships(true);
         h.catalogue = Ok(Catalogue::read("V\t7 LIVE 100".into()));

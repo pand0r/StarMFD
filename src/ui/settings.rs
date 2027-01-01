@@ -80,9 +80,19 @@ fn action(ui: &mut Ui, th: &Theme, text: &str, w: f32, strong: bool, danger: boo
     resp
 }
 
-/// Why StarMFD wants to read the game's data, and what the player may answer. The answer once there is one.
+/// What is made from the game's data: name and explanation, for the question and the settings alike.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<Word> {
+const SHIPS: (&str, &str) = ("All ships in 3D", "made from the game's data, some 120 MB on this PC; without them the instruments show a plain drawing");
+#[cfg(not(target_arch = "wasm32"))]
+const FONTS: (&str, &str) =
+    ("Typefaces for the signature scanner", "the digits as the game draws them, to read the scanner's number off the picture once you switch that on under ⚙ › Game & channel");
+#[cfg(not(target_arch = "wasm32"))]
+const TEXTS: (&str, &str) =
+    ("Texts in the game", "more in contract titles and names of ship components, once you press the button under ⚙ › Texts in the game; switched off, the original comes back");
+
+/// Why StarMFD wants to read the game's data, and what for, each with a switch. The answer once there is one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &mut Ask, now: Uses, room: f32) -> Option<Word> {
     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
     ui.label(egui::RichText::new(tr("May StarMFD read the game's data?")).size(20.0).strong().color(th.text));
     let why = if ask.again {
@@ -90,21 +100,27 @@ pub(super) fn ask(ui: &mut Ui, th: &Theme, ask: &Ask) -> Option<Word> {
     } else {
         "Blueprints, materials, places and scan signatures come from the game on this PC. For them StarMFD has to read the game's file Data.p4k once."
     };
-    let ships = "From the same file StarMFD can make 3D models of all ships, so that the instruments show the very ship you sit in. That takes about half a minute and 120 MB. Without them you see a plain drawing of a ship.";
-    let how = "StarMFD reads only while Star Citizen is closed, and changes nothing in the game. What it finds stays on this PC and goes to your own tablet only.";
-    for text in [why, ships, how] {
-        ui.label(egui::RichText::new(tr(text)).color(th.text));
-    }
-    caption(ui, th, &ask.game.join("Data.p4k").display().to_string());
-    if let Some(e) = &ask.failed {
-        ui.label(egui::RichText::new(format!("{} {}", tr("The last try failed:"), tr(e))).color(theme::legible(th.alert, th.text, &[th.panel], 4.5)));
-    }
-    let w = ui.available_width();
-    let all = action(ui, th, tr("Yes, with all ships in 3D"), w, true, false).clicked();
-    let w = (w - 10.0) / 2.0;
-    let (some, none) = ui.horizontal(|ui| (action(ui, th, tr("Yes, without ships"), w, false, false).clicked(), action(ui, th, tr("Not now"), w, false, false).clicked())).inner;
-    caption(ui, th, tr("You find this again under ⚙ › Game & channel."));
-    [(all, Word::WithShips), (some, Word::WithoutShips), (none, Word::No)].into_iter().find(|a| a.0).map(|a| a.1)
+    let how = "StarMFD reads only while Star Citizen is closed, and never changes that file. What it finds stays on this PC and goes to your own tablet only.";
+    // the first time the ships are proposed, later it is what the player has
+    let uses = ask.uses.get_or_insert(Uses { ships: now.ships || !ask.again, ..now });
+    // the buttons stay on screen however small the window is
+    let out = egui::ScrollArea::vertical().max_height((room - 220.0).max(80.0)).show(ui, |ui| {
+        if let Some(e) = &ask.failed {
+            ui.label(egui::RichText::new(format!("{} {}", tr("The last try failed:"), tr(e))).color(theme::legible(th.alert, th.text, &[th.panel], 4.5)));
+        }
+        ui.label(egui::RichText::new(tr(why)).color(th.text));
+        ui.label(egui::RichText::new(tr("What else do you want to use?")).strong().color(th.text));
+        for (on, (name, hint)) in [(&mut uses.ships, SHIPS), (&mut uses.fonts, FONTS), (&mut uses.texts, TEXTS)] {
+            toggle(ui, th, on, tr(name), Some(tr(hint)));
+        }
+        ui.label(egui::RichText::new(tr(how)).color(th.text));
+        caption(ui, th, &ask.game.join("Data.p4k").display().to_string());
+    });
+    scroll_hint(ui.painter(), out.inner_rect, th, &out);
+    let w = (ui.available_width() - 10.0) / 2.0;
+    let (yes, no) = ui.horizontal(|ui| (action(ui, th, tr("Yes, read them"), w, true, false).clicked(), action(ui, th, tr("Not now"), w, false, false).clicked())).inner;
+    caption(ui, th, tr("You find all of this again under ⚙."));
+    if yes { Some(Word::Yes(*uses)) } else { no.then_some(Word::No) }
 }
 
 /// The invitation to the community Discord, shown once. True to join, false for no.
@@ -277,6 +293,7 @@ impl App {
                 let marks = h.real_marks();
                 format!("{} / {}", marks.iter().filter(|m| **m).count(), marks.len())
             }
+            Area::Texts if !h.texts_on => tr(if h.texts_written() { "Still in the game" } else { "Off" }).into(),
             Area::Texts => tr(match h.texts.now().status {
                 None => "No game found",
                 Some(gametext::Status::Untouched) => "Not written yet",
@@ -382,7 +399,7 @@ impl App {
                     caption(ui, th, tr(if h.catalogue.is_ok() { "They are from before the last update." } else { "Not read yet: blueprints, materials and scan signatures are missing." }));
                     caption(ui, th, tr("StarMFD reads Data.p4k only when you allow it, and changes nothing in it."));
                     if action(ui, th, tr("Read the game's data"), ui.available_width(), true, false).clicked() {
-                        h.allow(if h.ships { Word::WithShips } else { Word::WithoutShips });
+                        h.allow(Word::Yes(h.uses()));
                     }
                 } else if h.reading.is_some() {
                     caption(ui, th, tr(if h.waits { Catalogue::WAITS } else { Catalogue::READING }));
@@ -391,8 +408,12 @@ impl App {
                 }
                 ui.add_space(4.0);
                 let mut ships = h.ships;
-                if toggle(ui, th, &mut ships, tr("All ships in 3D"), Some(tr("made from the game's data, some 120 MB on this PC; without them the instruments show a plain drawing"))) {
+                if toggle(ui, th, &mut ships, tr(SHIPS.0), Some(tr(SHIPS.1))) {
                     h.want_ships(ships);
+                }
+                let mut fonts = h.fonts;
+                if toggle(ui, th, &mut fonts, tr(FONTS.0), Some(tr(FONTS.1))) {
+                    h.want_fonts(fonts);
                 }
                 if let Some((what, done)) = h.progress() {
                     ui.add_space(4.0);
@@ -546,20 +567,26 @@ impl App {
         caption(ui, th, tr("Adds to the texts in the game itself, to contracts and ship components. For that, StarMFD puts a global.ini into the game's folder, only when you press the button. It is always built from the game's own texts: what other programs changed in that file is replaced. The button also lets StarMFD read those texts in Data.p4k."));
         let up_to_date = self.up_to_date();
         let h = &mut self.host;
+        let mut on = h.texts_on;
+        if toggle(ui, th, &mut on, tr("Use StarMFD's texts"), Some(tr("switched off, the original comes back into the game"))) {
+            h.want_texts(on);
+        }
         let now = h.texts.now();
         // the contracts of the game before a patch must not go into the texts of the new one
         let unread = h.ask.is_some() || h.reading.is_some();
-        if unread {
+        if unread && on {
             caption(ui, th, tr("First let StarMFD read the game's data: ⚙ › Game & channel."));
         }
         let mut job = None;
         match (&now.status, &h.catalogue) {
             (None, _) => caption(ui, th, tr(if now.busy { "Looking for the game …" } else { "No game found" })),
             // what goes into the texts is not known yet
-            (_, Err(e)) => caption(ui, th, tr(e)),
-            (Some(status), Ok(_)) => {
+            (_, Err(e)) if on => caption(ui, th, tr(e)),
+            (Some(status), _) => {
                 let state = match status {
                     _ if now.busy => "One moment …",
+                    Status::Untouched if !on => "Nothing of StarMFD is in the game",
+                    Status::Written { .. } if !on => "StarMFD's texts are still in the game",
                     Status::Untouched => "Not written yet",
                     Status::Written { patched: true, .. } => "The game has been updated: write the texts again",
                     s if *s == up_to_date => "Written and up to date",
@@ -571,7 +598,7 @@ impl App {
                     caption(ui, th, &game.display().to_string());
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if !unread && h.text_options != Options::from_text("") && action(ui, th, tr("Write into the game"), 0.0, !now.busy && *status != up_to_date, false).clicked() {
+                    if on && !unread && h.text_options != Options::from_text("") && action(ui, th, tr("Write into the game"), 0.0, !now.busy && *status != up_to_date, false).clicked() {
                         job = Some(Job::Write(h.text_options));
                     }
                     if *status != Status::Untouched && action(ui, th, tr("Restore the original"), 0.0, false, false).clicked() {
@@ -587,6 +614,9 @@ impl App {
         }
         if let Some(job) = job {
             h.text_job(job);
+        }
+        if !on {
+            return;
         }
         ui.add_space(6.0);
         Self::halves(ui, |c| {
