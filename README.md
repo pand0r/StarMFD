@@ -28,7 +28,7 @@
 
 |  |  |
 |---|---|
-| **🧭 Knows where you are** | On foot, EVA, pilot, driver, gunner, crew, mining, salvage or scanning – StarMFD detects the situation and brings up the matching pages: SELF, SOCIAL, LOG, BLUEPRINTS, PILOT, DRIVE, SHIP or VEHICLE, WEAPONS, IFCS, MINING, SALVAGE, SCAN. While you track a contract, a CONTRACT page joins them with its title, objective, client and time left. |
+| **🧭 Knows where you are** | On foot, EVA, pilot, driver, gunner, crew, mining, salvage or scanning – StarMFD detects the situation and brings up the matching pages: SELF, SOCIAL, LOG, BLUEPRINTS, PILOT, DRIVE, SHIP or VEHICLE, WEAPONS, IFCS, MINING, SALVAGE, SCAN. While you track a contract, a CONTRACT page joins them with its title, objective, client and time left; a tap on the contract on the SELF page opens it. |
 | **👆 Touch to act** | Landing gear, power, lights, quantum, IFCS, doors, emotes … one tap sends the action to the game. Hold an emote for a second (or right-click it) to make it a favourite; favourites come first. A tap on the helmet hangs it on your armour, a long press takes it in your hand. Only actions the game allows are shown, and only when *you* press them. Self-destruct and eject are never offered. |
 | **🎨 Looks like your ship** | The colours and shapes follow the manufacturer of the vehicle you are sitting in – Aegis, Drake, Anvil, Origin, MISC, Argo and many more. On foot you get a neutral HUD look. |
 | **🖼️ Six themes** | Pick the look you like under ⚙ › *Display* › *Theme*: the HUD, a glass cockpit, a panel full of switches, bold liveries, or the ship's manual by day and by night. Each one arranges every page in its own way and still wears your ship's colours. [See them all](#-themes). |
