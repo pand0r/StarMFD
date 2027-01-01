@@ -425,6 +425,7 @@ fn german(en: &str) -> Option<&'static str> {
             "Liest die Signatur vom Bild des Spiels ab, solange das Schiff im Scan-Modus ist, dreimal pro Sekunde, mit der Texterkennung von Windows, und zeigt sie auf der SCAN-Seite, sobald mehrere Blicke übereinstimmen. Gelesen werden nur Signaturen, die der Katalog kennt. Leicht kostet so gut wie nichts, bekommt von einem Spiel im Vollbild aber vielleicht nur Schwarz. Vollbild liest auch das und kann beim Scannen ein paar Bilder kosten. Cloud Imperium hat nicht gesagt, ob Programme das Bild lesen dürfen."
         }
         "Gets no picture of the game: choose Full screen" => "Bekommt kein Bild vom Spiel: Vollbild wählen",
+        "Gets no picture of this monitor. Move the game's window all onto one monitor, or choose Light." => "Bekommt kein Bild von diesem Monitor. Schieb das Fenster des Spiels ganz auf einen Monitor oder wähle Leicht.",
         "Windows has no text recognition for your languages. Add one in its language settings." => "Windows hat für deine Sprachen keine Texterkennung. Füge in seinen Spracheinstellungen eine hinzu.",
         "The key as you have it in the game. Press the button to change it, Esc keeps the old one." => "Die Taste, wie du sie im Spiel hast. Zum Ändern auf den Knopf drücken, Esc behält die alte.",
         "Removed" => "Entfernt",

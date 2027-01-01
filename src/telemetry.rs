@@ -160,6 +160,8 @@ impl Session {
         let (stats_tx, stats) = watch::channel(Stats::default());
         let (mut frames, contract) = (rx.frames.clone(), rx.contract.clone());
         let (helmet, new) = (log.helmet, log.finds.clone());
+        // the demo has no reader: its SCAN page keeps the keys
+        let live = sim.is_none();
         rt.spawn(async move {
             let (mut low, mut dead) = (None, None);
             let (mut tracker, start) = (Tracker::default(), std::time::Instant::now());
@@ -180,8 +182,8 @@ impl Session {
                     let mut s = tracker.absorb(f, start.elapsed().as_secs_f64()).clone();
                     s.contract = contract.borrow().current().and_then(|c| c.details.as_deref().cloned());
                     s.helmet = helmet.borrow().map(|h| h as i32);
-                    s.reads = crate::screen::MODE.load(Ordering::Relaxed) != crate::screen::OFF;
-                    s.sees = crate::screen::SEES.load(Ordering::Relaxed);
+                    s.reads = live && crate::screen::MODE.load(Ordering::Relaxed) != crate::screen::OFF;
+                    s.sees = live && crate::screen::SEES.load(Ordering::Relaxed);
                     stats_tx.send_replace(s);
                 } else {
                     // the game is gone: nothing to look at
@@ -310,6 +312,21 @@ mod tests {
         let tap = [None, Some(Helmet::On), Some(Helmet::Hip), Some(Helmet::Off), Some(Helmet::Hand)].map(|h| by_key(false, h.map(|h| h as i32)));
         assert_eq!(tap, [true, true, true, true, false]);
         assert!(!by_key(true, Some(Helmet::On as i32)), "a long press takes it into the hand");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_demo_has_no_reader() {
+        let mode = crate::screen::MODE.swap(crate::screen::LIGHT, Ordering::Relaxed);
+        crate::screen::SEES.store(true, Ordering::Relaxed);
+        let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // the stats of a first frame are there
+        let mut stats = session.link().stats;
+        tokio::time::timeout_at(deadline.into(), stats.changed()).await.unwrap().unwrap();
+        let s = stats.borrow().clone();
+        crate::screen::MODE.store(mode, Ordering::Relaxed);
+        crate::screen::SEES.store(false, Ordering::Relaxed);
+        assert!(!s.reads && !s.sees);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -22,7 +22,9 @@ in the exe and the web client.
 
 Names, materials and contracts of the game are not part of StarMFD: it reads
 them from the player's own installation, on the player's PC. assets/sample.tsv
-holds made-up examples.
+holds made-up examples. The one exception is src/digits.rs: small brightness
+patterns of digits, averaged from pictures of the game, by which StarMFD reads
+the number on a ship's scanner.
 
 docs/site/ holds pictures for the website that show ships of Star Citizen, and
 the logo "Made by the Community" from RSI's Fan Kit. The ships and the logo are

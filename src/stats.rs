@@ -84,7 +84,7 @@ pub struct Stats {
     /// The number on the ship's scanner, while StarMFD reads one off the game's picture (`screen.rs`).
     #[prost(uint32, optional, tag = "14")]
     pub signature: Option<u32>,
-    /// The last numbers read there, the newest first, at most `SCANS`.
+    /// The last numbers read there, the newest first, at most `tracker::SCANS`.
     #[prost(uint32, repeated, tag = "15")]
     pub scans: Vec<u32>,
     /// StarMFD reads that number itself (⚙ › Game & channel): the SCAN page keeps its keys for typing away.
@@ -94,9 +94,6 @@ pub struct Stats {
     #[prost(bool, tag = "17")]
     pub sees: bool,
 }
-
-/// So many of the last scans are kept.
-pub const SCANS: usize = 5;
 
 impl Stats {
     /// Puts the kept contract details into a frame that carries only the contract's revision.
@@ -134,6 +131,8 @@ mod tracker {
     use crate::proto::v1::{game_event::GameEventType, ActorLocomotionState};
 
     const LOG_MAX: usize = 30;
+    /// So many of the last scans are kept.
+    const SCANS: usize = 5;
 
     // shortcut: window and minimum are guesses, not tuned in the game; widen them if the time left jumps.
     /// A fuel sample every `SAMPLE_S`, kept for `WINDOW_S`; no estimate before `MIN_S` of them.
@@ -222,7 +221,7 @@ mod tracker {
             if let Some(n) = read.filter(|n| s.scans.first() != Some(n)) {
                 s.scans.retain(|old| *old != n);
                 s.scans.insert(0, n);
-                s.scans.truncate(super::SCANS);
+                s.scans.truncate(SCANS);
             }
         }
 

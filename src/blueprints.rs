@@ -156,7 +156,7 @@ impl Catalogue {
     #[cfg(not(target_arch = "wasm32"))]
     pub const UNREAD: &str = "Game data not read yet: ⚙ › Game & channel on the PC";
 
-    /// Made-up things to look at without the game. Nothing of the game itself comes with StarMFD.
+    /// Made-up things to look at without the game. None of the game's data comes with StarMFD.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn sample() -> &'static Self {
         static ONE: LazyLock<&'static Catalogue> = LazyLock::new(|| Catalogue::read(include_str!("../assets/sample.tsv").into()));

@@ -1,6 +1,6 @@
 //! The digits of the typefaces the game draws its HUDs with, out of its own library of them in `Data.p4k`: what
 //! the reader of the scanner's number (`screen.rs`) compares a digit on the screen with. Made on the player's PC
-//! with the catalogue, so nothing of the game's look is in the exe. Native only.
+//! with the catalogue. Beside them the exe has patterns from pictures of the game (`digits.rs`). Native only.
 //!
 //! The library is a Scaleform file: tags, of which number 75 (`DefineFont3`) is a typeface: id, flags, language,
 //! the name, the count of glyphs, a table of where each shape begins (from the table's own start), the shapes,
@@ -187,6 +187,51 @@ mod tests {
         let at = |x: usize, y: usize| full[y * GRID.0 + x];
         assert!(at(0, 5) > 200 && at(7, 4) > 200 && at(4, 0) > 200 && at(4, 5) < 30 && at(3, 4) < 30, "{full:?}");
         assert!(cells(&[]).is_none() && cells(&[vec![(1.0, 1.0), (1.0, 5.0)]]).is_none(), "nothing to fill");
+    }
+
+    /// Writes numbers of so many bits, the highest first.
+    fn bits(all: &[(i32, u32)]) -> Vec<u8> {
+        let bits: Vec<u8> = all.iter().flat_map(|(v, n)| (0..*n).rev().map(move |k| (v >> k & 1) as u8)).collect();
+        bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |b, (k, bit)| b | bit << (7 - k))).collect()
+    }
+
+    #[test]
+    fn the_digits_of_a_library_are_read() {
+        // edges with numbers of 9 bits, which is written as 7
+        let from = |x, y| vec![(0, 4), (0, 4), (0, 1), (1, 5), (9, 5), (x, 9), (y, 9)];
+        let across = |x| vec![(0b11, 2), (7, 4), (0b00, 2), (x, 9)];
+        let down = |y| vec![(0b11, 2), (7, 4), (0b01, 2), (y, 9)];
+        let line = |x, y| vec![(0b11, 2), (7, 4), (1, 1), (x, 9), (y, 9)];
+        let curve = |cx, cy, x, y| vec![(0b10, 2), (7, 4), (cx, 9), (cy, 9), (x, 9), (y, 9)];
+        let end = || vec![(0, 6)];
+        let shapes = [
+            // a quarter of a disc for a "7", its curve at the lower right
+            ('7', bits(&[from(-20, 10), across(100), curve(0, 100, -100, 0), down(-100), end()].concat())),
+            ('A', bits(&[from(0, 0), across(50), down(50), line(-50, -50), end()].concat())),
+            // a triangle half as wide as high for a "2", its corner at the lower left
+            ('2', bits(&[from(0, 0), line(100, 200), across(-100), down(-200), end()].concat())),
+        ];
+        let mut tag = vec![1, 0, 0, 0, 2, b'X', b'Y', shapes.len() as u8, 0];
+        let mut at = (shapes.len() * 2 + 2) as u16;
+        for len in shapes.iter().map(|s| s.1.len()).chain([0]) {
+            tag.extend(at.to_le_bytes());
+            at += len as u16;
+        }
+        shapes.iter().for_each(|s| tag.extend(&s.1));
+        shapes.iter().for_each(|s| tag.extend((s.0 as u16).to_le_bytes()));
+        // a stage without a size, its frames, a tag of another kind, the typeface
+        let mut library = b"GFX\x0f\0\0\0\0\0\0\0\0\0".to_vec();
+        library.extend([(9u16 << 6 | 3).to_le_bytes().as_slice(), &[1, 2, 3], &(75u16 << 6 | 0x3f).to_le_bytes(), &(tag.len() as u32).to_le_bytes(), &tag, &[0, 0]].concat());
+
+        let kept = patterns(&library);
+        let of = |k: usize| &kept[k * ONE..(k + 1) * ONE];
+        assert_eq!((kept.len(), &of(0)[..2], &of(1)[..2]), (2 * ONE, &[1, 7][..], &[1, 2][..]), "the digits alone");
+        let wide = |k: usize| f32::from_le_bytes(of(k)[2..6].try_into().unwrap());
+        assert_eq!((wide(0), wide(1)), (1.0, 0.5));
+        let cell = |k: usize, x: usize, y: usize| of(k)[6 + y * GRID.0 + x];
+        // (5, 6) lies between the curve and the straight way
+        assert!(cell(0, 0, 0) > 200 && cell(0, 7, 0) > 200 && cell(0, 5, 6) > 200 && cell(0, 7, 9) < 50, "{:?}", of(0));
+        assert!(cell(1, 0, 9) > 200 && cell(1, 7, 0) < 50 && cell(1, 1, 6) > 200 && cell(1, 6, 3) < 50, "{:?}", of(1));
     }
 
     #[test]

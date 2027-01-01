@@ -444,11 +444,14 @@ impl App {
             }
 
             head(ui, th, tr("Scanner"));
-            use crate::screen::{BLACK, FULL, LIGHT, NO_OCR, OFF};
+            use crate::screen::{BLACK, FULL, LIGHT, NO_MONITOR, NO_OCR, OFF};
             segmented(ui, th, &mut self.host.scan_read, &[(OFF, tr("Off")), (LIGHT, tr("Light")), (FULL, tr("Full screen"))]);
             caption(ui, th, tr("Reads the signature off the game's picture while the ship is in scan mode, three times a second, with Windows' text recognition, and shows on the SCAN page what it is once several looks agree. Only signatures the catalogue knows are read. Light costs next to nothing, but a game in full screen may give it only black. Full screen reads that too and may cost a few frames while scanning. Cloud Imperium has not said whether programs may read the picture."));
             if self.host.scan_read == LIGHT && BLACK.load(Ordering::Relaxed) {
                 ui.label(egui::RichText::new(tr("Gets no picture of the game: choose Full screen")).color(th.alert));
+            }
+            if self.host.scan_read == FULL && NO_MONITOR.load(Ordering::Relaxed) {
+                ui.label(egui::RichText::new(tr("Gets no picture of this monitor. Move the game's window all onto one monitor, or choose Light.")).color(th.alert));
             }
             if self.host.scan_read != OFF && NO_OCR.load(Ordering::Relaxed) {
                 ui.label(egui::RichText::new(tr("Windows has no text recognition for your languages. Add one in its language settings.")).color(th.alert));

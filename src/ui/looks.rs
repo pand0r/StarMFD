@@ -858,8 +858,29 @@ fn the_scanner_reads_and_works() {
             rig.tap("12000");
             look(&mut rig, "one of the last");
             assert_eq!(rig.app.scan.typed(), "12000", "{}: a tap shows it again", skin.id());
-            // nothing in sight any more: the list stays, on the closed page too
+            // the stroke for "in sight" belongs to the number read, not to this one
+            rig.stats.reads = true;
+            let lines = |rig: &mut Rig| rig.settle().iter().filter(|s| matches!(&s.shape, Shape::LineSegment { stroke, .. } if stroke.width == 3.0)).count();
+            let other = lines(&mut rig);
+            (rig.stats.sees, rig.stats.signature) = (false, None);
+            assert_eq!(lines(&mut rig), other, "{}: 12000 passes for the number in sight", skin.id());
+            assert_eq!(rig.app.scan.typed(), "12000");
+            // the next rock shows the same number as the one before
+            (rig.stats.sees, rig.stats.signature) = (true, sum.parse().ok());
+            assert_eq!(lines(&mut rig), other + 1, "{}: no stroke", skin.id());
+            assert_eq!(rig.app.scan.typed(), sum, "{}: not taken over again", skin.id());
+            // the running stroke does not draw the window at the screen's rate
             rig.stats.signature = None;
+            rig.settle();
+            let (tx, asked) = std::sync::mpsc::channel();
+            rig.ctx.set_request_repaint_callback(move |i| {
+                let _ = tx.send(i.delay);
+            });
+            rig.step(vec![]);
+            let soonest = asked.try_iter().min();
+            assert!(soonest.is_some_and(|d| d >= std::time::Duration::from_millis(30)), "{}: {soonest:?}", skin.id());
+            (rig.stats.reads, rig.stats.sees) = (false, false);
+            // nothing in sight any more: the list stays, on the closed page too
             rig.app.scan = Default::default();
             look(&mut rig, "closed, the last ones");
             assert!(rig.app.scan.typed().is_empty() && shown(&mut rig, tr("Last scanned")) && shown(&mut rig, "12000"), "{}: the last ones are gone", skin.id());

@@ -357,7 +357,9 @@ impl App {
         let mut acts = if self.searching || self.scan.signals().is_empty() { Vec::new() } else { self.scan.typed_keys(ui.ctx()) };
         // a number StarMFD read off the scanner; the one before stays until then, also with nothing in sight
         let read = crate::stats::with(|s| s.signature);
-        if let Some(n) = read.filter(|_| std::mem::replace(&mut self.scan.read, read) != read) {
+        // "nothing" is kept too: the next rock may show the same number
+        let was = std::mem::replace(&mut self.scan.read, read);
+        if let Some(n) = read.filter(|_| was != read) {
             self.scan.apply(&Act::Read(n));
         }
         if self.scan.tool.is_none() {
@@ -455,15 +457,17 @@ impl App {
         self.skin.tile(ui.painter(), &card, &data, th);
         // what the reader is at (the user's wish on 2027-01-01): a stroke runs along the number while it sees one
         // and is not sure of it yet; once it is, the frame flashes and the stroke stays, as long as it is in sight
-        let (sees, told) = crate::stats::with(|s| (s.sees, s.signature.is_some()));
+        // not while the player looks at another number
+        let (sees, read) = crate::stats::with(|s| (s.sees, s.signature));
+        let told = read.is_some_and(|n| n.to_string() == typed);
         if reads {
             let p = ui.painter();
             let (left, right, y) = (show.left() + 6.0, show.right() - 6.0, show.bottom() - 4.0);
             let sure = ui.ctx().animate_bool_with_time(ui.scope_id().with("told"), told, 0.5);
-            if sees && !told {
+            if sees && read.is_none() {
                 let x = left + (now * 1.2).fract() as f32 * (right - left - 40.0);
                 p.hline(x..=x + 40.0, y, Stroke::new(3.0, th.accent));
-                ui.ctx().request_repaint();
+                crate::paint::scrolling(p);
             }
             if sure > 0.0 {
                 let flash = (sure * std::f32::consts::PI).sin().clamp(0.0, 1.0);

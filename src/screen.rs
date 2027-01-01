@@ -6,7 +6,8 @@
 //! StarMFD itself finds the place: the sign the game puts before the number, and the digits behind it as spots
 //! of ink (`find`). What the digits are tells Windows' own text recognition (`ocr`), and only a number the
 //! catalogue knows as a signature counts (`number`): the game's type differs from ship to ship, and the
-//! recognition misreads it now and then. Nothing of the game's type is in here.
+//! recognition misreads it now and then. Before Windows is asked, each digit is compared with patterns: those in
+//! `digits.rs`, made from pictures of the game, then those of the game's own typefaces (`fonts.rs`).
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -23,6 +24,8 @@ pub const LIGHT: u8 = 1;
 pub const FULL: u8 = 2;
 /// The light way gets only black of the game; ⚙ says so.
 pub static BLACK: AtomicBool = AtomicBool::new(false);
+/// The full-screen way gets no picture of the monitor; ⚙ says so.
+pub static NO_MONITOR: AtomicBool = AtomicBool::new(false);
 /// Windows has no text recognition for any of the player's languages; ⚙ says so.
 pub static NO_OCR: AtomicBool = AtomicBool::new(false);
 /// A sample asked for with the button in the status bar (`samples`): what the window knew of the game then. The
@@ -327,12 +330,17 @@ pub struct Glyph {
 /// The digits of the game's typefaces, as `fonts.rs` made them out of the player's own game: the typeface (a
 /// number), a digit, its width by its height, its cells. None until the player let StarMFD read the game's data;
 /// then Windows reads alone.
-static PATTERNS: RwLock<Vec<(u8, u8, f32, Cells)>> = RwLock::new(Vec::new());
+static PATTERNS: RwLock<Vec<Pattern>> = RwLock::new(Vec::new());
+type Pattern = (u8, u8, f32, Cells);
 
 /// Takes the patterns as they are kept beside the catalogue.
 pub fn set_patterns(kept: &[u8]) {
+    *PATTERNS.write().unwrap() = patterns(kept);
+}
+
+fn patterns(kept: &[u8]) -> Vec<Pattern> {
     let one = |p: &[u8]| Some((p[0], p[1], f32::from_le_bytes(p[2..6].try_into().ok()?), p[6..].try_into().ok()?));
-    *PATTERNS.write().unwrap() = kept.chunks_exact(crate::fonts::ONE).filter_map(one).filter(|p: &(u8, u8, f32, Cells)| p.1 < 10).collect();
+    kept.chunks_exact(crate::fonts::ONE).filter_map(one).filter(|p: &Pattern| p.1 < 10).collect()
 }
 
 // Digits as the game showed them on the user's PC, the mean of those alike: four types so far. They fit a digit
@@ -501,17 +509,11 @@ fn number(text: &str, digits: usize, known: &[u32]) -> Option<u32> {
     known.contains(&n).then_some(n)
 }
 
-/// The number on the scanner in this part of the screen, one of the `known` signatures. None when in doubt, so
-/// the player types it as before.
-pub fn read(p: &Picture, known: &[u32]) -> Option<u32> {
-    tell(&find(p)?, known)
-}
-
-/// What the number found is, if it is clear.
+/// What the number found is, one of the `known` signatures. None when in doubt, so the player types it as before.
 fn tell(found: &Found, known: &[u32]) -> Option<u32> {
     // by the patterns of the types we know. Only where a digit is like none of them may Windows know the type;
     // between two patterns it would guess worse than we do
-    match by_shape(&found) {
+    match by_shape(found, &PATTERNS.read().unwrap()) {
         Ok(n) => known.contains(&n).then_some(n),
         Err(true) => number(&ocr::text(&found.picture)?, found.digits, known),
         Err(false) => None,
@@ -551,11 +553,10 @@ fn as_seen(found: &Found) -> Option<u32> {
 }
 
 /// The number by the patterns alone, if every digit is clear; `Err(true)` for a type we have no patterns of.
-fn by_shape(found: &Found) -> Result<u32, bool> {
+fn by_shape(found: &Found, patterns: &[Pattern]) -> Result<u32, bool> {
     if let Some(n) = as_seen(found) {
         return Ok(n);
     }
-    let patterns = PATTERNS.read().unwrap();
     let (n, typefaces) = (found.glyphs.len(), patterns.iter().map(|p| p.0 as usize + 1).max().unwrap_or(0));
     // how well each digit on the screen fits each digit of each typeface
     let mut fit = vec![[0.0f32; 10]; typefaces * n];
@@ -717,7 +718,8 @@ impl Keep {
         let took = start.elapsed();
         let found = part.as_ref().and_then(find);
         let text = found.as_ref().and_then(|f| ocr::text(&f.picture));
-        let read = found.as_ref().zip(text.as_deref()).and_then(|(f, text)| number(text, f.digits, known));
+        // as the reader itself does it: by the patterns first
+        let read = found.as_ref().and_then(|f| tell(f, known));
         let place = eye.place();
         let notes = format!(
             "window (left, top, width, height): {place:?}\npart looked at, in the window: {:?}\nway: {}, {took:?}\ndigits found: {:?}\nrecognised: {text:?}\na known signature: {read:?}\ntold to the page: {told:?}\n\n{about}\n",
@@ -816,6 +818,8 @@ struct Eye {
     at: Option<[i32; 4]>,
     /// The monitor the game is on, while its whole picture is taken.
     monitor: Option<full::Monitor>,
+    /// When that came to nothing.
+    failed: Option<Instant>,
 }
 
 #[cfg(windows)]
@@ -1016,7 +1020,7 @@ mod full {
 impl Eye {
     /// Gives back what only a look needs.
     fn rest(&mut self) {
-        (self.monitor, self.black) = (None, 0);
+        (self.monitor, self.black, self.failed) = (None, 0, None);
     }
 
     /// The whole inside of the game's window as it was found last; `half`: every other point of it.
@@ -1072,6 +1076,8 @@ impl Eye {
         use win::*;
         const ROOT: u32 = 2;
         const BLACK_AFTER: u8 = 6;
+        /// Opening the monitor costs more than a look, so one that fails is not asked at each.
+        const AGAIN: Duration = Duration::from_secs(3);
         self.at = self.place();
         let [left, top, w, h] = self.at?;
         let [x, y, rw, rh] = region(w, h)?;
@@ -1082,12 +1088,16 @@ impl Eye {
         }
         if mode == FULL {
             BLACK.store(false, Ordering::Relaxed);
+            if self.failed.is_some_and(|at| at.elapsed() < AGAIN) {
+                return None;
+            }
             if self.monitor.is_none() {
                 self.monitor = full::Monitor::at(part[0] + rw / 2, part[1] + rh / 2);
             }
-            let p = self.monitor.as_mut()?.take(part);
-            // anew at the next look
+            let p = self.monitor.as_mut().and_then(|m| m.take(part));
             self.monitor.take_if(|m| m.lost);
+            self.failed = self.monitor.is_none().then(Instant::now);
+            NO_MONITOR.store(self.failed.is_some(), Ordering::Relaxed);
             return p;
         }
         self.monitor = None;
@@ -1278,6 +1288,46 @@ mod tests {
         // the sample has signatures, and each may lie together with its like
         let all = super::known(crate::blueprints::Catalogue::sample());
         assert!(all.len() > 10 && all.iter().all(|n| *n > 0));
+    }
+
+    fn of_glyphs(glyphs: Vec<Glyph>) -> Found {
+        Found { digits: glyphs.len(), picture: Picture { w: 0, h: 0, bgra: Vec::new() }, glyphs }
+    }
+
+    #[test]
+    fn digits_seen_in_the_game_are_told() {
+        let glyph = |p: &(u8, f32, Cells)| Glyph { cells: p.2, wide: p.1 };
+        let first = |d: u8| glyph(SEEN.iter().find(|p| p.0 == d).unwrap());
+        // each pattern is the digit it stands for, behind a 1
+        for p in SEEN {
+            assert_eq!(as_seen(&of_glyphs(vec![first(1), glyph(p)])), Some(10 + p.0 as u32), "{} {}", p.0, p.1);
+        }
+        let number = || of_glyphs([1, 2, 3, 0, 0].map(first).into());
+        assert_eq!([tell(&number(), &[12300]), tell(&number(), &[12000])], [Some(12300), None], "only what the catalogue knows");
+        assert_eq!(as_seen(&of_glyphs(vec![first(0), first(5)])), None, "none begins with 0");
+        assert_eq!(as_seen(&of_glyphs(vec![first(1), Glyph { cells: [9; GRID.0 * GRID.1], wide: 0.7 }])), None, "like no digit");
+    }
+
+    #[test]
+    fn digits_of_the_games_typefaces_are_told() {
+        // made up: cells of noise, unlike any digit and one another
+        let mut seed = 7u32;
+        let mut noise = || -> Cells {
+            std::array::from_fn(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                if seed >> 16 & 1 == 1 { 250 } else { 5 }
+            })
+        };
+        let shapes: [Cells; 10] = std::array::from_fn(|_| noise());
+        // as the file beside the catalogue keeps them, of two typefaces
+        let keep = |typeface: u8, digit: usize, cells: &Cells| [&[typeface, digit as u8][..], &0.7f32.to_le_bytes(), cells].concat();
+        let mut kept: Vec<u8> = (0..10).flat_map(|d| [keep(1, d, &noise()), keep(3, d, &shapes[d])].concat()).collect();
+        let number = || of_glyphs([4, 0, 9, 6].map(|d| Glyph { cells: shapes[d], wide: 0.75 }).into());
+        assert_eq!(by_shape(&number(), &patterns(&kept)), Ok(4096));
+        assert_eq!(by_shape(&number(), &[]), Err(true), "a type without patterns: Windows is asked");
+        // a 9 that looks like the 6: in doubt, and nobody is asked
+        kept.extend(keep(3, 6, &shapes[9]));
+        assert_eq!(by_shape(&number(), &patterns(&kept)), Err(false));
     }
 
     #[test]
@@ -1471,7 +1521,7 @@ mod tests {
             let text = found.as_ref().and_then(|f| ocr::text(&f.picture));
             let read = found.as_ref().zip(text.as_deref()).and_then(|(f, text)| number(text, f.digits, &known));
             // what the patterns alone say, and what both together
-            let shape = found.as_ref().map(by_shape);
+            let shape = found.as_ref().map(|f| by_shape(f, &PATTERNS.read().unwrap()));
             (shaped, misshaped) = (shaped + (truth.is_some() && shape.and_then(Result::ok) == truth) as usize, misshaped + (truth.is_some() && shape.is_some_and(|s| s.is_ok_and(|n| Some(n) != truth))) as usize);
             let read = match shape {
                 Some(Ok(n)) => known.contains(&n).then_some(n),
@@ -1499,7 +1549,7 @@ mod tests {
             files.sort_by_key(|f| f.file_name().unwrap().to_string_lossy().split('-').nth(1).map(str::to_string));
             let (mut steady, mut was) = (Steady::default(), None);
             for file in files {
-                let told = steady.take(from_bmp(&std::fs::read(&file).unwrap()).and_then(|p| read(&p, &known)));
+                let told = steady.take(from_bmp(&std::fs::read(&file).unwrap()).and_then(|p| tell(&find(&p)?, &known)));
                 if told != was {
                     println!("TOLD {told:?} from {}", file.file_name().unwrap().to_string_lossy());
                     was = told;
