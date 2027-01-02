@@ -42,8 +42,8 @@ sc-telemetry-mock = { git = "https://github.com/cig-oss/starcitizen-sdk", tag = 
 [profile.dev.package.ruzstd]
 opt-level = 3
 
-# egui and what draws its type: the tests in ui/looks.rs take 64 s instead of 114 s. Not "*": CI has no
-# cache and would build every library optimised each time
+# egui and what draws its type: the tests in ui/looks.rs take 64 s instead of 114 s. Not "*": a build
+# without a cache would take every library optimised
 [profile.dev.package.ecolor]
 opt-level = 2
 [profile.dev.package.egui]
