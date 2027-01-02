@@ -86,7 +86,7 @@ fn action(ui: &mut Ui, th: &Theme, text: &str, w: f32, strong: bool, danger: boo
 
 /// What is made from the game's data: name and explanation, for the question and the settings alike.
 #[cfg(not(target_arch = "wasm32"))]
-const SHIPS: (&str, &str) = ("All ships in 3D", "made from the game's data, some 120 MB on this PC; without them the instruments show a plain drawing");
+const SHIPS: (&str, &str) = ("All ships in 3D", "made from the game's data, some 240 MB on this PC; without them the instruments show a plain drawing");
 #[cfg(not(target_arch = "wasm32"))]
 const FONTS: (&str, &str) =
     ("Typefaces for the signature scanner", "the digits as the game draws them, to read the scanner's number off the picture once you switch that on under ⚙ › Game & channel");

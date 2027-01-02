@@ -870,7 +870,7 @@ impl Host {
         self.exported != stamp
     }
 
-    /// Half a minute of work in the background. It ends early when the game is started.
+    /// About a minute of work in the background. It ends early when the game is started.
     fn make_ships(&mut self, game: std::path::PathBuf, folder: std::path::PathBuf) {
         let (tx, done) = std::sync::mpsc::channel();
         let export = Export { done, progress: Default::default(), stop: Default::default() };

@@ -577,8 +577,8 @@ fn german(en: &str) -> Option<&'static str> {
         "Waiting until Star Citizen is closed" => "Wartet, bis Star Citizen geschlossen ist",
         "Star Citizen is running. Close it first." => "Star Citizen läuft. Bitte zuerst schließen.",
         "All ships in 3D" => "Alle Schiffe in 3D",
-        "made from the game's data, some 120 MB on this PC; without them the instruments show a plain drawing" => {
-            "aus den Spieldaten erzeugt, etwa 120 MB auf diesem PC; ohne sie zeigen die Instrumente eine einfache Grafik"
+        "made from the game's data, some 240 MB on this PC; without them the instruments show a plain drawing" => {
+            "aus den Spieldaten erzeugt, etwa 240 MB auf diesem PC; ohne sie zeigen die Instrumente eine einfache Grafik"
         }
         "Making the 3D models …" => "Erzeuge die 3D-Modelle …",
         "The 3D models could not be made:" => "Die 3D-Modelle ließen sich nicht erzeugen:",

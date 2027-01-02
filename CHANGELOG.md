@@ -5,6 +5,24 @@ of one line each, then the same lines in German under `### Deutsch`. The app sho
 five in ⚙ › Updates, and the release workflow publishes that of the new version as the release notes, which
 the app shows for a waiting update.
 
+## 0.6.1
+- Ships in 3D: thrusters turn for VTOL, engines and doors fit on both sides
+- NAV: the shields become a ring that shows the quantum drive spooling up
+- LOG page: completed contracts and aUEC; pick what it shows in ⚙ › Display
+- Texts in the game renew themselves after new blueprints, once the game is closed; can be switched off
+- "Power off" takes a hold of one second
+- Status bar: dangers come first, also in narrow windows
+- Scanner: the same number read again no longer closes what you opened
+
+### Deutsch
+- Schiffe in 3D: Triebwerke schwenken für VTOL, Triebwerke und Türen passen auf beiden Seiten
+- NAV: die Schilde werden zum Ring, der das Hochspulen des Quantumdrives zeigt
+- Seite LOGBUCH: erfüllte Aufträge und aUEC; Auswahl unter ⚙ › Anzeige
+- Texte im Spiel erneuern sich nach neuen Blueprints, sobald das Spiel geschlossen ist; abschaltbar
+- „Ausschalten“ braucht einen Druck von einer Sekunde
+- Statusleiste: Gefahren stehen vorn, auch in schmalen Fenstern
+- Scanner: dieselbe Zahl noch einmal gelesen schließt nicht mehr, was du geöffnet hast
+
 ## 0.6.0
 - Scanner: StarMFD can read the signature off the game's picture by itself; off by default until you switch it on in ⚙ › Game & channel
 - SCAN page: the last five numbers read stay below as "Last scanned", and the keys are away while StarMFD reads
