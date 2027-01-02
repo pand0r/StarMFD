@@ -155,7 +155,7 @@ impl App {
                 // back from the settings it is up to the passphrase again
                 self.setup = None;
                 self.show_settings = true;
-                self.settings.area = Area::Game;
+                (self.settings.area, self.settings.enter) = (Area::Game, true);
             }
             Some(Pressed::Demo) | None => {}
         }

@@ -17,7 +17,7 @@ the app shows for a waiting update.
 - Seite SCAN: die letzten fünf gelesenen Zahlen bleiben als „Zuletzt gescannt“ stehen, und die Tasten sind weg, solange StarMFD liest
 - Die Frage nach den Spieldaten hat je einen Schalter für Schiffe in 3D, Schriften und Texte
 - Texte im Spiel: ein Schalter schaltet alle aus und holt das Original zurück
-- Ein Tipp auf den Auftrag auf der Seite SELF öffnet die Seite CONTRACT
+- Ein Tipp auf den Auftrag auf der Seite SELF öffnet die Seite AUFTRAG
 
 ## 0.5.4
 - Quantum travel: your ship from behind with streaks of light rushing past; in NAV the shields make room for it

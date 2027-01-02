@@ -78,7 +78,7 @@ pub struct TileView {
     pub powered: bool,
     /// How far a long press has come, 0..1; full means "let go".
     pub hold: Option<f32>,
-    /// Throws something away for good.
+    /// Sent only by a long press (`pages::HOLD_TO_SEND`).
     pub danger: bool,
     pub fav: bool,
     /// Where the tile was touched and how far the ripple has come, 0..1.
@@ -564,17 +564,18 @@ impl Deck {
         // a switch the game reports no state for (VTOL on some ships) works like a plain button
         let switchy = matches!(t.kind, Kind::Flag(_) | Kind::Switch(_));
         let stateless = action.is_some() && (switchy && state.is_none() || matches!(t.kind, Kind::Mode(read) if read(f).is_none()));
-        // plain buttons have no state in the game: show at least whether it took the key press
+        let danger = cur_action.is_some_and(|a| pages::HOLD_TO_SEND.contains(&a));
+        // plain buttons have no state in the game: show at least whether it took the key press; and a tap on a
+        // hold-to-send tile says how to use it
         let ack: Option<(f64, Option<String>)> =
-            cur_action.filter(|_| matches!(t.kind, Kind::Button) || stateless).and_then(|a| ctx.data(|d| d.get_temp(ack_id(a))));
+            cur_action.filter(|_| matches!(t.kind, Kind::Button) || stateless || danger).and_then(|a| ctx.data(|d| d.get_temp(ack_id(a))));
         let pending = matches!(&ack, Some((at, None)) if now - at < 5.0);
         let answer = match &ack {
             Some((at, Some(st))) if now - at < 2.0 => Some(ack_label(st)),
             _ => None,
         };
-        // hold-to-send: how far the hold has come, 0..1
+        // hold-to-send (`danger`): how far the hold has come, 0..1
         // ... or the long press that does something else, with an emote or the helmet; that one shows late, so a tap does not flicker
-        let danger = cur_action.is_some_and(|a| pages::HOLD_TO_SEND.contains(&a));
         let second = if emote.is_some() { Some("Favourite …") } else { (self.helmet_key && cur_action == Some(pages::HELMET)).then_some("In hand …") };
         let hold: Option<f32> = (pressed && (danger || second.is_some()))
             .then(|| ui.data(|d| d.get_temp::<f64>(id.with("pressed_at"))))

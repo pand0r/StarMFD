@@ -424,6 +424,174 @@ fn the_scroll_hint_comes_and_goes_softly() {
     assert_eq!(hints(&rig.settle()), [255], "only above");
 }
 
+/// Every page keeps its own place: scrolled down on one, the next began without its instruments.
+#[test]
+fn every_page_scrolls_for_itself() {
+    let mut rig = Rig::dressed(vec2(480.0, 400.0), SKINS[0], Scenario::OnFoot, "Aegis");
+    i18n::set_german(false);
+    rig.app.one_panel = true;
+    rig.settle();
+    rig.turn(0, PageId::Social);
+    rig.settle();
+    rig.step(vec![egui::Event::PointerMoved(pos2(240.0, 250.0))]);
+    let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -5000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() };
+    assert!(reads(&mut rig, "Salute"));
+    rig.step(vec![wheel]);
+    rig.settle();
+    assert!(!reads(&mut rig, "Salute"), "it does not scroll");
+    // into the ship
+    rig.sim.scenario = Scenario::Pilot;
+    rig.settle();
+    assert!(reads(&mut rig, "Shields"), "the page begins further down");
+}
+
+/// The status bar tells a danger first and whole, and nothing in it runs under the buttons.
+#[test]
+fn the_status_bar_has_room_for_a_danger() {
+    in_every_skin(|n, skin| {
+        let mut bad = Vec::new();
+        for (j, w) in [372.0, 480.0, 560.0, 632.0, 900.0].into_iter().enumerate() {
+            for (scenario, danger) in [(Scenario::Pilot, true), (Scenario::ServerCrash, false)] {
+                let mut rig = Rig::dressed(vec2(w, 400.0), skin, scenario, theme::THEMES[(n * 3 + j) % theme::THEMES.len()].1.name);
+                let german = (n + j) % 2 == 0;
+                i18n::set_german(german);
+                rig.stall = danger;
+                rig.app.host.texts.show(written(true));
+                // the crash monitor takes some seconds
+                (0..if danger { 20 } else { 200 }).for_each(|_| drop(rig.step(vec![])));
+                rig.app.message = Some((format!("{}: {}", tr("Landing gear"), tr("Blocked")), rig.t));
+                let mut shapes = rig.step(vec![]);
+                let top = rig.size.y - BAR_H;
+                shapes.retain(|s| s.shape.visual_bounding_rect().top() >= top - 1.0);
+                let at = format!("{} {w} {scenario:?}{}", skin.id(), if german { " de" } else { "" });
+                let told: Vec<String> = texts(&shapes).iter().map(|(_, t)| t.galley.text().to_string()).collect();
+                if danger && !told.iter().any(|t| t == tr("STALL")) {
+                    bad.push(format!("{at}: no danger in {told:?}"));
+                }
+                let mut found = Vec::new();
+                check(&rig, shapes, &at, &mut found);
+                bad.extend(found.into_iter().filter(|f| f.contains("cut off") || f.contains("runs into")));
+            }
+        }
+        bad
+    });
+}
+
+/// One tap on "New address" locks no tablet out, nor do two in the same place.
+#[test]
+fn a_new_address_takes_a_second_word() {
+    i18n::set_german(false);
+    let (ctx, th) = (egui::Context::default(), SKINS[0].dress(theme::NEUTRAL));
+    skin::install_fonts(&ctx, SKINS[0].fonts());
+    let (mut asking, mut t) = (false, 0.0);
+    let mut step = |events: Vec<egui::Event>| {
+        t += 0.05;
+        let input = egui::RawInput { time: Some(t), events, screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))), ..Default::default() };
+        let mut sure = false;
+        let mut out = ctx.run_ui(input, |ui| sure |= settings::renew(ui, &th, &mut asking));
+        out.textures_delta.clear();
+        (sure, texts(&out.shapes))
+    };
+    // the button, not the text below it
+    let find = |all: &[(Rect, TextShape)], what: &str| all.iter().find(|(_, t)| t.galley.text().eq_ignore_ascii_case(what)).map(|(_, t)| t.galley.rect.translate(t.pos.to_vec2()).center());
+    let mut tap = |pos: egui::Pos2| {
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let a = step(vec![egui::Event::PointerMoved(pos), button(true)]).0;
+        let b = step(vec![button(false)]).0;
+        (a || b, step(vec![]).1)
+    };
+    let (_, all) = tap(pos2(590.0, 390.0));
+    let first = find(&all, "New address").unwrap();
+    let (sure, all) = tap(first);
+    assert!(!sure && find(&all, "Cancel").is_some());
+    let (sure, all) = tap(first);
+    assert!(!sure && find(&all, "Cancel").is_none(), "a double tap cancels");
+    assert!(find(&all, "New address").is_some());
+    let (_, all) = tap(first);
+    assert!(tap(find(&all, "New address").unwrap()).0, "the second button means it");
+}
+
+/// The step "Enter the passphrase" leads to its field, in sight and ready to type, and Enter connects.
+#[test]
+fn the_passphrase_is_typed_at_once() {
+    for size in [vec2(480.0, 600.0), vec2(1280.0, 676.0)] {
+        let mut rig = Rig::dressed(size, SKINS[0], Scenario::OnFoot, "Aegis");
+        i18n::set_german(false);
+        rig.app.host.game = here();
+        rig.app.host.passphrase.clear();
+        (rig.wait, rig.app.setup) = (Some(away()), Some(true));
+        rig.settle();
+        rig.tap("Enter");
+        rig.wait = None;
+        rig.settle();
+        rig.step("secret".chars().map(|c| egui::Event::Text(c.into())).collect());
+        assert_eq!(rig.app.host.passphrase, "secret", "{size:?}");
+        assert!(reads(&mut rig, "Passphrase ·"), "{size:?}: out of sight");
+        // a new session clears what the last one said about the passphrase
+        rig.app.host.pass_error = Some("old".into());
+        let key = |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        rig.step(vec![key(true)]);
+        rig.step(vec![key(false)]);
+        assert_eq!(rig.app.host.pass_error, None, "{size:?}: Enter does not connect");
+    }
+}
+
+/// A stray tap does not switch the ship off: it says how to, and a long press does.
+#[test]
+fn power_off_takes_a_long_press() {
+    in_every_skin(|_, skin| {
+        i18n::set_german(false);
+        let mut rig = Rig::dressed(vec2(600.0, 1000.0), skin, Scenario::Pilot, "Aegis");
+        rig.app.one_panel = true;
+        rig.settle();
+        let sent = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<(f64, Option<String>)>(crate::tiles::ack_id(pages::POWER_OFF))).is_some_and(|s| s.1.is_none());
+        let at = rig.find("Power off");
+        rig.press(at, true);
+        rig.press(at, false);
+        assert!(!sent(&rig), "{}: a tap switches the ship off", skin.id());
+        assert!(reads(&mut rig, "Hold 1 s"), "{}: nothing tells how", skin.id());
+        rig.press(at, true);
+        (0..22).for_each(|_| drop(rig.step(vec![])));
+        assert!(!sent(&rig));
+        rig.press(at, false);
+        assert!(sent(&rig), "{}: a long press does nothing", skin.id());
+        vec![]
+    });
+}
+
+/// What StarMFD reads off the scanner closes nothing the player opened: neither the places of that very number
+/// nor the material finder.
+#[test]
+fn a_number_read_again_closes_nothing() {
+    let mut rig = Rig::dressed(vec2(632.0, 740.0), SKINS[0], Scenario::Scan, "MISC");
+    i18n::set_german(false);
+    rig.app.one_panel = true;
+    rig.settle();
+    let copper = catalogue().materials.iter().find(|m| m.name == "Copper").or(catalogue().materials.iter().find(|m| m.signature.is_some())).unwrap();
+    let sum = copper.signature.unwrap() * 3;
+    (rig.stats.signature, rig.stats.scans) = (Some(sum), vec![sum]);
+    rig.settle();
+    rig.tap(&format!("3 × {}", copper.name));
+    assert!(shows(&mut rig, "Back to the list"));
+    // the player looks away and back
+    rig.stats.signature = None;
+    rig.settle();
+    rig.stats.signature = Some(sum);
+    rig.settle();
+    assert!(shows(&mut rig, "Back to the list"), "the same number closed it");
+    rig.app.scan = Default::default();
+    rig.stats.signature = None;
+    rig.settle();
+    rig.tap("Find materials");
+    rig.stats.signature = Some(sum);
+    rig.settle();
+    assert!(rig.app.scan.typed().is_empty(), "the finder is gone");
+    // another number with the scanner open comes to the front as before
+    rig.app.scan = Default::default();
+    rig.settle();
+    assert_eq!(rig.app.scan.typed(), sum.to_string());
+}
+
 /// A no holds for the game as it is, but without any data only until the next version of StarMFD.
 #[test]
 fn an_update_asks_again_while_there_are_no_data() {
@@ -734,6 +902,11 @@ fn the_start_page_reads_and_works() {
         }
         bad
     });
+}
+
+fn reads(rig: &mut Rig, what: &str) -> bool {
+    let what = what.to_lowercase();
+    texts(&rig.step(vec![])).iter().any(|(clip, t)| t.galley.text().to_lowercase().contains(&what) && clip.contains(t.galley.rect.translate(t.pos.to_vec2()).center()))
 }
 
 fn shows(rig: &mut Rig, what: &str) -> bool {
@@ -1734,6 +1907,7 @@ fn a_busy_key_has_its_stripes_from_the_first_time() {
         // the ship runs: the start button shuts it down, which takes a moment
         let at = rig.find("Power off");
         rig.press(at, true);
+        (0..22).for_each(|_| drop(rig.step(vec![])));
         let shapes = rig.press(at, false);
         let stripes: usize = shapes.iter().map(|s| filled(&s.shape, ink)).sum();
         assert!(stripes > 3, "{id}: {stripes} stripes on the key that shuts down");

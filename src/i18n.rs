@@ -153,7 +153,7 @@ fn german(en: &str) -> Option<&'static str> {
         "COMPLETED" => "ERFÜLLT",
         "RECEIVED" => "ERHALTEN",
         "SPENT" => "AUSGEGEBEN",
-        "The LOG page shows" => "Die Seite LOG zeigt",
+        "The LOG page shows" => "Die Seite LOGBUCH zeigt",
         "Contracts completed" => "Erfüllte Aufträge",
         "aUEC received" => "Erhaltene aUEC",
         "aUEC spent" => "Ausgegebene aUEC",
@@ -681,6 +681,7 @@ fn german(en: &str) -> Option<&'static str> {
         "missing" => "fehlen",
         "complete" => "vollständig",
         "New address" => "Neue Adresse",
+        "Really make a new address?" => "Wirklich eine neue Adresse?",
         "Every device with the old address loses access, home-screen icons included." => {
             "Jedes Gerät mit der alten Adresse verliert den Zugriff, auch Icons auf dem Home-Bildschirm."
         }

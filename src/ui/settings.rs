@@ -57,6 +57,10 @@ pub struct Settings {
     pub area: Area,
     /// How far the player is on the way to wipe the blueprints (two questions).
     pub wipe: u8,
+    /// The question before every tablet loses its address is open.
+    pub renew: bool,
+    /// The passphrase's field takes the keyboard as soon as it is there, and scrolls into sight.
+    pub enter: bool,
     /// Which of the older changelog entries are folded out, as bits.
     pub unfolded: u8,
     /// The keys seen so far while the player sets the helmet key.
@@ -89,6 +93,32 @@ const FONTS: (&str, &str) =
 #[cfg(not(target_arch = "wasm32"))]
 const TEXTS: (&str, &str) =
     ("Texts in the game", "more in contract titles and names of ship components, once you press the button under ⚙ › Texts in the game; switched off, the original comes back");
+
+/// Two buttons beside each other, `true` for the one that cannot be undone. Which one was pressed.
+#[cfg(not(target_arch = "wasm32"))]
+fn two(ui: &mut Ui, th: &Theme, left: (&str, bool), right: (&str, bool)) -> (bool, bool) {
+    let w = (ui.available_width() - 10.0) / 2.0;
+    ui.horizontal(|ui| (action(ui, th, tr(left.0), w, false, left.1).clicked(), action(ui, th, tr(right.0), w, false, right.1).clicked())).inner
+}
+
+/// The button for a new address and the question behind it (`asking`). True once the player means it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn renew(ui: &mut Ui, th: &Theme, asking: &mut bool) -> bool {
+    let mut sure = false;
+    if *asking {
+        ui.label(egui::RichText::new(tr("Really make a new address?")).color(th.text));
+        // "Cancel" stands where the button was, so a double tap locks nobody out
+        let (no, yes) = ui.scope(|ui| {
+            ui.set_max_width(ui.available_width().min(420.0));
+            two(ui, th, ("Cancel", false), ("New address", true))
+        }).inner;
+        (*asking, sure) = (!(no || yes), yes);
+    } else {
+        *asking = action(ui, th, tr("New address"), 0.0, false, false).clicked();
+    }
+    caption(ui, th, tr("Every device with the old address loses access, home-screen icons included."));
+    sure
+}
 
 /// Why StarMFD wants to read the game's data, and what for, each with a switch. The answer once there is one.
 #[cfg(not(target_arch = "wasm32"))]
@@ -439,12 +469,17 @@ impl App {
 
             let ui = c.last_mut().expect("at least one");
             head(ui, th, tr("Address"));
-            ui.add(egui::TextEdit::singleline(&mut self.host.addr).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
+            let addr = ui.add(egui::TextEdit::singleline(&mut self.host.addr).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
             head(ui, th, &format!("Passphrase · {}", group_name(&self.host.group)));
             // it never leaves the PC
-            ui.add(egui::TextEdit::singleline(&mut self.host.passphrase).password(true).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
+            let pass = ui.add(egui::TextEdit::singleline(&mut self.host.passphrase).password(true).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
+            if std::mem::take(&mut self.settings.enter) {
+                pass.request_focus();
+                pass.scroll_to_me(Some(egui::Align::Center));
+            }
             ui.add_space(4.0);
             connect = action(ui, th, tr("Connect"), ui.available_width(), true, false).clicked();
+            connect |= (addr.lost_focus() || pass.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
             head(ui, th, tr("Helmet"));
             let hint = tr("hangs the helmet on the armour; hold the tile to take it in the hand. Without it the helmet always goes into the hand. Cloud Imperium has not said whether programs may press keys.");
@@ -532,15 +567,11 @@ impl App {
             }
             head(ui, th, tr("Delete the list"));
             // the two buttons change places, so a double tap deletes nothing
-            let two = |ui: &mut Ui, left: (&str, bool), right: (&str, bool)| {
-                let w = (w - 10.0) / 2.0;
-                ui.horizontal(|ui| (action(ui, th, tr(left.0), w, false, left.1).clicked(), action(ui, th, tr(right.0), w, false, right.1).clicked())).inner
-            };
             match self.settings.wipe {
                 1 => {
                     ui.label(egui::RichText::new(format!("{} {group}?", tr("Delete the list of"))).color(th.text));
                     caption(ui, th, &format!("{listed} {}", tr("blueprints vanish from StarMFD. Nothing changes in the game.")));
-                    match two(ui, ("Cancel", false), ("Continue", true)) {
+                    match two(ui, th, ("Cancel", false), ("Continue", true)) {
                         (true, _) => self.settings.wipe = 0,
                         (_, true) => self.settings.wipe = 2,
                         _ => {}
@@ -549,7 +580,7 @@ impl App {
                 2 => {
                     ui.label(egui::RichText::new(tr("Really delete all of it?")).color(th.text));
                     caption(ui, th, tr("This cannot be undone. Old logs do not fill the list again."));
-                    match two(ui, ("Delete for good", true), ("Cancel", false)) {
+                    match two(ui, th, ("Delete for good", true), ("Cancel", false)) {
                         (true, _) => {
                             self.host.change_real(|b| b.wipe(gamelog::now()));
                             self.settings.wipe = 3;
@@ -732,7 +763,7 @@ impl App {
                 }
             }
             ui.label(format!("{}: {}", tr("Devices connected"), w.clients()));
-            new_address = action(ui, th, tr("New address"), 0.0, false, false).on_hover_text(tr("Every device with the old address loses access, home-screen icons included.")).clicked();
+            new_address = renew(ui, th, &mut self.settings.renew);
         }
         if new_address {
             self.host.web_token = new_token();

@@ -202,6 +202,7 @@ pub struct App {
     synced: Prefs,
     /// The look the player chose (⚙ › Display › Theme).
     skin: &'static dyn Skin,
+    /// One MFD however wide the window is. Of this device alone: screens differ.
     one_panel: bool,
     #[cfg(not(target_arch = "wasm32"))]
     fullscreen: bool,
@@ -218,8 +219,6 @@ pub struct App {
     fader: Fader,
     applied: Option<Theme>,
     message: Option<(String, f64)>,
-    /// Width of the status bar's buttons in the last frame.
-    bar_buttons: f32,
     /// Detail text of a status-bar warning, opened by a tap: (text, left edge, when).
     notice: Option<(String, f32, f64)>,
     /// A change of the law around the player, shown over the panels: (text, a caution, when).
@@ -258,6 +257,15 @@ pub struct App {
     keyboard: std::cell::Cell<bool>,
     scan: Scan,
     order: Order,
+}
+
+/// What a tap on a note in the status bar opens.
+enum Opens {
+    Nothing,
+    /// Its details, in a box above the bar.
+    Notice(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    Settings(Area),
 }
 
 /// How the places of a material are listed.
@@ -1016,7 +1024,6 @@ impl App {
         let prefs = Prefs {
             theme: skin.id().into(),
             german: get("lang").as_deref() == Some("de"),
-            one_panel: on("one_panel") || crate::demo::shot("ONE").is_some(),
             debug: on("debug") || crate::demo::shot("DEBUG").is_some(),
             smooth: on("smooth"),
             favs: list("fav_emotes"),
@@ -1039,7 +1046,7 @@ impl App {
             host,
             session,
             skin,
-            one_panel: prefs.one_panel,
+            one_panel: on("one_panel") || crate::demo::shot("ONE").is_some(),
             #[cfg(not(target_arch = "wasm32"))]
             fullscreen: opts.fullscreen,
             show_settings: false,
@@ -1053,7 +1060,6 @@ impl App {
             fader: Fader::new(skin.dress(theme::NEUTRAL)),
             applied: None,
             message: None,
-            bar_buttons: 0.0,
             notice: None,
             toast: None,
             seen_log: None,
@@ -1127,7 +1133,6 @@ impl App {
         Prefs {
             theme: self.skin.id().into(),
             german: i18n::is_german(),
-            one_panel: self.one_panel,
             debug: self.show_debug,
             smooth: self.monitor.smooth,
             favs: self.deck.favs.borrow().clone(),
@@ -1148,7 +1153,6 @@ impl App {
             skin::install_fonts(ctx, self.skin.fonts());
         }
         i18n::set_german(p.german);
-        self.one_panel = p.one_panel;
         self.show_debug = p.debug;
         self.monitor.smooth = p.smooth;
         self.deck.favs = p.favs.clone().into();
@@ -1655,140 +1659,149 @@ impl App {
             .exact_size(BAR_H)
             .frame(egui::Frame::NONE.fill(th.panel).inner_margin(egui::Margin::symmetric(10, 4)))
             .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let status = self.session.status();
-                    let (dot, text) = match &status {
-                        _ if self.session.is_demo() => (th.accent, "Demo"),
-                        ConnectionStatus::Connected if stale => (th.warn, "Stale"),
-                        ConnectionStatus::Connected => (th.primary, "Connected"),
-                        ConnectionStatus::Connecting => (th.warn, "Connecting …"),
-                        ConnectionStatus::Unauthenticated => (th.alert, "Wrong passphrase"),
-                        ConnectionStatus::Stale => (th.warn, "Stale"),
-                        ConnectionStatus::Disconnected { .. } => (th.alert, "Disconnected"),
-                    };
-                    let text = th.word(tr(text));
-                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                    ui.painter().circle_filled(r.center(), 9.0, dot.gamma_multiply(0.25));
-                    ui.painter().circle_filled(r.center(), 5.0, dot);
-                    ui.label(egui::RichText::new(text).strong().color(th.text));
-                    // a test server is easily taken for the real thing
-                    let channel = self.session.channel();
-                    if !matches!(channel.as_str(), "" | "LIVE" | "HOTFIX") {
-                        let g = ui.painter().layout_no_wrap(channel, display(14.0), Theme::over(th.warn));
-                        let (r, _) = ui.allocate_exact_size(g.size() + vec2(16.0, 8.0), Sense::hover());
-                        ui.painter().add(Shape::convex_polygon(outline(r, th.corner), th.warn, Stroke::NONE));
-                        ui.painter().galley(r.center() - g.size() / 2.0, g, th.text);
-                    }
-                    ui.separator();
-                    ui.label(egui::RichText::new(th.word(tr(context::context(frame).label()))).color(th.ink));
-                    // what is only good to know shows as long as it does not run into the buttons
-                    let taken = self.bar_buttons;
-                    let fits = |ui: &Ui, text: &str| {
-                        let w = ui.painter().layout_no_wrap(text.to_owned(), egui::TextStyle::Body.resolve(ui.style()), th.text).size().x;
-                        w + 16.0 < ui.available_width() - taken
-                    };
-                    // dangers show on every page; a stale frame warns of nothing
-                    let alerts = frame.filter(|_| !stale).map(pages::alerts).unwrap_or_default();
-                    let alerts = alerts.iter().map(|a| tr(a)).collect::<Vec<_>>().join(" · ");
-                    // server trouble is shown even with the debug page off; it needs the game's debug info
-                    let health = self.monitor.health(now).filter(|h| h.level == Level::Critical || self.show_debug && h.level == Level::Strained);
-                    let trouble = health.as_ref().map(|h| if h.level == Level::Critical { "Server: crash suspected" } else { "Server: strained" });
-                    // warnings come first: the name makes room for them
-                    let warnings = format!("{alerts}{}", trouble.map(tr).unwrap_or_default());
-                    let vehicle = frame.and_then(|f| f.vehicle.as_ref()).and_then(|v| v.state.as_ref());
-                    if let Some(v) = vehicle.filter(|v| fits(ui, &format!("{}{warnings}", v.name))) {
-                        ui.separator();
-                        ui.label(egui::RichText::new(&v.name).color(th.text));
-                    }
-                    if let (Some(h), Some(text)) = (health, trouble) {
-                        ui.separator();
-                        let col = if h.level == Level::Critical {
-                            let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
-                            th.alert.gamma_multiply(0.55 + 0.45 * blink)
-                        } else {
-                            th.warn
-                        };
-                        let reasons = h.reasons.iter().map(|r| tr(r)).collect::<Vec<_>>().join("\n");
-                        let resp = ui.add(egui::Label::new(egui::RichText::new(th.word(tr(text))).strong().color(col)).sense(Sense::click()));
-                        if resp.clicked() {
-                            self.notice = Some((reasons, resp.rect.left(), now));
-                        }
-                    }
-                    if self.actions_off(frame) {
-                        ui.separator();
-                        let resp = ui.add(egui::Label::new(egui::RichText::new(th.word(tr("Actions off"))).strong().color(th.warn)).sense(Sense::click()));
-                        if resp.clicked() {
-                            self.notice = Some((format!("{}\n{ACTIONS_CFG}", tr(ACTIONS_HINT)), resp.rect.left(), now));
-                        }
-                    }
-                    // a browser is silent until the first touch, and the alarm must not find that out: any tap ends this
-                    if self.alarm & sound::HERE & sound::PAD != 0 && !sound::ready() {
-                        ui.separator();
-                        ui.label(egui::RichText::new(th.word(tr("Tap for alarm sound"))).strong().color(th.warn));
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if matches!(self.host.texts.now().status, Some(gametext::Status::Written { patched: true, .. })) {
-                        ui.separator();
-                        let text = egui::RichText::new(th.word(tr("Game texts out of date"))).strong().color(th.warn);
-                        if ui.add(egui::Label::new(text).sense(Sense::click())).clicked() {
-                            self.show_settings = true;
-                            self.settings.area = Area::Texts;
-                        }
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if let Some((_, done)) = self.host.progress() {
-                        ui.separator();
-                        let text = egui::RichText::new(th.word(tr("Game data"))).color(th.text);
-                        let label = ui.add(egui::Label::new(text).sense(Sense::click()));
-                        let (r, bar) = ui.allocate_exact_size(vec2(90.0, 8.0), Sense::click());
-                        crate::controls::progress_bar(ui.painter(), r, done, th);
-                        if label.clicked() || bar.clicked() {
-                            self.show_settings = true;
-                            self.settings.area = Area::Game;
-                        }
-                    }
-                    if !alerts.is_empty() {
-                        ui.separator();
-                        let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
-                        ui.label(egui::RichText::new(alerts).strong().color(th.alert.gamma_multiply(0.55 + 0.45 * blink)));
-                    }
-                    if let Some(d) = self.monitor.latest().filter(|_| self.show_debug) {
-                        let mut line = format!("FPS {:.0}", d.fps * self.monitor.fps_factor());
-                        if let Some(sv) = &d.server {
-                            line += &format!(" · SRV {:.0}", sv.fps);
-                        }
-                        if let Some(n) = &d.network {
-                            line += &format!(" · {:.0} ms", n.ping_ms);
-                        }
-                        if fits(ui, &line) {
-                            ui.separator();
-                            ui.label(egui::RichText::new(line).color(th.text));
-                        }
-                    }
-                    if let Some((msg, at)) = &self.message {
-                        if now - at < 4.0 {
-                            ui.separator();
-                            ui.label(egui::RichText::new(msg).color(th.warn));
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if bar_button(ui, self.skin, th, "⚙", FontId::proportional(18.0), self.show_settings).clicked() {
-                            self.show_settings = !self.show_settings;
-                            #[cfg(not(target_arch = "wasm32"))]
-                            {
-                                self.settings.wipe = 0;
-                                // how the texts stand is looked up each time
-                                if self.show_settings && !cfg!(test) {
-                                    self.host.text_job(Job::Look);
-                                }
+                // the buttons first: what is told beside them ends where they begin
+                let full = ui.max_rect();
+                let buttons = ui.scope_builder(UiBuilder::new().max_rect(full).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                    if bar_button(ui, self.skin, th, "⚙", FontId::proportional(18.0), self.show_settings).clicked() {
+                        self.show_settings = !self.show_settings;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            (self.settings.wipe, self.settings.renew) = (0, false);
+                            // how the texts stand is looked up each time
+                            if self.show_settings && !cfg!(test) {
+                                self.host.text_job(Job::Look);
                             }
                         }
-                        #[cfg(not(target_arch = "wasm32"))]
-                        self.desktop_buttons(ui, th, now);
-                        self.bar_buttons = ui.min_rect().width();
-                    });
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.desktop_buttons(ui, th, now);
+                    ui.min_rect().left()
+                });
+                let told = full.with_max_x(buttons.inner - 8.0);
+                ui.scope_builder(UiBuilder::new().max_rect(told).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(told.expand2(vec2(10.0, 4.0))));
+                    self.status_line(ui, th, frame, stale, now);
                 });
             });
+    }
+
+    /// What the status bar tells, the most urgent first. What has no room is left out.
+    fn status_line(&mut self, ui: &mut Ui, th: &Theme, frame: Option<&Frame>, stale: bool, now: f64) {
+        let status = self.session.status();
+        let (dot, text) = match &status {
+            _ if self.session.is_demo() => (th.accent, "Demo"),
+            ConnectionStatus::Connected if stale => (th.warn, "Stale"),
+            ConnectionStatus::Connected => (th.primary, "Connected"),
+            ConnectionStatus::Connecting => (th.warn, "Connecting …"),
+            ConnectionStatus::Unauthenticated => (th.alert, "Wrong passphrase"),
+            ConnectionStatus::Stale => (th.warn, "Stale"),
+            ConnectionStatus::Disconnected { .. } => (th.alert, "Disconnected"),
+        };
+        let text = th.word(tr(text));
+        let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 9.0, dot.gamma_multiply(0.25));
+        ui.painter().circle_filled(r.center(), 5.0, dot);
+        ui.label(egui::RichText::new(text).strong().color(th.text));
+        // a test server is easily taken for the real thing
+        let channel = self.session.channel();
+        if !matches!(channel.as_str(), "" | "LIVE" | "HOTFIX") {
+            let g = ui.painter().layout_no_wrap(channel, display(14.0), Theme::over(th.warn));
+            let (r, _) = ui.allocate_exact_size(g.size() + vec2(16.0, 8.0), Sense::hover());
+            ui.painter().add(Shape::convex_polygon(outline(r, th.corner), th.warn, Stroke::NONE));
+            ui.painter().galley(r.center() - g.size() / 2.0, g, th.text);
+        }
+
+        let blink = ((now * 4.0).sin() * 0.5 + 0.5) as f32;
+        let blinking = th.alert.gamma_multiply(0.55 + 0.45 * blink);
+        let mut notes: Vec<(String, Color32, Opens)> = Vec::new();
+        // dangers show on every page; a stale frame warns of nothing
+        let alerts = frame.filter(|_| !stale).map(pages::alerts).unwrap_or_default();
+        if !alerts.is_empty() {
+            notes.push((alerts.iter().map(|a| tr(a)).collect::<Vec<_>>().join(" · "), blinking, Opens::Nothing));
+        }
+        if let Some((msg, _)) = self.message.as_ref().filter(|m| now - m.1 < 4.0) {
+            notes.push((msg.clone(), th.warn, Opens::Nothing));
+        }
+        // server trouble is shown even with the debug page off; it needs the game's debug info
+        if let Some(h) = self.monitor.health(now).filter(|h| h.level == Level::Critical || self.show_debug && h.level == Level::Strained) {
+            let (text, col) = if h.level == Level::Critical { ("Server: crash suspected", blinking) } else { ("Server: strained", th.warn) };
+            notes.push((th.word(tr(text)), col, Opens::Notice(h.reasons.iter().map(|r| tr(r)).collect::<Vec<_>>().join("\n"))));
+        }
+        if self.actions_off(frame) {
+            notes.push((th.word(tr("Actions off")), th.warn, Opens::Notice(format!("{}\n{ACTIONS_CFG}", tr(ACTIONS_HINT)))));
+        }
+        // a browser is silent until the first touch, and the alarm must not find that out: any tap ends this
+        if self.alarm & sound::HERE & sound::PAD != 0 && !sound::ready() {
+            notes.push((th.word(tr("Tap for alarm sound")), th.warn, Opens::Nothing));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(self.host.texts.now().status, Some(gametext::Status::Written { patched: true, .. })) {
+            notes.push((th.word(tr("Game texts out of date")), th.warn, Opens::Settings(Area::Texts)));
+        }
+
+        // with the line before it and the gaps around that
+        let wide = |ui: &Ui, text: &str| {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            ui.painter().layout_no_wrap(text.to_owned(), font, th.text).size().x + 6.0 + 2.0 * ui.spacing().item_spacing.x
+        };
+        // the situation and the ship's name make room for what is urgent
+        let context = th.word(tr(context::context(frame).label()));
+        let first = notes.first().map_or(0.0, |n| wide(ui, &n.0));
+        if wide(ui, &context) + first < ui.available_width() {
+            ui.separator();
+            ui.label(egui::RichText::new(context).color(th.ink));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let progress = self.host.progress().map(|p| (th.word(tr("Game data")), p.1));
+        #[cfg(target_arch = "wasm32")]
+        let progress: Option<(String, f32)> = None;
+        let bar_w = 90.0 + ui.spacing().item_spacing.x;
+        let all = notes.iter().map(|n| wide(ui, &n.0)).sum::<f32>() + progress.as_ref().map_or(0.0, |p| wide(ui, &p.0) + bar_w);
+        let vehicle = frame.and_then(|f| f.vehicle.as_ref()).and_then(|v| v.state.as_ref());
+        if let Some(v) = vehicle.filter(|v| wide(ui, &v.name) + all < ui.available_width()) {
+            ui.separator();
+            ui.label(egui::RichText::new(&v.name).color(th.text));
+        }
+        for (k, (text, col, opens)) in notes.into_iter().enumerate() {
+            // the first one is rather cut short than left out
+            if k > 0 && wide(ui, &text) > ui.available_width() {
+                continue;
+            }
+            ui.separator();
+            let label = egui::Label::new(egui::RichText::new(text).strong().color(col)).truncate();
+            let resp = ui.add(if matches!(opens, Opens::Nothing) { label } else { label.sense(Sense::click()) });
+            if resp.clicked() {
+                match opens {
+                    Opens::Nothing => {}
+                    Opens::Notice(text) => self.notice = Some((text, resp.rect.left(), now)),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Opens::Settings(area) => (self.show_settings, self.settings.area) = (true, area),
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((text, done)) = progress.filter(|p| wide(ui, &p.0) + bar_w < ui.available_width()) {
+            ui.separator();
+            let label = ui.add(egui::Label::new(egui::RichText::new(text).color(th.text)).sense(Sense::click()));
+            let (r, bar) = ui.allocate_exact_size(vec2(90.0, 8.0), Sense::click());
+            crate::controls::progress_bar(ui.painter(), r, done, th);
+            if label.clicked() || bar.clicked() {
+                (self.show_settings, self.settings.area) = (true, Area::Game);
+            }
+        }
+        if let Some(d) = self.monitor.latest().filter(|_| self.show_debug) {
+            let mut line = format!("FPS {:.0}", d.fps * self.monitor.fps_factor());
+            if let Some(sv) = &d.server {
+                line += &format!(" · SRV {:.0}", sv.fps);
+            }
+            if let Some(n) = &d.network {
+                line += &format!(" · {:.0} ms", n.ping_ms);
+            }
+            if wide(ui, &line) < ui.available_width() {
+                ui.separator();
+                ui.label(egui::RichText::new(line).color(th.text));
+            }
+        }
     }
 
     /// Fullscreen and self-update; the web client has neither.
@@ -1975,7 +1988,7 @@ impl App {
                     self.skin.veil(ui.painter(), body, th);
                 }
             } else {
-                let out = egui::ScrollArea::vertical().id_salt(("scroll", i, lookup, nav.key())).show(ui, |ui| {
+                let out = egui::ScrollArea::vertical().id_salt(("scroll", i, page, nav.key())).show(ui, |ui| {
                     if lookup.is_none() {
                         to = self.page(ui, page, th, frame, dim, now, body.height());
                         return;
@@ -2239,11 +2252,14 @@ mod tests {
         let (app, ctx) = (&mut rig.app, rig.ctx.clone());
         app.sync(&ctx);
         assert_eq!(app.skin.id(), skin::SKINS[0].id());
+        // how many MFDs fit is up to each screen
+        app.one_panel = true;
         // changed on the iPad
-        let theirs = Prefs { theme: "glass".into(), german: true, one_panel: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH, helmet_key: true, foot_only: true, log_off: 0b110 };
+        let theirs = Prefs { theme: "glass".into(), german: true, debug: true, smooth: true, favs: vec!["emote_sit".into()], no_tracker: true, pins: vec!["Copper".into()], near: true, this_system: true, alarm: sound::BOTH, helmet_key: true, foot_only: true, log_off: 0b110 };
         app.host.prefs.send_replace(theirs.clone());
         app.sync(&ctx);
         assert_eq!(app.prefs(), theirs);
+        assert!(app.one_panel);
         // changed here: goes out, and the iPad's older choice does not come back
         app.show_debug = false;
         app.sync(&ctx);

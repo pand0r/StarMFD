@@ -104,6 +104,17 @@ impl Scan {
         signals(catalogue())
     }
 
+    /// Whether a number StarMFD just read comes to the front: not over the material finder, where the player reads
+    /// something else, nor once more when it is there already, which would close what was opened of it. It is
+    /// under "Last scanned" all the same.
+    fn takes(&self, n: u32) -> bool {
+        match self.tool {
+            Some(Tool::Finder) => false,
+            Some(Tool::Signature) => self.typed != n.to_string(),
+            None => true,
+        }
+    }
+
     fn apply(&mut self, act: &Act) {
         if matches!(act, Act::Digit(_)) && self.tool != Some(Tool::Signature) {
             self.apply(&Act::Show(Some(Tool::Signature)));
@@ -359,7 +370,7 @@ impl App {
         let read = crate::stats::with(|s| s.signature);
         // "nothing" is kept too: the next rock may show the same number
         let was = std::mem::replace(&mut self.scan.read, read);
-        if let Some(n) = read.filter(|_| was != read) {
+        if let Some(n) = read.filter(|n| was != read && self.scan.takes(*n)) {
             self.scan.apply(&Act::Read(n));
         }
         if self.scan.tool.is_none() {

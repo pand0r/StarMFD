@@ -149,9 +149,9 @@ pub fn power_switches() -> [Tile; 4] {
     ]
 }
 
-/// Actions that throw something away for good: a tap does nothing, they need a deliberate hold
-/// (`CONFIRM_MS` in `tiles.rs`), so a stray touch never costs a cargo load.
-pub const HOLD_TO_SEND: &[&str] = &["v_jettison_volatile_cargo"];
+/// Actions a stray touch must not send, because it costs the cargo or, in a fight, the ship: a tap does nothing,
+/// they need a deliberate hold (`CONFIRM_MS` in `tiles.rs`).
+pub const HOLD_TO_SEND: &[&str] = &["v_jettison_volatile_cargo", POWER_OFF];
 
 /// Takes the helmet off, into the hand, or puts it on.
 pub const HELMET: &str = "toggleEquipHelmet";

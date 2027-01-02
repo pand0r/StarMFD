@@ -23,8 +23,7 @@ pub struct Prefs {
     pub theme: String,
     #[prost(bool, tag = "2")]
     pub german: bool,
-    #[prost(bool, tag = "3")]
-    pub one_panel: bool,
+    // 3 was the number of MFDs per window, up to 0.6: never use it for anything else
     #[prost(bool, tag = "4")]
     pub debug: bool,
     #[prost(bool, tag = "5")]

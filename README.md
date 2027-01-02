@@ -109,7 +109,7 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo
 |---|---|
 | Fullscreen | `F11`, the *FULLSCREEN* button, or start with `--fullscreen` |
 | Theme | ⚙ › *Display* › *Theme* |
-| MFDs per window | ⚙ › *Display* › *Auto (1–3)* or *1* |
+| MFDs per window | ⚙ › *Display* › *Auto (1–3)* or *1*, on each device for itself |
 | LIVE, HOTFIX, PTU … | StarMFD follows the channel you started last in the launcher; ⚙ › *Game & channel* pins one. LIVE and HOTFIX share your blueprints and the passphrase, every test server has its own, as well as its own texts in the game |
 | Signature scanner, materials | On the SCAN page while your ship is in scan mode. On the PC just type: digits open the scanner, letters narrow down *Find materials* |
 | Reading the scanner by itself | ⚙ › *Game & channel* › *Scanner*: *Light* for most setups, *Full screen* if it says it gets no picture. StarMFD then looks at a small part of the game's picture three times a second while you scan. This is not part of the game's interface for tools, and Cloud Imperium has not said whether programs may read the picture; that is why it is off until you switch it on |
@@ -130,7 +130,7 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo
 4. On the first start Windows may ask whether StarMFD may use the network: allow **private networks**.
 5. Set *Settings › Display & Brightness › Auto-Lock* on the iPad to *Never* while playing. Over a plain local `http://` link the page cannot keep the screen awake by itself.
 
-The iPad shows exactly what the PC shows, with its own page choice. Settings are made on the PC and hold for every device. MFDs per window, favourite emotes and pinned materials can be changed on the iPad too, and all follow. If the page ever looks out of date, press ⚙ › *Load the page again* on the iPad. Address and passphrase stay on the PC. StarMFD has to keep running on the PC (the window may be minimized). Only using the iPad? Switch on ⚙ › *Tablet / Browser* › *Server mode* or start with `--headless`. The link contains a random key; anyone in your network who has it can press your buttons, so do not share it.
+The iPad shows exactly what the PC shows, with its own page choice. Settings are made on the PC and hold for every device. Favourite emotes and pinned materials can be changed on the iPad too, and all follow. Only the number of MFDs per window is each device's own. If the page ever looks out of date, press ⚙ › *Load the page again* on the iPad. Address and passphrase stay on the PC. StarMFD has to keep running on the PC (the window may be minimized). Only using the iPad? Switch on ⚙ › *Tablet / Browser* › *Server mode* or start with `--headless`. The link contains a random key; anyone in your network who has it can press your buttons, so do not share it.
 
 ## ◢ Updates
 
