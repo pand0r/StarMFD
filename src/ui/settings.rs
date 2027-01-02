@@ -584,7 +584,7 @@ impl App {
         if toggle(ui, th, &mut on, tr("Use StarMFD's texts"), Some(tr("switched off, the original comes back into the game"))) {
             h.want_texts(on);
         }
-        if on {
+        if on && h.main_profile {
             toggle(ui, th, &mut h.texts_auto, tr("Write again by itself"), Some(tr("after the game is closed, when you received new blueprints; the first time takes the button")));
         }
         let now = h.texts.now();

@@ -529,6 +529,22 @@ fn fits(tag: &str, port: &str) -> Option<usize> {
     (only && !tag.is_empty() && tag.iter().all(|s| port.contains(s))).then_some(tag.len())
 }
 
+/// Whether the form in `path` is one of this part: `name` is the part's, `own` its plain form. Some forms are those
+/// of the ship the part was copied from (Carrack: 600i, Nox: Scythe): only one from the folder of the part's own
+/// counts, or one with the name of the part's ship, and never one of another maker.
+fn belongs(path: &str, name: &str, own: &str) -> bool {
+    let (path, name) = (full(path), name.to_ascii_lowercase());
+    // its coarse forms lie turned in the game's files, the left one fits better
+    if path.ends_with("aegs_redeemer_missilerack_right.cga") {
+        return false;
+    }
+    let words: Vec<&str> = name.split('_').collect();
+    let ship = words.iter().take(2).copied().collect::<Vec<_>>().join("_");
+    let (folder, file) = path.rsplit_once('\\').unwrap_or_default();
+    let maker = name.is_empty() || file.split('_').next().is_some_and(|m| words.contains(&m));
+    maker && (own.is_empty() || full(own).rsplit_once('\\').is_some_and(|(f, _)| f == folder) || (words.len() > 1 && path.contains(&ship)))
+}
+
 fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('.').unwrap_or((path, ""))
 }
@@ -838,29 +854,14 @@ impl Game {
     }
 
     /// ... and of what hangs on `port`: many parts have a form for each side, told by tags such as "left". Which
-    /// port has which tag is in a file the game encrypts, so the port's name tells. Some of these forms are those
-    /// of the ship the part was copied from (Carrack: 600i, Nox: Scythe): only one from the folder of the part's own
-    /// counts, or one with the name of the part's ship, and never one of another maker.
+    /// port has which tag is in a file the game encrypts, so the port's name tells (`fits`, `belongs`).
     fn shape_on(&self, item: At, name: &str, port: &str) -> Option<String> {
         let d = &self.db;
         let own = self.shape(item)?;
-        let name = name.to_ascii_lowercase();
-        let words: Vec<&str> = name.split('_').collect();
-        let ship = words.iter().take(2).copied().collect::<Vec<_>>().join("_");
-        let theirs = |p: &str| {
-            let p = full(p);
-            // its coarse forms lie turned in the game's files, the left one fits better
-            if p.ends_with("aegs_redeemer_missilerack_right.cga") {
-                return false;
-            }
-            let (folder, file) = p.rsplit_once('\\').unwrap_or_default();
-            let maker = name.is_empty() || file.split('_').next().is_some_and(|m| words.contains(&m));
-            maker && (own.is_empty() || full(&own).rsplit_once('\\').is_some_and(|(f, _)| f == folder) || (words.len() > 1 && p.contains(&ship)))
-        };
         let forms = d.objects(d.object(self.component(item, "SGeometryResourceParams")?, "Geometry")?, "SubGeometry");
         let best = forms.into_iter().rev().filter_map(|f| {
             let path = d.text(d.object(d.object(f, "Geometry")?, "Geometry")?, "path");
-            Some((fits(&d.text(f, "Tags"), port)?, path)).filter(|(_, p)| !p.is_empty() && theirs(p) && self.files.has(&full(p)))
+            Some((fits(&d.text(f, "Tags"), port)?, path)).filter(|(_, p)| !p.is_empty() && belongs(p, name, &own) && self.files.has(&full(p)))
         });
         best.max_by_key(|(n, _)| *n).map(|(_, p)| p).or(Some(own))
     }
@@ -1204,6 +1205,20 @@ mod tests {
         for tag in ["", "Destroyed", "Mustang_FrontL", "Paint_Left", "red right ext", "frontback"] {
             assert_eq!(fits(tag, "door_front_right"), None, "{tag}");
         }
+    }
+
+    #[test]
+    fn a_part_takes_no_form_of_the_ship_it_was_copied_from() {
+        let own = "objects/ships/demo/hauler/engine/demo_hauler_engine.cga";
+        let is = |path: &str| belongs(path, "DEMO_Hauler_Engine_Main", own);
+        assert!(is("Objects/Ships/DEMO/Hauler/Engine/demo_engine_left.cga"), "beside its own, however it is written");
+        assert!(is("objects/ships/demo/demo_hauler_mk2/demo_hauler_left.cga"), "elsewhere, with the name of its ship");
+        assert!(!is("objects/ships/demo/miner/demo_miner_engine_left.cga"), "another ship of its maker");
+        assert!(!is("objects/ships/demo/hauler/engine/othr_engine_left.cga"), "another maker, though beside its own");
+        // a part without a form of its own takes its maker's, one without a name what lies beside its own
+        assert!(belongs("objects/ships/demo/miner/demo_miner_engine_left.cga", "DEMO_Hauler_Engine_Main", ""));
+        assert!(belongs("objects/ships/demo/hauler/engine/any_left.cga", "", own) && !belongs("objects/ships/demo/miner/any_left.cga", "", own));
+        assert!(!belongs("a/aegs_redeemer_missilerack_right.cga", "AEGS_Redeemer_MissileRack", "a/aegs_redeemer_missilerack.cga"));
     }
 
     #[test]

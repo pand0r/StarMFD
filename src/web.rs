@@ -294,6 +294,8 @@ async fn client(mut socket: WebSocket, s: Shared) {
     blueprints.mark_changed();
     let mut craft = s.craft.clone();
     craft.mark_changed();
+    // the client is patient with its first update anyway; each later model is announced in the update before it
+    let mut announced = true;
     // only what comes from now on
     let mut ring = s.ring.subscribe();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
@@ -358,7 +360,11 @@ async fn client(mut socket: WebSocket, s: Shared) {
             update.blueprints = Some(blueprints.borrow_and_update().clone());
         }
         if craft.has_changed().unwrap_or(false) {
-            update.craft = Some(craft.borrow_and_update().clone());
+            if std::mem::replace(&mut announced, false) {
+                update.craft = Some(craft.borrow_and_update().clone());
+            } else {
+                (announced, update.craft_ahead) = (true, true);
+            }
         }
         if !send(&mut socket, Message::Binary(update.encode_to_vec().into()), &mut through, &mut heard).await {
             return;
@@ -382,6 +388,7 @@ fn snapshot(link: &Link, result: Option<String>, with_actions: bool, sent_log: &
     };
     Update {
         craft: None,
+        craft_ahead: false,
         frame: link.rx.frames.borrow().clone(),
         actions: link.rx.actions.borrow().as_deref().filter(|_| with_actions).map(<[_]>::to_vec).unwrap_or_default(),
         has_actions: with_actions,
@@ -450,11 +457,14 @@ mod tests {
     }
 
     async fn serve_with(ring: watch::Sender<()>, craft: Craft) -> (SocketAddr, watch::Sender<Link>, Session) {
+        // it lives as long as the app
+        serve_ships(ring, Box::leak(Box::new(watch::Sender::new(craft)))).await
+    }
+
+    async fn serve_ships(ring: watch::Sender<()>, craft: &watch::Sender<Craft>) -> (SocketAddr, watch::Sender<Link>, Session) {
         let session = Session::demo(&Handle::current(), Arc::new(Mutex::new(Sim::new())));
         let (link_tx, link_rx) = watch::channel(session.link());
-        // it lives as long as the app
-        let craft = Box::leak(Box::new(watch::Sender::new(craft))).subscribe();
-        let shared = Shared { token: "tok".into(), link: link_rx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), craft, ring, ctx: egui::Context::default(), clients: Default::default() };
+        let shared = Shared { token: "tok".into(), link: link_rx, prefs: watch::Sender::default(), blueprints: watch::Sender::default(), craft: craft.subscribe(), ring, ctx: egui::Context::default(), clients: Default::default() };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router(shared).into_make_service_with_connect_info::<SocketAddr>()).await });
@@ -632,6 +642,22 @@ mod tests {
         assert_eq!(next(&mut tcp, |u| u.craft).await, Craft::sample());
         for _ in 0..3 {
             assert!(next(&mut tcp, |u| Some(u.craft)).await.is_none());
+        }
+    }
+
+    /// A large model takes longer than the client waits for a silent server: it has to know before.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_ship_is_announced_before_its_model_comes() {
+        let ships = watch::Sender::new(Craft::sample());
+        let (addr, _link, _session) = serve_ships(Default::default(), &ships).await;
+        let (_, mut tcp) = get(addr, "/tok/ws", UPGRADE).await;
+        let told = |u: Update| (u.craft_ahead || u.craft.is_some()).then_some((u.craft_ahead, u.craft));
+        assert_eq!(next(&mut tcp, told).await, (false, Some(Craft::sample())), "the first one comes at once");
+        for class in ["A", "B"] {
+            let ship = Craft { class: class.into(), ..Craft::sample() };
+            ships.send_replace(ship.clone());
+            assert_eq!(next(&mut tcp, told).await, (true, None));
+            assert_eq!(next(&mut tcp, |u| Some((u.craft_ahead, u.craft))).await, (false, Some(ship)), "right after it");
         }
     }
 

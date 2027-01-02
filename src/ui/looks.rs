@@ -42,7 +42,7 @@ pub struct Rig {
 impl Rig {
     pub fn new(size: Vec2) -> Self {
         let ctx = egui::Context::default();
-        let opts = Options { app_name: "test".into(), demo: true, fullscreen: false, headless: false };
+        let opts = Options { app_name: "StarMFD".into(), demo: true, fullscreen: false, headless: false };
         let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), opts);
         // it has a test of its own, and would stand over the others
         app.host.invite = false;
@@ -1275,7 +1275,8 @@ fn the_quantum_drive_spools_up_in_the_place_of_the_shields() {
     in_every_skin(|n, skin| {
         let mut bad = Vec::new();
         for (k, size) in [vec2(372.0, 660.0), vec2(620.0, 760.0), vec2(1024.0, 768.0)].into_iter().enumerate() {
-            for page in [PageId::Pilot, PageId::Ship] {
+            // the SHIP page only where it is narrowest: each of these takes 200 pictures
+            for page in [PageId::Pilot, PageId::Ship].into_iter().take(if k == 0 { 2 } else { 1 }) {
                 let german = (k + n) % 2 == 0;
                 i18n::set_german(german);
                 let maker = theme::THEMES[(k * 5 + n) % theme::THEMES.len()].1.name;

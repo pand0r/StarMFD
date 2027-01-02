@@ -34,7 +34,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(1);
 const SILENT_AFTER: Duration = Duration::from_secs(3);
 /// ... but the first update after the socket opened brings the catalogue and the ship's model, up to two megabytes.
 /// A weak Wi-Fi needs longer for it, and nothing tells that it is on its way: the socket was given up and dialled
-/// anew, without an end (up to 0.5.2; the desktop app gives it the same time, `web::PER_BYTE`).
+/// anew, without an end (up to 0.5.2; the desktop app gives it the same time, `web::PER_BYTE`). The model of
+/// another ship takes as long, so the update before it says that it comes (`Update::craft_ahead`).
 const FIRST_AFTER: Duration = Duration::from_secs(30);
 
 struct State {
@@ -153,7 +154,7 @@ impl Session {
                     WsEvent::Error(_) | WsEvent::Closed => st.ws = None,
                 }
             }
-            let patience = if st.open && st.update.is_none() { FIRST_AFTER } else { SILENT_AFTER };
+            let patience = if st.open && st.update.as_ref().is_none_or(|u| u.craft_ahead) { FIRST_AFTER } else { SILENT_AFTER };
             if st.ws.is_some() && st.last_msg.elapsed() > patience {
                 st.ws = None;
             }

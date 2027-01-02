@@ -108,6 +108,9 @@ pub struct Update {
     /// The model of the ship the player sits in: first, and when it is another or news of it.
     #[prost(message, optional, tag = "19")]
     pub craft: Option<crate::model::Craft>,
+    /// The next update brings another model, up to two megabytes: that may take a while.
+    #[prost(bool, tag = "20")]
+    pub craft_ahead: bool,
 }
 
 impl Update {

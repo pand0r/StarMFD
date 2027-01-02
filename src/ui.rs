@@ -360,9 +360,13 @@ struct Host {
     texts: Texts,
     /// The player wants them at all.
     texts_on: bool,
-    /// They are written again by themselves after new blueprints, and some came since the last time.
+    /// They are written again by themselves after new blueprints.
     texts_auto: bool,
-    texts_due: bool,
+    /// Release channels for whose texts blueprints came since the last time.
+    texts_due: Vec<String>,
+    /// No `--profile`. Only this one writes the texts by itself: all profiles share the game, and each has
+    /// switches of its own for what goes into it.
+    main_profile: bool,
     text_options: gametext::Options,
 }
 
@@ -570,7 +574,8 @@ impl Host {
             texts: Texts::new(eframe::storage_dir("StarMFD").map(|d| d.join("texts"))),
             texts_on: get("texts").as_deref() != Some("0"),
             texts_auto: get("texts_auto").as_deref() != Some("0"),
-            texts_due: get("texts_due").as_deref() == Some("1"),
+            texts_due: get("texts_due").unwrap_or_default().split(',').filter(|c| !c.is_empty()).map(Into::into).collect(),
+            main_profile: opts.app_name == "StarMFD",
             text_options: gametext::Options::without(&get("texts_off").unwrap_or_default()),
         };
         // after a patch the game's texts have to be written again
@@ -738,20 +743,34 @@ impl Host {
         }
     }
 
+    /// The player received blueprints: the texts of every channel that shares them are behind now.
+    fn blueprints_came(&mut self) {
+        let own = self.game_dir().map(|d| gamelog::channel(&d));
+        let all = gamelog::CHANNELS.iter().filter(|c| gamelog::group(c) == self.group).map(|c| c.to_string()).chain(own);
+        for channel in all {
+            if !self.texts_due.contains(&channel) {
+                self.texts_due.push(channel);
+            }
+        }
+    }
+
     /// Writes our texts again once the game is closed, after the player received blueprints. Only where they are
     /// in the game already, and only from data of this very game. Tried once: an error stands in the settings.
     fn renew_texts(&mut self, game: &std::path::Path) {
-        let wanted = self.texts_due && self.texts_auto && self.texts_on && self.text_options != gametext::Options::from_text("");
+        let channel = gamelog::channel(game);
+        let wanted = self.main_profile && self.texts_due.contains(&channel) && self.texts_auto && self.texts_on && self.text_options != gametext::Options::from_text("");
         if !wanted || self.demo || self.making.is_some() || !self.may_read(game) {
             return;
         }
         let now = self.texts.now();
         let Some(status) = now.status.filter(|_| !now.busy) else { return };
         let new = gametext::fingerprint(catalogue(), self.text_options, &self.real_marks());
-        if !matches!(status, gametext::Status::Written { made_with, .. } if made_with != new) {
-            self.texts_due = false;
-        } else if !(self.playing)() {
-            self.texts_due = false;
+        let behind = matches!(status, gametext::Status::Written { made_with, .. } if made_with != new);
+        if behind && (self.playing)() {
+            return;
+        }
+        self.texts_due.retain(|c| *c != channel);
+        if behind {
             self.text_job(Job::Renew(self.text_options));
         }
     }
@@ -1240,7 +1259,7 @@ impl eframe::App for App {
             storage.set_string("fonts", flag(h.fonts));
             storage.set_string("texts", flag(h.texts_on));
             storage.set_string("texts_auto", flag(h.texts_auto));
-            storage.set_string("texts_due", flag(h.texts_due));
+            storage.set_string("texts_due", h.texts_due.join(","));
             storage.set_string("helmet_keys", keys::to_text(&h.helmet_keys));
             storage.set_string("scan_read", h.scan_read.to_string());
             let real = h.real(Collection::to_text);
@@ -1297,7 +1316,9 @@ impl eframe::App for App {
             self.host.track.store(!self.no_tracker, Ordering::Relaxed);
             if !self.no_tracker {
                 let finds = self.session.finds.borrow();
-                self.host.texts_due |= self.host.blueprints.send_if_modified(|b| b.absorb(&finds));
+                if self.host.blueprints.send_if_modified(|b| b.absorb(&finds)) {
+                    self.host.blueprints_came();
+                }
             }
             let ship = self.session.frame().and_then(|f| pages::veh(&f).map(|v| v.class_name.clone()));
             self.host.follow(&ship.unwrap_or_default());
@@ -2465,6 +2486,7 @@ mod tests {
         h.texts = Texts::new(Some(root.join("keep")));
         h.catalogue = Ok(Catalogue::read(format!("V\t{}", crate::gamedata::stamp(&dir).unwrap())));
         (h.demo, h.kept, h.ships, h.fonts) = (false, None, false, false);
+        h.main_profile = true;
         h.blueprints.send_replace(Collection::default());
         let done = |h: &Host| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -2482,7 +2504,7 @@ mod tests {
         let mut names = catalogue().blueprints.iter().filter(|b| !b.starter).map(|b| b.name);
         let mut receive = |h: &mut Host| {
             h.change_real(|b| b.mark(names.next().unwrap(), true));
-            h.texts_due = true;
+            h.blueprints_came();
         };
 
         // never pressed: nothing gets into the game
@@ -2490,7 +2512,7 @@ mod tests {
         done(h);
         receive(h);
         assert_eq!(look(h), Some(gametext::Status::Untouched));
-        assert!(!h.texts_due && !dir.join("data").exists());
+        assert!(h.texts_due == ["HOTFIX"] && !dir.join("data").exists(), "{:?}", h.texts_due);
 
         h.text_job(Job::Write(h.text_options));
         assert_eq!(done(h), fresh(h));
@@ -2498,10 +2520,28 @@ mod tests {
         h.playing = || true;
         receive(h);
         assert_ne!(look(h), fresh(h));
-        assert!(h.texts_due);
         h.playing = || false;
+        // another profile has switches of its own: it leaves the texts to the main one
+        h.main_profile = false;
+        assert_ne!(look(h), fresh(h));
+        h.main_profile = true;
+        // another channel was played first: its look does not settle it for this one
+        let ptu = root.join("PTU");
+        std::fs::create_dir_all(&ptu).unwrap();
+        std::fs::copy(dir.join("Data.p4k"), ptu.join("Data.p4k")).unwrap();
+        let play = |h: &mut Host, dir: &std::path::Path| {
+            h.game = tokio::sync::watch::Sender::new(Game { dir: Some(dir.into()), installed: Vec::new() }).subscribe();
+            h.catalogue = Ok(Catalogue::read(format!("V\t{}", crate::gamedata::stamp(dir).unwrap())));
+            h.text_job(Job::Look);
+            done(h);
+        };
+        play(h, &ptu);
+        h.texts_due.push("PTU".into());
+        assert_eq!(look(h), Some(gametext::Status::Untouched));
+        assert!(h.texts_due.contains(&"LIVE".into()) && !h.texts_due.contains(&"PTU".into()), "{:?}", h.texts_due);
+        play(h, &dir);
         assert_eq!(look(h), fresh(h));
-        assert!(!h.texts_due);
+        assert_eq!(h.texts_due, ["HOTFIX"]);
 
         // marked by hand, or switched off: that stays the button's
         h.change_real(|b| b.mark("Made up", true));

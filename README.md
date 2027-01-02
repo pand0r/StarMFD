@@ -117,7 +117,7 @@ No game running? Start `starmfd.exe --demo`, or turn on ⚙ › *Demo* › *Demo
 | Keyboard | In fullscreen, taps and clicks on the MFDs leave the keyboard with the game. To type in StarMFD then, switch to it with `Alt+Tab`; in the settings and in the blueprint search a click is enough |
 | Blueprint tracker | ⚙ › *Blueprints*: switch it off, keep its page out of the ship, or delete the list |
 | Server mode (iPad only) | ⚙ › *Tablet / Browser* › *Server mode* or start with `--headless`: no MFDs on the PC, only the link, the QR code and the connected iPads |
-| Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position |
+| Several windows / monitors | `starmfd --profile left`, `starmfd --profile right` … each profile keeps its own settings and window position. Only StarMFD without a profile renews the texts in the game by itself |
 | Hold actions | Holdable actions (ping, scan) send how long you held the tile |
 | Language | ⚙ › *Display* › English or Deutsch |
 | Server info page | ⚙ › *Display* › *Server info* (optionally × 2 FPS for Smooth Motion / frame generation) |
